@@ -1,0 +1,37 @@
+{
+  "objects": 14,
+  "verts": 21104,
+  "faces": 16296,
+  "tris": 33240,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -170.05,
+    -170.05,
+    65.2
+  ],
+  "bbox_blender_max": [
+    170.05,
+    170.05,
+    105.75
+  ],
+  "bbox_roblox_min": [
+    -170.05,
+    65.2,
+    -170.05
+  ],
+  "bbox_roblox_max": [
+    170.05,
+    105.75,
+    170.05
+  ],
+  "block": "t2_azure_aqueducts",
+  "version": "v2",
+  "pier_count": 24,
+  "pier_curb_violations": [],
+  "rooms": 7,
+  "base_y": 84.0
+}

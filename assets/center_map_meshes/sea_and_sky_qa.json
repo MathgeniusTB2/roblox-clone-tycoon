@@ -1,0 +1,40 @@
+{
+  "objects": 7,
+  "verts": 5433,
+  "faces": 6144,
+  "tris": 10722,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -3600.0,
+    -3600.0,
+    -8.0
+  ],
+  "bbox_blender_max": [
+    3600.0,
+    3600.0,
+    519.1
+  ],
+  "bbox_roblox_min": [
+    -3600.0,
+    -8.0,
+    -3600.0
+  ],
+  "bbox_roblox_max": [
+    3600.0,
+    519.1,
+    3600.0
+  ],
+  "block": "sea_and_sky",
+  "version": "v3",
+  "blend_path": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/blocks/sea_and_sky.blend",
+  "glb_path": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/blocks/sea_and_sky.glb",
+  "renders": {
+    "hero": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/sea_and_sky_hero.png",
+    "top": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/sea_and_sky_top.png",
+    "detail": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/sea_and_sky_detail.png"
+  }
+}
