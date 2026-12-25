@@ -56,7 +56,7 @@ When invoked as a queue worker via MCP (`claim_next_task`, `push_files`, `open_p
 3. Follow `task.instructions` and verify every item in `task.acceptance_criteria` offline (you may `git clone` read-only over HTTPS for local checks).
 4. Push code/text/JSON edits via `push_files` (for large binary `.glb`/`.zip` bundles >2 MB, emit a downloadable `.zip` file card instead of base64 tool arguments).
 5. Open a PR into `main` via `open_pull_request`, then call `update_task(task_id, claim_token, status="in_review", pr_url=..., summary=...)`. If blocked, call `update_task(..., status="blocked", note=...)` or release with `status="ready"`.
-6. **Iterate until great:** When claiming a follow-up polish task (`*-r2`, `*-r3`) or neutral judge task, fix every listed defect strictly to root cause and re-verify offline before marking `in_review`.
+6. **Generalized Thin-Delegator Actor-Judge Loop:** Follow `worker_protocol` from `claim_next_task` — stay a thin delegator, run fresh Actor subagent(s) + deterministic checks, grade with a brand-new **blind** Judge subagent (never show actor narratives or `ruled_out` notes to judges), evolve the spec from defects, **rebuild from scratch with the evolved spec** if a structural defect appears or scores plateau (`delta < 0.5`), or patch incrementally when climbing on localized defects, and report `judge_score`/`evidence`/`defects`/`ruled_out_add` via `update_task`.
 
 ## Key Paths
 ### Shared (`src/ReplicatedStorage/`)
