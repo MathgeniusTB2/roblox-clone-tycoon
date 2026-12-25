@@ -49,6 +49,15 @@ Assign each parallel worker a non-overlapping slice so edits merge cleanly:
 - When grading visuals, physics parity, or regressions, spawn a **fresh, neutral subagent** with an unbiased prompt each iteration so prior context does not skew the verdict.
 - Always state clearly in your handoff summary what was verified **live in Studio** vs **offline only**.
 
+### 5. Autonomous Task Queue Workers (MCP)
+When invoked as a queue worker via MCP (`claim_next_task`, `push_files`, `open_pull_request`, `update_task`):
+1. Call `claim_next_task` first. If it returns `claimed: false`, stop immediately with a 1-line status and make no edits.
+2. Work **only** on the auto-created `branch` returned in the claim packet, strictly inside `task.allowed_paths`, avoiding all paths in `other_active_claims`.
+3. Follow `task.instructions` and verify every item in `task.acceptance_criteria` offline (you may `git clone` read-only over HTTPS for local checks).
+4. Push code/text/JSON edits via `push_files` (for large binary `.glb`/`.zip` bundles >2 MB, emit a downloadable `.zip` file card instead of base64 tool arguments).
+5. Open a PR into `main` via `open_pull_request`, then call `update_task(task_id, claim_token, status="in_review", pr_url=..., summary=...)`. If blocked, call `update_task(..., status="blocked", note=...)` or release with `status="ready"`.
+6. **Iterate until great:** When claiming a follow-up polish task (`*-r2`, `*-r3`) or neutral judge task, fix every listed defect strictly to root cause and re-verify offline before marking `in_review`.
+
 ## Key Paths
 ### Shared (`src/ReplicatedStorage/`)
 - `Shared/GameConfig.luau` - Physics constants, tiers (`y=24/84/152/256/404`), economy, tech tree.
