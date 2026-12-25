@@ -1,0 +1,43 @@
+{
+  "name": "ApexCloneTycoon",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Shared": { "$path": "src/ReplicatedStorage/Shared" },
+      "Policies": { "$path": "src/ReplicatedStorage/Policies" },
+      "Blocks": { "$path": "src/ReplicatedStorage/Blocks" }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "$path": "src/ServerScriptService"
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "$path": "src/StarterPlayer/StarterPlayerScripts"
+      }
+    },
+    "Workspace": {
+      "$className": "Workspace",
+      "$properties": {
+        "FilteringEnabled": true
+      }
+    },
+    "Lighting": {
+      "$className": "Lighting",
+      "$properties": {
+        "LightingStyle": "Realistic",
+        "GlobalShadows": true,
+        "ShadowSoftness": 0.25,
+        "ClockTime": 15.2,
+        "GeographicLatitude": 22,
+        "Brightness": 2.8,
+        "ExposureCompensation": -0.06,
+        "EnvironmentDiffuseScale": 0.82,
+        "EnvironmentSpecularScale": 1.0
+      }
+    }
+  }
+}

@@ -1,0 +1,876 @@
+{
+  "design": "5-Story Vertical Multi-Vat Spiral Base Tower (Zero Flat Sprawl + Exclusive Gem Mine)",
+  "coordinate_system": "Roblox baseCF local studs (+X East, +Y Up, -Z North)",
+  "collections": {
+    "00_Land_Starter": {
+      "objects": 89,
+      "triangles": 4266,
+      "non_manifold_edges": 0
+    },
+    "01_Land_Foundry_T1T2": {
+      "objects": 53,
+      "triangles": 1876,
+      "non_manifold_edges": 0
+    },
+    "02_Land_Armory_T2T3": {
+      "objects": 45,
+      "triangles": 2304,
+      "non_manifold_edges": 0
+    },
+    "03_Land_Vault_T1T3": {
+      "objects": 42,
+      "triangles": 2492,
+      "non_manifold_edges": 0
+    },
+    "04_Land_BatteryMid_T2T3": {
+      "objects": 27,
+      "triangles": 1580,
+      "non_manifold_edges": 0
+    },
+    "05_Land_FoundryUpper_T3T5": {
+      "objects": 69,
+      "triangles": 1276,
+      "non_manifold_edges": 0
+    },
+    "06_Land_BatteryHigh_T4T5": {
+      "objects": 77,
+      "triangles": 5564,
+      "non_manifold_edges": 0
+    },
+    "07_Land_Summit_T5": {
+      "objects": 15,
+      "triangles": 1296,
+      "non_manifold_edges": 0
+    },
+    "11_Upgrades_T1": {
+      "objects": 37,
+      "triangles": 1836,
+      "non_manifold_edges": 0
+    },
+    "12_Upgrades_T2": {
+      "objects": 56,
+      "triangles": 2280,
+      "non_manifold_edges": 0
+    },
+    "13_Upgrades_T3": {
+      "objects": 48,
+      "triangles": 2444,
+      "non_manifold_edges": 0
+    },
+    "14_Upgrades_T4": {
+      "objects": 38,
+      "triangles": 1552,
+      "non_manifold_edges": 0
+    },
+    "15_Upgrades_T5": {
+      "objects": 44,
+      "triangles": 4424,
+      "non_manifold_edges": 0
+    }
+  },
+  "clone_helix_waypoints": {
+    "turn1_foundry": [
+      [
+        -61.46,
+        0.0,
+        48.02
+      ],
+      [
+        -65.44,
+        1.67,
+        41.42
+      ],
+      [
+        -68.71,
+        3.33,
+        34.51
+      ],
+      [
+        -71.26,
+        5.0,
+        27.36
+      ],
+      [
+        -73.08,
+        6.67,
+        20.04
+      ],
+      [
+        -74.15,
+        8.33,
+        12.63
+      ],
+      [
+        -74.48,
+        10.0,
+        5.21
+      ],
+      [
+        -74.08,
+        11.67,
+        -2.16
+      ],
+      [
+        -72.95,
+        13.33,
+        -9.39
+      ],
+      [
+        -71.13,
+        15.0,
+        -16.42
+      ],
+      [
+        -68.63,
+        16.67,
+        -23.19
+      ],
+      [
+        -65.5,
+        18.33,
+        -29.62
+      ],
+      [
+        -61.78,
+        20.0,
+        -35.67
+      ],
+      [
+        -57.5,
+        21.67,
+        -41.27
+      ],
+      [
+        -52.73,
+        23.33,
+        -46.38
+      ],
+      [
+        -47.51,
+        25.0,
+        -50.95
+      ],
+      [
+        -41.91,
+        26.67,
+        -54.95
+      ],
+      [
+        -35.99,
+        28.33,
+        -58.35
+      ],
+      [
+        -29.81,
+        30.0,
+        -61.12
+      ]
+    ],
+    "turn2_mid": [
+      [
+        -29.81,
+        30.0,
+        -61.12
+      ],
+      [
+        -22.85,
+        31.78,
+        -63.34
+      ],
+      [
+        -15.75,
+        33.56,
+        -64.78
+      ],
+      [
+        -8.61,
+        35.33,
+        -65.44
+      ],
+      [
+        -1.52,
+        37.11,
+        -65.32
+      ],
+      [
+        5.45,
+        38.89,
+        -64.44
+      ],
+      [
+        12.21,
+        40.67,
+        -62.82
+      ],
+      [
+        18.69,
+        42.44,
+        -60.51
+      ],
+      [
+        24.82,
+        44.22,
+        -57.54
+      ],
+      [
+        30.53,
+        46.0,
+        -53.96
+      ],
+      [
+        35.76,
+        47.78,
+        -49.83
+      ],
+      [
+        40.46,
+        49.56,
+        -45.2
+      ],
+      [
+        44.59,
+        51.33,
+        -40.15
+      ],
+      [
+        48.1,
+        53.11,
+        -34.74
+      ],
+      [
+        50.98,
+        54.89,
+        -29.04
+      ],
+      [
+        53.19,
+        56.67,
+        -23.13
+      ],
+      [
+        54.73,
+        58.44,
+        -17.08
+      ],
+      [
+        55.59,
+        60.22,
+        -10.97
+      ],
+      [
+        55.79,
+        62.0,
+        -4.88
+      ]
+    ],
+    "turn3_apex": [
+      [
+        55.79,
+        62.0,
+        -4.88
+      ],
+      [
+        55.15,
+        64.1,
+        2.41
+      ],
+      [
+        53.57,
+        66.2,
+        9.45
+      ],
+      [
+        51.12,
+        68.3,
+        16.12
+      ],
+      [
+        47.85,
+        70.4,
+        22.31
+      ],
+      [
+        43.86,
+        72.5,
+        27.94
+      ],
+      [
+        39.22,
+        74.6,
+        32.91
+      ],
+      [
+        34.05,
+        76.7,
+        37.16
+      ],
+      [
+        28.45,
+        78.8,
+        40.63
+      ],
+      [
+        22.53,
+        80.9,
+        43.29
+      ],
+      [
+        16.42,
+        83.0,
+        45.11
+      ],
+      [
+        10.22,
+        85.1,
+        46.08
+      ],
+      [
+        4.04,
+        87.2,
+        46.22
+      ],
+      [
+        -1.99,
+        89.3,
+        45.56
+      ],
+      [
+        -7.78,
+        91.4,
+        44.12
+      ],
+      [
+        -13.23,
+        93.5,
+        41.96
+      ],
+      [
+        -18.26,
+        95.6,
+        39.15
+      ],
+      [
+        -22.78,
+        97.7,
+        35.76
+      ],
+      [
+        -26.74,
+        99.8,
+        31.87
+      ],
+      [
+        -30.08,
+        101.9,
+        27.56
+      ],
+      [
+        -32.77,
+        104.0,
+        22.94
+      ]
+    ]
+  },
+  "pads": [
+    {
+      "id": "land_foundry",
+      "tier": 1,
+      "land": "00_Land_Starter",
+      "pos": [
+        -53.69,
+        0.0,
+        31.0
+      ],
+      "kind": "land",
+      "zone": "chamber"
+    },
+    {
+      "id": "land_vault",
+      "tier": 1,
+      "land": "00_Land_Starter",
+      "pos": [
+        35.56,
+        0.0,
+        50.79
+      ],
+      "kind": "land",
+      "zone": "utility"
+    },
+    {
+      "id": "land_armory",
+      "tier": 2,
+      "land": "03_Land_Vault_T1T3",
+      "pos": [
+        57.96,
+        30.0,
+        15.53
+      ],
+      "kind": "land",
+      "zone": "armory"
+    },
+    {
+      "id": "land_battery_mid",
+      "tier": 2,
+      "land": "01_Land_Foundry_T1T2",
+      "pos": [
+        -39.0,
+        30.0,
+        -55.7
+      ],
+      "kind": "land",
+      "zone": "launch"
+    },
+    {
+      "id": "land_foundry_upper",
+      "tier": 3,
+      "land": "01_Land_Foundry_T1T2",
+      "pos": [
+        -65.75,
+        0.0,
+        5.75
+      ],
+      "kind": "land",
+      "zone": "chamber"
+    },
+    {
+      "id": "land_battery_high",
+      "tier": 4,
+      "land": "04_Land_BatteryMid_T2T3",
+      "pos": [
+        52.62,
+        62.0,
+        -19.15
+      ],
+      "kind": "land",
+      "zone": "launch"
+    },
+    {
+      "id": "land_summit",
+      "tier": 5,
+      "land": "06_Land_BatteryHigh_T4T5",
+      "pos": [
+        0.0,
+        94.0,
+        40.0
+      ],
+      "kind": "land",
+      "zone": "utility"
+    },
+    {
+      "id": "chamber_unlock",
+      "tier": 1,
+      "land": "00_Land_Starter",
+      "pos": [
+        -47.51,
+        0.0,
+        33.27
+      ],
+      "kind": "vat",
+      "zone": "chamber"
+    },
+    {
+      "id": "vault_tube_1",
+      "tier": 1,
+      "land": "00_Land_Starter",
+      "pos": [
+        34.71,
+        0.0,
+        41.37
+      ],
+      "kind": "mine_t1",
+      "zone": "utility"
+    },
+    {
+      "id": "self_speed",
+      "tier": 1,
+      "land": "00_Land_Starter",
+      "pos": [
+        45.87,
+        0.0,
+        -32.12
+      ],
+      "kind": "selfGear",
+      "zone": "armory"
+    },
+    {
+      "id": "chamber_cap_1",
+      "tier": 1,
+      "land": "01_Land_Foundry_T1T2",
+      "pos": [
+        -62.77,
+        0.0,
+        20.4
+      ],
+      "kind": "vat",
+      "zone": "chamber"
+    },
+    {
+      "id": "chamber_rate_1",
+      "tier": 1,
+      "land": "01_Land_Foundry_T1T2",
+      "pos": [
+        -73.41,
+        8.0,
+        19.67
+      ],
+      "kind": "gate",
+      "zone": "chamber",
+      "deg": 165
+    },
+    {
+      "id": "vault_scout",
+      "tier": 1,
+      "land": "03_Land_Vault_T1T3",
+      "pos": [
+        31.92,
+        30.0,
+        60.04
+      ],
+      "kind": "utility",
+      "zone": "utility"
+    },
+    {
+      "id": "self_dash",
+      "tier": 2,
+      "land": "00_Land_Starter",
+      "pos": [
+        32.12,
+        0.0,
+        -45.87
+      ],
+      "kind": "selfGear",
+      "zone": "armory"
+    },
+    {
+      "id": "chamber_tier_dash",
+      "tier": 2,
+      "land": "01_Land_Foundry_T1T2",
+      "pos": [
+        -70.17,
+        17.5,
+        -20.12
+      ],
+      "kind": "gate",
+      "zone": "chamber",
+      "deg": 196
+    },
+    {
+      "id": "chamber_life_1",
+      "tier": 2,
+      "land": "01_Land_Foundry_T1T2",
+      "pos": [
+        -46.84,
+        27.0,
+        -52.02
+      ],
+      "kind": "gate",
+      "zone": "chamber",
+      "deg": 228
+    },
+    {
+      "id": "chamber_echo_link",
+      "tier": 2,
+      "land": "01_Land_Foundry_T1T2",
+      "pos": [
+        -39.85,
+        0.0,
+        47.49
+      ],
+      "kind": "utility",
+      "zone": "chamber"
+    },
+    {
+      "id": "self_dash_cd",
+      "tier": 2,
+      "land": "02_Land_Armory_T2T3",
+      "pos": [
+        63.03,
+        62.0,
+        11.11
+      ],
+      "kind": "selfGear",
+      "zone": "armory"
+    },
+    {
+      "id": "self_magnet",
+      "tier": 2,
+      "land": "02_Land_Armory_T2T3",
+      "pos": [
+        63.38,
+        62.0,
+        -8.91
+      ],
+      "kind": "selfGear",
+      "zone": "armory"
+    },
+    {
+      "id": "vault_tube_2",
+      "tier": 2,
+      "land": "03_Land_Vault_T1T3",
+      "pos": [
+        59.87,
+        30.0,
+        43.5
+      ],
+      "kind": "mine_t2",
+      "zone": "utility"
+    },
+    {
+      "id": "launcher_t2",
+      "tier": 2,
+      "land": "04_Land_BatteryMid_T2T3",
+      "pos": [
+        -29.22,
+        36.0,
+        -72.32
+      ],
+      "kind": "launcher",
+      "zone": "launch"
+    },
+    {
+      "id": "chamber_cap_2",
+      "tier": 3,
+      "land": "05_Land_FoundryUpper_T3T5",
+      "pos": [
+        -69.96,
+        0.0,
+        2.44
+      ],
+      "kind": "vat",
+      "zone": "chamber"
+    },
+    {
+      "id": "chamber_magnet_1",
+      "tier": 3,
+      "land": "04_Land_BatteryMid_T2T3",
+      "pos": [
+        2.23,
+        41.0,
+        -63.96
+      ],
+      "kind": "gate",
+      "zone": "chamber",
+      "deg": 272
+    },
+    {
+      "id": "chamber_tier_leap",
+      "tier": 3,
+      "land": "04_Land_BatteryMid_T2T3",
+      "pos": [
+        40.98,
+        53.0,
+        -42.44
+      ],
+      "kind": "gate",
+      "zone": "chamber",
+      "deg": 314
+    },
+    {
+      "id": "self_leap",
+      "tier": 3,
+      "land": "02_Land_Armory_T2T3",
+      "pos": [
+        77.24,
+        62.0,
+        -10.86
+      ],
+      "kind": "selfGear",
+      "zone": "armory"
+    },
+    {
+      "id": "self_air_boost",
+      "tier": 3,
+      "land": "02_Land_Armory_T2T3",
+      "pos": [
+        76.82,
+        62.0,
+        13.54
+      ],
+      "kind": "selfGear",
+      "zone": "armory"
+    },
+    {
+      "id": "self_combo",
+      "tier": 3,
+      "land": "02_Land_Armory_T2T3",
+      "pos": [
+        69.43,
+        62.0,
+        -30.91
+      ],
+      "kind": "selfGear",
+      "zone": "armory"
+    },
+    {
+      "id": "vault_interest",
+      "tier": 3,
+      "land": "03_Land_Vault_T1T3",
+      "pos": [
+        38.5,
+        30.0,
+        72.4
+      ],
+      "kind": "utility",
+      "zone": "utility"
+    },
+    {
+      "id": "launcher_t3",
+      "tier": 3,
+      "land": "04_Land_BatteryMid_T2T3",
+      "pos": [
+        26.22,
+        56.0,
+        -64.9
+      ],
+      "kind": "launcher",
+      "zone": "launch"
+    },
+    {
+      "id": "chamber_speed_1",
+      "tier": 4,
+      "land": "06_Land_BatteryHigh_T4T5",
+      "pos": [
+        49.26,
+        70.0,
+        13.2
+      ],
+      "kind": "gate",
+      "zone": "chamber",
+      "deg": 375
+    },
+    {
+      "id": "chamber_tier_grap",
+      "tier": 4,
+      "land": "06_Land_BatteryHigh_T4T5",
+      "pos": [
+        15.73,
+        84.0,
+        43.23
+      ],
+      "kind": "gate",
+      "zone": "chamber",
+      "deg": 430
+    },
+    {
+      "id": "self_grapple",
+      "tier": 4,
+      "land": "02_Land_Armory_T2T3",
+      "pos": [
+        56.64,
+        62.0,
+        -25.22
+      ],
+      "kind": "selfGear",
+      "zone": "armory"
+    },
+    {
+      "id": "vault_tube_3",
+      "tier": 4,
+      "land": "03_Land_Vault_T1T3",
+      "pos": [
+        77.3,
+        30.0,
+        37.7
+      ],
+      "kind": "mine_t3",
+      "zone": "utility"
+    },
+    {
+      "id": "gem_refiner",
+      "tier": 4,
+      "land": "03_Land_Vault_T1T3",
+      "pos": [
+        68.37,
+        30.0,
+        61.56
+      ],
+      "kind": "gemspire",
+      "zone": "utility"
+    },
+    {
+      "id": "launcher_t4",
+      "tier": 4,
+      "land": "06_Land_BatteryHigh_T4T5",
+      "pos": [
+        50.16,
+        80.0,
+        -36.44
+      ],
+      "kind": "launcher",
+      "zone": "launch"
+    },
+    {
+      "id": "chamber_cap_3",
+      "tier": 5,
+      "land": "05_Land_FoundryUpper_T3T5",
+      "pos": [
+        -72.4,
+        0.0,
+        38.5
+      ],
+      "kind": "megavat",
+      "zone": "chamber"
+    },
+    {
+      "id": "chamber_overclock",
+      "tier": 5,
+      "land": "05_Land_FoundryUpper_T3T5",
+      "pos": [
+        -50.23,
+        94.0,
+        -13.46
+      ],
+      "kind": "overclock",
+      "zone": "chamber"
+    },
+    {
+      "id": "chamber_tier_apex",
+      "tier": 5,
+      "land": "06_Land_BatteryHigh_T4T5",
+      "pos": [
+        -23.51,
+        96.0,
+        32.36
+      ],
+      "kind": "gate",
+      "zone": "chamber",
+      "deg": 486
+    },
+    {
+      "id": "self_tether",
+      "tier": 5,
+      "land": "02_Land_Armory_T2T3",
+      "pos": [
+        48.86,
+        62.0,
+        -38.17
+      ],
+      "kind": "selfGear",
+      "zone": "armory"
+    },
+    {
+      "id": "launcher_t5",
+      "tier": 5,
+      "land": "06_Land_BatteryHigh_T4T5",
+      "pos": [
+        -13.55,
+        98.0,
+        -54.34
+      ],
+      "kind": "launcher",
+      "zone": "launch"
+    },
+    {
+      "id": "gem_crown_aura",
+      "tier": 5,
+      "land": "07_Land_Summit_T5",
+      "pos": [
+        0,
+        126,
+        0
+      ],
+      "kind": "crown",
+      "zone": "utility"
+    }
+  ]
+}

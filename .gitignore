@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Blender backup files
+*.blend1
+*.blend2
+
+# Rojo staging & Roblox Studio locks
+*.next.rbxl
+*.next.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+
+# Compiled local tool binaries
+tools/maze_agent_eval
+tools/upgrade_gate_eval
+
+# OS / editor
+.DS_Store
+Thumbs.db
