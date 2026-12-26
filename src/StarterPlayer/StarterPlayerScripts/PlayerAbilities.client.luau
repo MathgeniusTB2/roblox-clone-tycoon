@@ -2,7 +2,7 @@
 -- Human player movement driven by the EXACT SAME MotionController.stepTick physics kernel as AI clones!
 -- Matches grapple-colony/src/colony_physics.hpp 1:1 (asymmetric rise/fall gravity via anti-grav VectorForce,
 -- coyote time, double-jump, zero-g dash, auto-lift leap, edge-triggered spring grapple, dash-cancel & leap-reset).
--- Procedural R15/R6 character animation (via non-destructive Motor6D.Transform) and tactile client feedback
+-- Procedural R15/R6 character animation (via non-destructive Motor6D / AnimationConstraint .Transform) and tactile client feedback
 -- run purely as a read-only visual layer on top of physState without ever altering physics or inputs.
 
 local Players = game:GetService("Players")
@@ -157,7 +157,8 @@ end
 -- Character-scoped animation & feedback state
 local rigChar: Model? = nil
 local rigType: string = "None"
-local rigJoints: { [string]: Motor6D } = {}
+type AnimJoint = Motor6D | AnimationConstraint
+local rigJoints: { [string]: AnimJoint } = {}
 local rigConns: { RBXScriptConnection } = {}
 local feedbackInstances: { Instance } = {}
 local setupToken = 0
@@ -297,10 +298,10 @@ local function cacheRigJoints(char: Model, hum: Humanoid)
 	table.clear(rigJoints)
 	rigType = "None"
 
-	-- Build a quick name lookup of Motor6D descendants once on spawn (never per-frame)
-	local found: { [string]: Motor6D } = {}
+	-- Build a quick name lookup of Motor6D / AnimationConstraint descendants once on spawn (never per-frame)
+	local found: { [string]: AnimJoint } = {}
 	for _, desc in ipairs(char:GetDescendants()) do
-		if desc:IsA("Motor6D") then
+		if desc:IsA("Motor6D") or desc:IsA("AnimationConstraint") then
 			found[desc.Name] = desc
 		end
 	end
