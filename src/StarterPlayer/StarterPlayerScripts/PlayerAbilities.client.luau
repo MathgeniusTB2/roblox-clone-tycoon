@@ -36,6 +36,7 @@ local dashCdMult, impulseMult, speedMult = 1.0, 1.0, 1.0
 local dashQueued, leapQueued, jumpQueued, grappleHeld = false, false, false, false
 local physState: any = nil
 local facingAO: AlignOrientation? = nil
+local facingAOAtt: Attachment? = nil
 local physAcc = 0
 local lastDashCount, lastLeapCount, lastGrapCount = 0, 0, 0
 
@@ -155,10 +156,10 @@ local function resetPoseTable(t: { [string]: number })
 end
 
 -- Character-scoped animation & feedback state
+type RigJoint = Motor6D | AnimationConstraint
 local rigChar: Model? = nil
 local rigType: string = "None"
-type AnimJoint = Motor6D | AnimationConstraint
-local rigJoints: { [string]: AnimJoint } = {}
+local rigJoints: { [string]: RigJoint } = {}
 local rigConns: { RBXScriptConnection } = {}
 local feedbackInstances: { Instance } = {}
 local setupToken = 0
@@ -195,6 +196,8 @@ local grapplePulsePhase = 0
 local flipTimer = 0
 local flipDur = 0.34
 local flipPitch = 0
+local flipStartPitch = 0
+local flipTargetPitch = 0
 local leapAnimTimer = 0
 local leapAnimDur = 0.52
 local landTimer = 0
@@ -220,6 +223,8 @@ local function resetAnimTimers()
 	grapplePulsePhase = 0
 	flipTimer = 0
 	flipPitch = 0
+	flipStartPitch = 0
+	flipTargetPitch = 0
 	leapAnimTimer = 0
 	landTimer = 0
 	landStrength = 0
@@ -285,13 +290,31 @@ local function teardownCharacter(targetChar: Model?)
 	ropeAtt0 = nil
 	ropeBeam = nil
 	if anchorSpark and anchorSpark.Parent then
+		anchorSpark.Rate = 0
 		anchorSpark.Enabled = false
 	end
 	if facingAO and facingAO.Parent then
 		facingAO:Destroy()
 	end
 	facingAO = nil
+	if facingAOAtt and facingAOAtt.Parent then
+		facingAOAtt:Destroy()
+	end
+	facingAOAtt = nil
 	resetAnimTimers()
+end
+
+local function isRigJoint(inst: Instance): boolean
+	return inst:IsA("Motor6D") or inst:IsA("AnimationConstraint")
+end
+
+local R15_JOINT_SET: { [string]: boolean } = {}
+for _, name in ipairs(R15_JOINTS) do
+	R15_JOINT_SET[name] = true
+end
+local R6_JOINT_SET: { [string]: boolean } = {}
+for _, name in ipairs(R6_JOINTS) do
+	R6_JOINT_SET[name] = true
 end
 
 local function cacheRigJoints(char: Model, hum: Humanoid)
@@ -299,10 +322,13 @@ local function cacheRigJoints(char: Model, hum: Humanoid)
 	rigType = "None"
 
 	-- Build a quick name lookup of Motor6D / AnimationConstraint descendants once on spawn (never per-frame)
-	local found: { [string]: AnimJoint } = {}
+	local found: { [string]: RigJoint } = {}
 	for _, desc in ipairs(char:GetDescendants()) do
-		if desc:IsA("Motor6D") or desc:IsA("AnimationConstraint") then
-			found[desc.Name] = desc
+		if isRigJoint(desc) then
+			local existing = found[desc.Name]
+			if (not existing) or (desc:IsA("Motor6D") and not existing:IsA("Motor6D")) then
+				found[desc.Name] = desc :: RigJoint
+			end
 		end
 	end
 
@@ -328,6 +354,40 @@ local function cacheRigJoints(char: Model, hum: Humanoid)
 	end
 end
 
+local function tryRegisterJoint(desc: Instance, hum: Humanoid)
+	if not isRigJoint(desc) then return end
+	local name = desc.Name
+	if rigType == "None" then
+		if hum.RigType == Enum.HumanoidRigType.R15 or name == "Root" or name == "Waist" then
+			rigType = "R15"
+		elseif hum.RigType == Enum.HumanoidRigType.R6 or name == "RootJoint" then
+			rigType = "R6"
+		end
+	end
+	if (rigType == "R15" and R15_JOINT_SET[name]) or (rigType == "R6" and R6_JOINT_SET[name]) then
+		local existing = rigJoints[name]
+		if (not existing) or (desc:IsA("Motor6D") and not existing:IsA("Motor6D")) then
+			rigJoints[name] = desc :: RigJoint
+		end
+	end
+end
+
+local function unregisterJoint(desc: Instance)
+	if not isRigJoint(desc) then return end
+	local name = desc.Name
+	if rigJoints[name] == desc then
+		rigJoints[name] = nil
+	end
+end
+
+local function computeFeetOffset(hrp: BasePart, hum: Humanoid): number
+	if hum.HipHeight > 0.1 then
+		return hrp.Size.Y * 0.5 + hum.HipHeight
+	end
+	-- R6 fallback (legs are 2.0 studs below Torso/HRP)
+	return hrp.Size.Y * 0.5 + 2.0
+end
+
 local function ensureFeedback(hrp: BasePart, hum: Humanoid)
 	if not hrp or not hrp.Parent then return end
 	if dashTrail and dashTrail.Parent == hrp and feetBurst and feetBurst.Parent and dashBurst and dashBurst.Parent then
@@ -343,7 +403,7 @@ local function ensureFeedback(hrp: BasePart, hum: Humanoid)
 		table.clear(feedbackInstances)
 	end
 
-	local feetOff = (hum.HipHeight > 0.1) and (hrp.Size.Y * 0.5 + hum.HipHeight) or (hrp.Size.Y * 0.5 + 2.0)
+	local feetOff = computeFeetOffset(hrp, hum)
 
 	local t0 = Instance.new("Attachment")
 	t0.Name = "AnimTrailAtt0"
@@ -548,6 +608,17 @@ local function smoothPose(alpha: number)
 	c.rAnX += (t.rAnX - c.rAnX) * alpha
 end
 
+local function smoothCancelFlip(aDt: number)
+	flipTimer = 0
+	if flipPitch == 0 then return end
+	-- Smoothly decay toward the nearest multiple of 2*PI to prevent a 1-frame snap pop
+	local target = math.floor(flipPitch / TWO_PI + 0.5) * TWO_PI
+	flipPitch += (target - flipPitch) * (1 - math.exp(-24 * aDt))
+	if math.abs(target - flipPitch) < 0.02 then
+		flipPitch = 0
+	end
+end
+
 local function updateAnimAndFeedback(dt: number, hrp: BasePart, hum: Humanoid, cam: Camera)
 	local aDt = math.clamp(dt, 0, 0.05)
 	if aDt <= 0 then return end
@@ -565,20 +636,23 @@ local function updateAnimAndFeedback(dt: number, hrp: BasePart, hum: Humanoid, c
 	local isDashing: boolean = physState.dashDurTimer > 0
 	local isGrappling: boolean = physState.isGrappling
 
-	-- Turn rate from yawDeg delta (wrapped to [-180, 180])
+	-- Turn rate from yawDeg delta (wrapped to [-180, 180]); use unclamped dt (capped at 0.5s) to avoid hitch spikes
 	local curYaw = physState.yawDeg
 	local dyaw = (curYaw - prevYawDeg + 540) % 360 - 180
 	prevYawDeg = curYaw
-	local rawYawRate = math.clamp(dyaw / math.max(aDt, 0.008), -360, 360)
+	local rateDt = math.clamp(dt, 0.008, 0.5)
+	local rawYawRate = math.clamp(dyaw / rateDt, -360, 360)
 	smoothYawRate += (rawYawRate - smoothYawRate) * (1 - math.exp(-10 * aDt))
 
 	-- Edge-triggered feedback pulses from read-only counters
 	if physState.jumpFires > animLastJumpCount then
 		local jumpedCount = physState.jumpFires - animLastJumpCount
 		animLastJumpCount = physState.jumpFires
-		local isDoubleJump = (not wasGrounded) or (physState.remainingJumps < (physState.maxJumps - 1))
+		local isDoubleJump = (physState.maxJumps >= 2) and (physState.remainingJumps < (physState.maxJumps - 1))
 		if isDoubleJump and jumpedCount >= 1 then
 			flipTimer = flipDur
+			flipStartPitch = flipPitch
+			flipTargetPitch = flipPitch - TWO_PI
 			emitFeetBurst(COL_DASH, 10)
 		else
 			emitFeetBurst(COL_JUMP, 7)
@@ -606,10 +680,13 @@ local function updateAnimAndFeedback(dt: number, hrp: BasePart, hum: Humanoid, c
 	end
 
 	-- Landing squash edge detect
-	if (not wasGrounded) and isGrounded and prevVertSpd < -10.0 then
-		landStrength = math.clamp((-prevVertSpd - 10.0) / 70.0, 0.18, 1.0)
-		landTimer = landDur
-		emitFeetBurst(COL_LAND, math.floor(5 + landStrength * 9))
+	if (not wasGrounded) and isGrounded then
+		smoothCancelFlip(aDt)
+		if prevVertSpd < -10.0 then
+			landStrength = math.clamp((-prevVertSpd - 10.0) / 70.0, 0.18, 1.0)
+			landTimer = landDur
+			emitFeetBurst(COL_LAND, math.floor(5 + landStrength * 9))
+		end
 	end
 	wasGrounded = isGrounded
 	prevVertSpd = vy
@@ -653,7 +730,7 @@ local function updateAnimAndFeedback(dt: number, hrp: BasePart, hum: Humanoid, c
 
 		t.bobY = 0.12
 		t.rootLean = math.clamp(-0.36 - hSpd * 0.004, -0.68, -0.18)
-		t.rootBank = math.clamp(-strSpd * 0.01 - smoothYawRate * 0.0014, -0.38, 0.38)
+		t.rootBank = math.clamp(-strSpd * 0.01 + smoothYawRate * 0.0014, -0.38, 0.38)
 		t.waistYaw = math.clamp(-rArmOut * 0.35, -0.32, 0.32)
 		t.neckPitch = 0.28
 		t.rShX = rArmFwd; t.rShZ = rArmOut
@@ -715,7 +792,7 @@ local function updateAnimAndFeedback(dt: number, hrp: BasePart, hum: Humanoid, c
 			local backSign = (fwdSpd < -1.0) and -1.0 or 1.0
 
 			local leanAmt = math.clamp(fwdSpd * 0.0085, -0.22, 0.42)
-			local bankAmt = math.clamp(-strSpd * 0.0085 - smoothYawRate * 0.0012, -0.32, 0.32)
+			local bankAmt = math.clamp(-strSpd * 0.0085 + smoothYawRate * 0.0012, -0.32, 0.32)
 
 			t.bobY = (absS - 0.55) * 0.30 * amp
 			t.rootLean = -leanAmt * 0.65
@@ -749,7 +826,7 @@ local function updateAnimAndFeedback(dt: number, hrp: BasePart, hum: Humanoid, c
 		if vy > 3.0 then
 			local riseK = math.clamp(vy / 55.0, 0.2, 1.0)
 			t.rootLean = -0.14 * riseK
-			t.rootBank = math.clamp(-strSpd * 0.007 - smoothYawRate * 0.001, -0.26, 0.26)
+			t.rootBank = math.clamp(-strSpd * 0.007 + smoothYawRate * 0.001, -0.26, 0.26)
 			t.lShX = 0.55 * riseK; t.lShZ = -0.35
 			t.rShX = 0.45 * riseK; t.rShZ = 0.35
 			t.lElX = 0.55; t.rElX = 0.55
@@ -758,7 +835,7 @@ local function updateAnimAndFeedback(dt: number, hrp: BasePart, hum: Humanoid, c
 		else
 			local fallK = math.clamp(-vy / 85.0, 0.15, 1.0)
 			t.rootLean = -0.06 - 0.22 * fallK
-			t.rootBank = math.clamp(-strSpd * 0.007 - smoothYawRate * 0.001, -0.28, 0.28)
+			t.rootBank = math.clamp(-strSpd * 0.007 + smoothYawRate * 0.001, -0.28, 0.28)
 			t.lShX = 0.38; t.lShZ = -0.68 - 0.25 * fallK
 			t.rShX = 0.38; t.rShZ = 0.68 + 0.25 * fallK
 			t.lElX = 0.35; t.rElX = 0.35
@@ -769,18 +846,20 @@ local function updateAnimAndFeedback(dt: number, hrp: BasePart, hum: Humanoid, c
 	end
 
 	-- Overlay: double-jump aerial tuck flip (snappy pitch pulse, never spins camera or un-spins rootLean!)
-	if flipTimer > 0 then
+	if isDashing or isGrappling then
+		smoothCancelFlip(aDt)
+	elseif flipTimer > 0 then
 		blendRate = 28.0
 		local fProg = 1.0 - (flipTimer / flipDur)
 		local tuck = math.sin(fProg * PI)
-		flipPitch = -fProg * TWO_PI
+		flipPitch = flipStartPitch + (flipTargetPitch - flipStartPitch) * fProg
 		t.waistLean = -0.38 * tuck
 		t.lShX = 0.95 * tuck; t.rShX = 0.95 * tuck
 		t.lElX = 0.95 * tuck; t.rElX = 0.95 * tuck
 		t.lHiX = 1.15 * tuck; t.rHiX = 1.15 * tuck
 		t.lKnX = -1.55 * tuck; t.rKnX = -1.55 * tuck
 	else
-		flipPitch = 0
+		smoothCancelFlip(aDt)
 	end
 
 	-- Overlay: landing squash & recovery bounce proportional to impact speed
@@ -864,14 +943,18 @@ local function ensureRope(hrp: BasePart): boolean
 	if not hrp or not hrp.Parent then return false end
 	if not ropeAtt0 or not ropeAtt0.Parent or ropeAtt0.Parent ~= hrp then
 		if ropeAtt0 and ropeAtt0.Parent then ropeAtt0:Destroy() end
-		ropeAtt0 = Instance.new("Attachment", hrp)
+		local att = Instance.new("Attachment")
+		att.Parent = hrp
+		ropeAtt0 = att
 	end
 	if not ropeBeam or not ropeBeam.Parent or ropeBeam.Parent ~= hrp then
 		if ropeBeam and ropeBeam.Parent then ropeBeam:Destroy() end
-		ropeBeam = Instance.new("Beam", hrp)
-		ropeBeam.Attachment0 = ropeAtt0; ropeBeam.Attachment1 = ropeAtt1
-		ropeBeam.Color = COL_ROPE_IDLE
-		ropeBeam.Width0 = 0.45; ropeBeam.Width1 = 0.35; ropeBeam.Enabled = false
+		local beam = Instance.new("Beam")
+		beam.Attachment0 = ropeAtt0; beam.Attachment1 = ropeAtt1
+		beam.Color = COL_ROPE_IDLE
+		beam.Width0 = 0.45; beam.Width1 = 0.35; beam.Enabled = false
+		beam.Parent = hrp
+		ropeBeam = beam
 	end
 	return true
 end
@@ -906,20 +989,12 @@ local function syncStateConfig()
 	physState.gravity = (workspace.Gravity < 190) and (P.DEFAULT_GRAVITY * (workspace.Gravity / 196.2)) or P.DEFAULT_GRAVITY
 end
 
-local function computeFeetOffset(hrp: BasePart, hum: Humanoid): number
-	if hum.HipHeight > 0.1 then
-		return hrp.Size.Y * 0.5 + hum.HipHeight
-	end
-	-- R6 fallback (legs are 2.0 studs below Torso/HRP)
-	return hrp.Size.Y * 0.5 + 2.0
-end
-
 local function setupCharacter(char: Model)
 	setupToken += 1
 	local myToken = setupToken
 	teardownCharacter(nil)
 
-	activeArc = nil; ropeAtt0 = nil; ropeBeam = nil; facingAO = nil
+	activeArc = nil; ropeAtt0 = nil; ropeBeam = nil; facingAO = nil; facingAOAtt = nil
 	dashQueued = false; leapQueued = false; jumpQueued = false; grappleHeld = false
 	physAcc = 0; lastDashCount = 0; lastLeapCount = 0; lastGrapCount = 0
 
@@ -933,14 +1008,23 @@ local function setupCharacter(char: Model)
 	hum.UseJumpPower = false
 	hum.JumpHeight = 0
 
-	local aoAtt = hrp:FindFirstChild("MotionAOAtt") or Instance.new("Attachment", hrp)
-	aoAtt.Name = "MotionAOAtt"
-	local ao = Instance.new("AlignOrientation", hrp)
+	local aoAtt = hrp:FindFirstChild("MotionAOAtt")
+	if not aoAtt then
+		local newAtt = Instance.new("Attachment")
+		newAtt.Name = "MotionAOAtt"
+		newAtt.Parent = hrp
+		aoAtt = newAtt
+	else
+		aoAtt.Name = "MotionAOAtt"
+	end
+	facingAOAtt = aoAtt :: Attachment
+	local ao = Instance.new("AlignOrientation")
 	ao.Name = "MotionFacingAO"
 	ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
 	ao.Attachment0 = aoAtt :: Attachment
 	ao.RigidityEnabled = true
 	ao.MaxTorque = 1e6
+	ao.Parent = hrp
 	facingAO = ao
 
 	MotionController.ensureAntiGravity(hrp)
@@ -950,11 +1034,30 @@ local function setupCharacter(char: Model)
 	cacheRigJoints(char, hum)
 	ensureFeedback(hrp, hum)
 
+	table.insert(rigConns, char.DescendantAdded:Connect(function(desc)
+		if rigChar == char then
+			tryRegisterJoint(desc, hum)
+		end
+	end))
+	table.insert(rigConns, char.DescendantRemoving:Connect(function(desc)
+		if rigChar == char then
+			unregisterJoint(desc)
+		end
+	end))
+	table.insert(rigConns, hum:GetPropertyChangedSignal("HipHeight"):Connect(function()
+		if rigChar == char and feetAtt and feetAtt.Parent and hrp and hrp.Parent then
+			feetAtt.Position = Vector3.new(0, -computeFeetOffset(hrp, hum) + 0.15, 0)
+		end
+	end))
 	table.insert(rigConns, hum.Died:Connect(function()
+		resetAnimTimers()
 		resetJointTransforms()
 		if dashTrail and dashTrail.Parent then dashTrail.Enabled = false end
 		if ropeBeam and ropeBeam.Parent then ropeBeam.Enabled = false end
-		if anchorSpark and anchorSpark.Parent then anchorSpark.Enabled = false end
+		if anchorSpark and anchorSpark.Parent then
+			anchorSpark.Rate = 0
+			anchorSpark.Enabled = false
+		end
 	end))
 	table.insert(rigConns, char.AncestryChanged:Connect(function(_, parent)
 		if parent == nil then
@@ -981,9 +1084,10 @@ plr.CharacterAdded:Connect(function(char)
 	if not framedOnce then
 		framedOnce = true
 		task.delay(0.35, function()
+			if not char.Parent or plr.Character ~= char then return end
 			local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
 			local cam = workspace.CurrentCamera
-			if hrp and cam and hrp.Position.Z > 450 then
+			if hrp and cam and cam.CameraType == Enum.CameraType.Custom and hrp.Position.Z > 450 then
 				cam.FieldOfView = 78
 				cam.CFrame = CFrame.lookAt(hrp.Position + Vector3.new(0, 14.0, 26.0), Vector3.new(0, 320, 0))
 				fovBase = cam.FieldOfView
@@ -1130,9 +1234,12 @@ RunService.Heartbeat:Connect(function(dt)
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local cam = workspace.CurrentCamera
 	if not hrp or not hum or hum.Health <= 0 or not physState or not cam then
-		if ropeBeam then ropeBeam.Enabled = false end
+		if ropeBeam and ropeBeam.Parent then ropeBeam.Enabled = false end
 		if dashTrail and dashTrail.Parent then dashTrail.Enabled = false end
-		if anchorSpark and anchorSpark.Parent then anchorSpark.Enabled = false end
+		if anchorSpark and anchorSpark.Parent then
+			anchorSpark.Rate = 0
+			anchorSpark.Enabled = false
+		end
 		return
 	end
 
@@ -1148,19 +1255,31 @@ RunService.Heartbeat:Connect(function(dt)
 		hrp.CFrame = CFrame.new(p, p + flatLook.Unit)
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		physState.vel = Vector3.zero
-		if rigType ~= "None" then
+		local aDt = math.clamp(dt, 0, 0.05)
+		leapAnimTimer = 0
+		landTimer = 0
+		trailLinger = 0
+		smoothCancelFlip(aDt)
+		wasGrounded = physState.isGrounded
+		prevVertSpd = 0
+		prevYawDeg = physState.yawDeg
+		wasGrappling = false
+		smoothYawRate = 0
+		animLastJumpCount = physState.jumpFires
+		animLastDashCount = physState.dashFires
+		animLastLeapCount = physState.leapFires
+		animLastGrapCount = physState.grappleFires
+		if rigChar == char and rigType ~= "None" then
 			local pt = tgtPose
 			resetPoseTable(pt)
-			flipPitch = 0
 			pt.rootLean = -0.35 - 0.25 * math.sin(t * PI)
 			pt.lShX = -0.85; pt.rShX = -0.85
 			pt.lShZ = -0.35; pt.rShZ = 0.35
 			pt.lHiX = 0.45; pt.rHiX = -0.35
 			pt.lKnX = -0.85; pt.rKnX = -0.45
-			smoothPose(1.0 - math.exp(-14.0 * math.clamp(dt, 0, 0.05)))
+			smoothPose(1.0 - math.exp(-14.0 * aDt))
 		end
 		if fovReady and cam.CameraType == Enum.CameraType.Custom then
-			local aDt = math.clamp(dt, 0, 0.05)
 			fovBase += (BASE_FOV - fovBase) * (1.0 - math.exp(-2.5 * aDt))
 			fovOffset += (0 - fovOffset) * (1.0 - math.exp(-6.0 * aDt))
 			cam.FieldOfView = math.clamp(fovBase + fovOffset, MIN_FOV, MAX_FOV)
@@ -1168,6 +1287,7 @@ RunService.Heartbeat:Connect(function(dt)
 		if dashTrail and dashTrail.Parent then dashTrail.Enabled = true end
 		if t >= 1 then
 			activeArc = nil
+			trailLinger = 0.12
 			MotionController.setAntiGravity(hrp, true)
 		end
 		return
@@ -1245,7 +1365,7 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 
 	-- Procedural R15/R6 character animation & tactile feedback (strictly read-only on physState)
-	if rigChar == char and rigType ~= "None" then
+	if rigChar == char then
 		updateAnimAndFeedback(dt, hrp, hum, cam)
 	end
 
