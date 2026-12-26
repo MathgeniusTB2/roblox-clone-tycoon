@@ -2,6 +2,8 @@
 -- Human player movement driven by the EXACT SAME MotionController.stepTick physics kernel as AI clones!
 -- Matches grapple-colony/src/colony_physics.hpp 1:1 (asymmetric rise/fall gravity via anti-grav VectorForce,
 -- coyote time, double-jump, zero-g dash, auto-lift leap, edge-triggered spring grapple, dash-cancel & leap-reset).
+-- Procedural R15/R6 character animation (via non-destructive Motor6D.Transform) and tactile client feedback
+-- run purely as a read-only visual layer on top of physState without ever altering physics or inputs.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -21,7 +23,14 @@ local BoostPlayerRE = remotes:WaitForChild("BoostPlayer")
 local RecallToBaseRE = remotes:WaitForChild("RecallToBase")
 local AbilityUseRE = remotes:WaitForChild("AbilityUse")
 
-local activeArc = nil
+type ArcState = {
+	startPos: Vector3,
+	destPos: Vector3,
+	apexExtra: number,
+	dur: number,
+	elapsed: number,
+}
+local activeArc: ArcState? = nil
 local hasDash, hasLeap, hasGrapple, tetherBoost = false, false, false, false
 local dashCdMult, impulseMult, speedMult = 1.0, 1.0, 1.0
 local dashQueued, leapQueued, jumpQueued, grappleHeld = false, false, false, false
@@ -40,6 +49,811 @@ local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
 rayParams.RespectCanCollide = true
 
+-- ============================================================================
+-- Procedural R15/R6 Animation & Tactile Feedback Layer (read-only on physState)
+-- ============================================================================
+
+local BASE_FOV = 70.0
+local MAX_FOV = 84.0
+local MIN_FOV = 68.0
+local PI = math.pi
+local TWO_PI = math.pi * 2
+
+-- Pre-cached ColorSequences / NumberSequences (zero allocations on ability fire)
+local COL_ROPE_IDLE = ColorSequence.new(Color3.fromRGB(255, 76, 48))
+local COL_ROPE_PULSE = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 196, 112)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 92, 52)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 224, 156)),
+})
+local COL_TRAIL = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(160, 240, 255)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 255, 255)),
+})
+local COL_JUMP = ColorSequence.new(Color3.fromRGB(232, 246, 255))
+local COL_DASH = ColorSequence.new(Color3.fromRGB(112, 232, 255))
+local COL_LEAP = ColorSequence.new(Color3.fromRGB(255, 212, 118))
+local COL_LAND = ColorSequence.new(Color3.fromRGB(224, 218, 206))
+local COL_SPARK = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 244, 180)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 86, 44)),
+})
+
+local TRANS_TRAIL = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.25),
+	NumberSequenceKeypoint.new(0.5, 0.62),
+	NumberSequenceKeypoint.new(1, 1.0),
+})
+local WIDTH_TRAIL = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.85),
+	NumberSequenceKeypoint.new(1, 0.05),
+})
+local SIZE_BURST = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.55),
+	NumberSequenceKeypoint.new(0.45, 1.35),
+	NumberSequenceKeypoint.new(1, 0.1),
+})
+local TRANS_BURST = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.25),
+	NumberSequenceKeypoint.new(1, 1.0),
+})
+local SIZE_SPARK = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.65),
+	NumberSequenceKeypoint.new(1, 0.05),
+})
+
+-- Canonical R15 and R6 joint tables (cached once per character spawn)
+local R15_JOINTS = {
+	"Root", "Waist", "Neck",
+	"LeftShoulder", "RightShoulder",
+	"LeftElbow", "RightElbow",
+	"LeftHip", "RightHip",
+	"LeftKnee", "RightKnee",
+	"LeftAnkle", "RightAnkle",
+}
+local R6_JOINTS = {
+	"RootJoint", "Neck",
+	"Left Shoulder", "Right Shoulder",
+	"Left Hip", "Right Hip",
+}
+
+-- Flat numeric pose buffers (zero table/object allocations per frame)
+local function newPoseTable(): { [string]: number }
+	return {
+		bobY = 0,
+		rootLean = 0,
+		rootBank = 0,
+		rootYaw = 0,
+		waistLean = 0,
+		waistBank = 0,
+		waistYaw = 0,
+		neckPitch = 0,
+		neckYaw = 0,
+		lShX = 0, lShZ = 0,
+		rShX = 0, rShZ = 0,
+		lElX = 0, rElX = 0,
+		lHiX = 0, lHiZ = 0,
+		rHiX = 0, rHiZ = 0,
+		lKnX = 0, rKnX = 0,
+		lAnX = 0, rAnX = 0,
+	}
+end
+
+local curPose = newPoseTable()
+local tgtPose = newPoseTable()
+
+local function resetPoseTable(t: { [string]: number })
+	t.bobY = 0
+	t.rootLean = 0; t.rootBank = 0; t.rootYaw = 0
+	t.waistLean = 0; t.waistBank = 0; t.waistYaw = 0
+	t.neckPitch = 0; t.neckYaw = 0
+	t.lShX = 0; t.lShZ = 0; t.rShX = 0; t.rShZ = 0
+	t.lElX = 0; t.rElX = 0
+	t.lHiX = 0; t.lHiZ = 0; t.rHiX = 0; t.rHiZ = 0
+	t.lKnX = 0; t.rKnX = 0
+	t.lAnX = 0; t.rAnX = 0
+end
+
+-- Character-scoped animation & feedback state
+local rigChar: Model? = nil
+local rigType: string = "None"
+local rigJoints: { [string]: Motor6D } = {}
+local rigConns: { RBXScriptConnection } = {}
+local feedbackInstances: { Instance } = {}
+local setupToken = 0
+
+local trailAtt0: Attachment? = nil
+local trailAtt1: Attachment? = nil
+local dashTrail: Trail? = nil
+local feetAtt: Attachment? = nil
+local feetBurst: ParticleEmitter? = nil
+local dashBurst: ParticleEmitter? = nil
+local anchorSpark: ParticleEmitter? = nil
+
+-- Ensure persistent anchor spark on ropeAtt1 (reused across respawns)
+do
+	local spark = Instance.new("ParticleEmitter")
+	spark.Name = "GrappleAnchorSpark"
+	spark.Color = COL_SPARK
+	spark.Size = SIZE_SPARK
+	spark.Transparency = TRANS_BURST
+	spark.Lifetime = NumberRange.new(0.18, 0.32)
+	spark.Speed = NumberRange.new(6, 16)
+	spark.SpreadAngle = Vector2.new(180, 180)
+	spark.LightEmission = 1.0
+	spark.Rate = 0
+	spark.Enabled = false
+	spark.Parent = ropeAtt1
+	anchorSpark = spark
+end
+
+-- Animation timers & edge-detection state (strictly separate from physState)
+local idlePhase = 0
+local runPhase = 0
+local grapplePulsePhase = 0
+local flipTimer = 0
+local flipDur = 0.34
+local flipPitch = 0
+local leapAnimTimer = 0
+local leapAnimDur = 0.52
+local landTimer = 0
+local landDur = 0.24
+local landStrength = 0
+local trailLinger = 0
+local prevYawDeg = 0
+local smoothYawRate = 0
+local wasGrounded = true
+local prevVertSpd = 0
+local wasGrappling = false
+local animLastJumpCount = 0
+local animLastDashCount = 0
+local animLastLeapCount = 0
+local animLastGrapCount = 0
+local fovOffset = 0
+local fovBase = BASE_FOV
+local fovReady = false
+
+local function resetAnimTimers()
+	idlePhase = 0
+	runPhase = 0
+	grapplePulsePhase = 0
+	flipTimer = 0
+	flipPitch = 0
+	leapAnimTimer = 0
+	landTimer = 0
+	landStrength = 0
+	trailLinger = 0
+	smoothYawRate = 0
+	wasGrounded = true
+	prevVertSpd = 0
+	wasGrappling = false
+	animLastJumpCount = 0
+	animLastDashCount = 0
+	animLastLeapCount = 0
+	animLastGrapCount = 0
+	fovOffset = 0
+	fovBase = BASE_FOV
+	resetPoseTable(curPose)
+	resetPoseTable(tgtPose)
+end
+
+local function resetJointTransforms()
+	for _, joint in pairs(rigJoints) do
+		if joint and joint.Parent then
+			joint.Transform = CFrame.identity
+		end
+	end
+end
+
+local function teardownCharacter(targetChar: Model?)
+	if targetChar and rigChar and targetChar ~= rigChar then
+		return
+	end
+	for i = #rigConns, 1, -1 do
+		local c = rigConns[i]
+		if c then c:Disconnect() end
+	end
+	table.clear(rigConns)
+	resetJointTransforms()
+	table.clear(rigJoints)
+	rigType = "None"
+	rigChar = nil
+
+	for i = #feedbackInstances, 1, -1 do
+		local inst = feedbackInstances[i]
+		if inst and inst.Parent then
+			inst:Destroy()
+		end
+	end
+	table.clear(feedbackInstances)
+
+	trailAtt0 = nil
+	trailAtt1 = nil
+	dashTrail = nil
+	feetAtt = nil
+	feetBurst = nil
+	dashBurst = nil
+
+	if ropeBeam and ropeBeam.Parent then
+		ropeBeam.Enabled = false
+		ropeBeam:Destroy()
+	end
+	if ropeAtt0 and ropeAtt0.Parent then
+		ropeAtt0:Destroy()
+	end
+	ropeAtt0 = nil
+	ropeBeam = nil
+	if anchorSpark and anchorSpark.Parent then
+		anchorSpark.Enabled = false
+	end
+	if facingAO and facingAO.Parent then
+		facingAO:Destroy()
+	end
+	facingAO = nil
+	resetAnimTimers()
+end
+
+local function cacheRigJoints(char: Model, hum: Humanoid)
+	table.clear(rigJoints)
+	rigType = "None"
+
+	-- Build a quick name lookup of Motor6D descendants once on spawn (never per-frame)
+	local found: { [string]: Motor6D } = {}
+	for _, desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("Motor6D") then
+			found[desc.Name] = desc
+		end
+	end
+
+	local isR15 = (hum.RigType == Enum.HumanoidRigType.R15) or (found["Root"] ~= nil and found["Waist"] ~= nil)
+	local isR6 = (not isR15) and ((hum.RigType == Enum.HumanoidRigType.R6) or (found["RootJoint"] ~= nil))
+
+	if isR15 then
+		rigType = "R15"
+		for _, name in ipairs(R15_JOINTS) do
+			local m = found[name]
+			if m then
+				rigJoints[name] = m
+			end
+		end
+	elseif isR6 then
+		rigType = "R6"
+		for _, name in ipairs(R6_JOINTS) do
+			local m = found[name]
+			if m then
+				rigJoints[name] = m
+			end
+		end
+	end
+end
+
+local function ensureFeedback(hrp: BasePart, hum: Humanoid)
+	if not hrp or not hrp.Parent then return end
+	if dashTrail and dashTrail.Parent == hrp and feetBurst and feetBurst.Parent and dashBurst and dashBurst.Parent then
+		return
+	end
+	if #feedbackInstances > 0 then
+		for i = #feedbackInstances, 1, -1 do
+			local inst = feedbackInstances[i]
+			if inst and inst.Parent then
+				inst:Destroy()
+			end
+		end
+		table.clear(feedbackInstances)
+	end
+
+	local feetOff = (hum.HipHeight > 0.1) and (hrp.Size.Y * 0.5 + hum.HipHeight) or (hrp.Size.Y * 0.5 + 2.0)
+
+	local t0 = Instance.new("Attachment")
+	t0.Name = "AnimTrailAtt0"
+	t0.Position = Vector3.new(0, 0.9, 0.25)
+	t0.Parent = hrp
+	table.insert(feedbackInstances, t0)
+	trailAtt0 = t0
+
+	local t1 = Instance.new("Attachment")
+	t1.Name = "AnimTrailAtt1"
+	t1.Position = Vector3.new(0, -0.9, 0.25)
+	t1.Parent = hrp
+	table.insert(feedbackInstances, t1)
+	trailAtt1 = t1
+
+	local tr = Instance.new("Trail")
+	tr.Name = "AnimSpeedTrail"
+	tr.Attachment0 = t0
+	tr.Attachment1 = t1
+	tr.Color = COL_TRAIL
+	tr.Transparency = TRANS_TRAIL
+	tr.WidthScale = WIDTH_TRAIL
+	tr.Lifetime = 0.22
+	tr.MinLength = 0.1
+	tr.FaceCamera = true
+	tr.LightEmission = 0.65
+	tr.Enabled = false
+	tr.Parent = hrp
+	table.insert(feedbackInstances, tr)
+	dashTrail = tr
+
+	local fAtt = Instance.new("Attachment")
+	fAtt.Name = "AnimFeetAtt"
+	fAtt.Position = Vector3.new(0, -feetOff + 0.15, 0)
+	fAtt.Parent = hrp
+	table.insert(feedbackInstances, fAtt)
+	feetAtt = fAtt
+
+	local fBurst = Instance.new("ParticleEmitter")
+	fBurst.Name = "AnimFeetBurst"
+	fBurst.Color = COL_JUMP
+	fBurst.Size = SIZE_BURST
+	fBurst.Transparency = TRANS_BURST
+	fBurst.Lifetime = NumberRange.new(0.22, 0.36)
+	fBurst.Speed = NumberRange.new(5, 14)
+	fBurst.SpreadAngle = Vector2.new(85, 85)
+	fBurst.EmissionDirection = Enum.NormalId.Top
+	fBurst.Drag = 4.5
+	fBurst.LightEmission = 0.35
+	fBurst.Rate = 0
+	fBurst.Enabled = false
+	fBurst.Parent = fAtt
+	table.insert(feedbackInstances, fBurst)
+	feetBurst = fBurst
+
+	local dBurst = Instance.new("ParticleEmitter")
+	dBurst.Name = "AnimDashBurst"
+	dBurst.Color = COL_DASH
+	dBurst.Size = SIZE_BURST
+	dBurst.Transparency = TRANS_BURST
+	dBurst.Lifetime = NumberRange.new(0.18, 0.30)
+	dBurst.Speed = NumberRange.new(8, 18)
+	dBurst.SpreadAngle = Vector2.new(45, 45)
+	dBurst.EmissionDirection = Enum.NormalId.Back
+	dBurst.Drag = 5.0
+	dBurst.LightEmission = 0.75
+	dBurst.Rate = 0
+	dBurst.Enabled = false
+	dBurst.Parent = hrp
+	table.insert(feedbackInstances, dBurst)
+	dashBurst = dBurst
+end
+
+local function emitFeetBurst(col: ColorSequence, count: number)
+	if feetBurst and feetBurst.Parent then
+		feetBurst.Color = col
+		feetBurst:Emit(count)
+	end
+end
+
+local function emitDashBurst(count: number)
+	if dashBurst and dashBurst.Parent then
+		dashBurst:Emit(count)
+	end
+end
+
+local function applyPoseToRig()
+	local p = curPose
+	if rigType == "R15" then
+		local root = rigJoints["Root"]
+		if root and root.Parent then
+			root.Transform = CFrame.new(0, p.bobY, 0) * CFrame.Angles(p.rootLean + flipPitch, p.rootYaw, p.rootBank)
+		end
+		local waist = rigJoints["Waist"]
+		if waist and waist.Parent then
+			waist.Transform = CFrame.Angles(p.waistLean, p.waistYaw, p.waistBank)
+		end
+		local neck = rigJoints["Neck"]
+		if neck and neck.Parent then
+			neck.Transform = CFrame.Angles(p.neckPitch, p.neckYaw, 0)
+		end
+		local lSh = rigJoints["LeftShoulder"]
+		if lSh and lSh.Parent then
+			lSh.Transform = CFrame.Angles(p.lShX, 0, p.lShZ)
+		end
+		local rSh = rigJoints["RightShoulder"]
+		if rSh and rSh.Parent then
+			rSh.Transform = CFrame.Angles(p.rShX, 0, p.rShZ)
+		end
+		local lEl = rigJoints["LeftElbow"]
+		if lEl and lEl.Parent then
+			lEl.Transform = CFrame.Angles(p.lElX, 0, 0)
+		end
+		local rEl = rigJoints["RightElbow"]
+		if rEl and rEl.Parent then
+			rEl.Transform = CFrame.Angles(p.rElX, 0, 0)
+		end
+		local lHi = rigJoints["LeftHip"]
+		if lHi and lHi.Parent then
+			lHi.Transform = CFrame.Angles(p.lHiX, 0, p.lHiZ)
+		end
+		local rHi = rigJoints["RightHip"]
+		if rHi and rHi.Parent then
+			rHi.Transform = CFrame.Angles(p.rHiX, 0, p.rHiZ)
+		end
+		local lKn = rigJoints["LeftKnee"]
+		if lKn and lKn.Parent then
+			lKn.Transform = CFrame.Angles(p.lKnX, 0, 0)
+		end
+		local rKn = rigJoints["RightKnee"]
+		if rKn and rKn.Parent then
+			rKn.Transform = CFrame.Angles(p.rKnX, 0, 0)
+		end
+		local lAn = rigJoints["LeftAnkle"]
+		if lAn and lAn.Parent then
+			lAn.Transform = CFrame.Angles(p.lAnX, 0, 0)
+		end
+		local rAn = rigJoints["RightAnkle"]
+		if rAn and rAn.Parent then
+			rAn.Transform = CFrame.Angles(p.rAnX, 0, 0)
+		end
+	elseif rigType == "R6" then
+		-- Verified R6 C0-space axes:
+		-- RootJoint/Neck C0 = Angles(-pi/2, 0, pi): Tx=+lean fwd, Ty=bank (-X), Tz=yaw (left), Z=vertical bob
+		-- Right Shoulder/Hip C0 = Angles(0, pi/2, 0): Tz=+swing fwd, Tx=-abduct out (+X)
+		-- Left Shoulder/Hip C0 = Angles(0, -pi/2, 0): Tz=-swing fwd, Tx=+abduct out (-X)
+		local totalLean = p.rootLean + p.waistLean + flipPitch
+		local totalBank = p.rootBank + p.waistBank
+		local totalYaw = p.rootYaw + p.waistYaw
+		local rootJ = rigJoints["RootJoint"]
+		if rootJ and rootJ.Parent then
+			rootJ.Transform = CFrame.new(0, 0, p.bobY) * CFrame.Angles(-totalLean, totalBank, totalYaw)
+		end
+		local neck = rigJoints["Neck"]
+		if neck and neck.Parent then
+			neck.Transform = CFrame.Angles(-p.neckPitch, 0, p.neckYaw)
+		end
+		local rSh = rigJoints["Right Shoulder"]
+		if rSh and rSh.Parent then
+			rSh.Transform = CFrame.Angles(-p.rShZ, 0, p.rShX)
+		end
+		local lSh = rigJoints["Left Shoulder"]
+		if lSh and lSh.Parent then
+			lSh.Transform = CFrame.Angles(p.lShZ, 0, -p.lShX)
+		end
+		local rHi = rigJoints["Right Hip"]
+		if rHi and rHi.Parent then
+			rHi.Transform = CFrame.Angles(-p.rHiZ, 0, p.rHiX)
+		end
+		local lHi = rigJoints["Left Hip"]
+		if lHi and lHi.Parent then
+			lHi.Transform = CFrame.Angles(p.lHiZ, 0, -p.lHiX)
+		end
+	end
+end
+
+local function smoothPose(alpha: number)
+	local c = curPose
+	local t = tgtPose
+	c.bobY += (t.bobY - c.bobY) * alpha
+	c.rootLean += (t.rootLean - c.rootLean) * alpha
+	c.rootBank += (t.rootBank - c.rootBank) * alpha
+	c.rootYaw += (t.rootYaw - c.rootYaw) * alpha
+	c.waistLean += (t.waistLean - c.waistLean) * alpha
+	c.waistBank += (t.waistBank - c.waistBank) * alpha
+	c.waistYaw += (t.waistYaw - c.waistYaw) * alpha
+	c.neckPitch += (t.neckPitch - c.neckPitch) * alpha
+	c.neckYaw += (t.neckYaw - c.neckYaw) * alpha
+	c.lShX += (t.lShX - c.lShX) * alpha
+	c.lShZ += (t.lShZ - c.lShZ) * alpha
+	c.rShX += (t.rShX - c.rShX) * alpha
+	c.rShZ += (t.rShZ - c.rShZ) * alpha
+	c.lElX += (t.lElX - c.lElX) * alpha
+	c.rElX += (t.rElX - c.rElX) * alpha
+	c.lHiX += (t.lHiX - c.lHiX) * alpha
+	c.lHiZ += (t.lHiZ - c.lHiZ) * alpha
+	c.rHiX += (t.rHiX - c.rHiX) * alpha
+	c.rHiZ += (t.rHiZ - c.rHiZ) * alpha
+	c.lKnX += (t.lKnX - c.lKnX) * alpha
+	c.rKnX += (t.rKnX - c.rKnX) * alpha
+	c.lAnX += (t.lAnX - c.lAnX) * alpha
+	c.rAnX += (t.rAnX - c.rAnX) * alpha
+end
+
+local function updateAnimAndFeedback(dt: number, hrp: BasePart, hum: Humanoid, cam: Camera)
+	local aDt = math.clamp(dt, 0, 0.05)
+	if aDt <= 0 then return end
+
+	-- Read-only snapshot of physics state
+	local velM = physState.vel
+	local vx = velM.X * M2S
+	local vy = velM.Y * M2S
+	local vz = velM.Z * M2S
+	local hSpd = math.sqrt(vx * vx + vz * vz)
+	local localVel = hrp.CFrame:VectorToObjectSpace(Vector3.new(vx, vy, vz))
+	local fwdSpd = -localVel.Z
+	local strSpd = localVel.X
+	local isGrounded: boolean = physState.isGrounded
+	local isDashing: boolean = physState.dashDurTimer > 0
+	local isGrappling: boolean = physState.isGrappling
+
+	-- Turn rate from yawDeg delta (wrapped to [-180, 180])
+	local curYaw = physState.yawDeg
+	local dyaw = (curYaw - prevYawDeg + 540) % 360 - 180
+	prevYawDeg = curYaw
+	local rawYawRate = math.clamp(dyaw / math.max(aDt, 0.008), -360, 360)
+	smoothYawRate += (rawYawRate - smoothYawRate) * (1 - math.exp(-10 * aDt))
+
+	-- Edge-triggered feedback pulses from read-only counters
+	if physState.jumpFires > animLastJumpCount then
+		local jumpedCount = physState.jumpFires - animLastJumpCount
+		animLastJumpCount = physState.jumpFires
+		local isDoubleJump = (not wasGrounded) or (physState.remainingJumps < (physState.maxJumps - 1))
+		if isDoubleJump and jumpedCount >= 1 then
+			flipTimer = flipDur
+			emitFeetBurst(COL_DASH, 10)
+		else
+			emitFeetBurst(COL_JUMP, 7)
+		end
+	end
+
+	if physState.dashFires > animLastDashCount then
+		animLastDashCount = physState.dashFires
+		trailLinger = 0.14
+		emitDashBurst(12)
+	end
+
+	if physState.leapFires > animLastLeapCount then
+		animLastLeapCount = physState.leapFires
+		leapAnimTimer = leapAnimDur
+		trailLinger = 0.24
+		emitFeetBurst(COL_LEAP, 14)
+	end
+
+	if physState.grappleFires > animLastGrapCount then
+		animLastGrapCount = physState.grappleFires
+		if anchorSpark and anchorSpark.Parent then
+			anchorSpark:Emit(14)
+		end
+	end
+
+	-- Landing squash edge detect
+	if (not wasGrounded) and isGrounded and prevVertSpd < -10.0 then
+		landStrength = math.clamp((-prevVertSpd - 10.0) / 70.0, 0.18, 1.0)
+		landTimer = landDur
+		emitFeetBurst(COL_LAND, math.floor(5 + landStrength * 9))
+	end
+	wasGrounded = isGrounded
+	prevVertSpd = vy
+
+	-- Advance timers
+	if flipTimer > 0 then flipTimer = math.max(0, flipTimer - aDt) end
+	if leapAnimTimer > 0 then leapAnimTimer = math.max(0, leapAnimTimer - aDt) end
+	if landTimer > 0 then landTimer = math.max(0, landTimer - aDt) end
+	if trailLinger > 0 then trailLinger = math.max(0, trailLinger - aDt) end
+
+	-- Reset target pose
+	local t = tgtPose
+	resetPoseTable(t)
+
+	local blendRate = 13.0
+
+	if isDashing then
+		-- Horizontal torpedo stretch/lean
+		blendRate = 22.0
+		local pitchFactor = math.clamp(vy / 80.0, -0.35, 0.55)
+		t.bobY = -0.35
+		t.rootLean = -1.02 + pitchFactor * 0.45
+		t.waistLean = -0.18
+		t.rootBank = math.clamp(-strSpd * 0.008, -0.25, 0.25)
+		t.neckPitch = 0.72
+		t.lShX = -1.25; t.lShZ = -0.24
+		t.rShX = -1.25; t.rShZ = 0.24
+		t.lElX = 0.35; t.rElX = 0.35
+		t.lHiX = -0.38; t.rHiX = -0.52
+		t.lKnX = -0.28; t.rKnX = -0.45
+		t.lAnX = -0.35; t.rAnX = -0.35
+	elseif isGrappling then
+		-- Dynamic arm-reach toward grappleAnchor + athletic swing lean
+		blendRate = 16.0
+		local anchorWorld = physState.grappleAnchor * M2S
+		local localAnchor = hrp.CFrame:PointToObjectSpace(anchorWorld)
+		local reachPitch = math.atan2(localAnchor.Y, math.max(0.5, -localAnchor.Z))
+		local reachYaw = math.atan2(localAnchor.X, math.max(0.5, -localAnchor.Z))
+		local rArmFwd = math.clamp(1.55 + reachPitch * 0.85, 0.85, 2.75)
+		local rArmOut = math.clamp(reachYaw * 0.65, -0.45, 0.85)
+
+		t.bobY = 0.12
+		t.rootLean = math.clamp(-0.36 - hSpd * 0.004, -0.68, -0.18)
+		t.rootBank = math.clamp(-strSpd * 0.01 - smoothYawRate * 0.0014, -0.38, 0.38)
+		t.waistYaw = math.clamp(-rArmOut * 0.35, -0.32, 0.32)
+		t.neckPitch = 0.28
+		t.rShX = rArmFwd; t.rShZ = rArmOut
+		t.rElX = 0.12
+		t.lShX = -0.65; t.lShZ = -0.48
+		t.lElX = 0.55
+		t.lHiX = 0.45; t.lKnX = -0.78
+		t.rHiX = -0.32; t.rKnX = -0.52
+	elseif leapAnimTimer > 0 then
+		-- Heroic coil-to-launch upward stretch
+		blendRate = 18.0
+		local u = 1.0 - (leapAnimTimer / leapAnimDur)
+		if u < 0.16 then
+			-- Brief anticipatory coil
+			local k = math.sin((u / 0.16) * PI * 0.5)
+			t.bobY = -0.55 * k
+			t.rootLean = -0.28 * k
+			t.lShX = -0.55 * k; t.rShX = -0.55 * k
+			t.lHiX = 0.65 * k; t.rHiX = 0.65 * k
+			t.lKnX = -0.95 * k; t.rKnX = -0.95 * k
+		else
+			-- Explosive upward launch arch
+			local e = math.clamp((u - 0.16) / 0.84, 0, 1)
+			local env = math.sin(e * PI)
+			t.bobY = 0.22 * env
+			t.rootLean = -0.16 - 0.14 * env
+			t.waistLean = 0.18 * env
+			t.neckPitch = 0.16 * env
+			t.rShX = 2.45 * env; t.rShZ = 0.16
+			t.lShX = -0.55 * env; t.lShZ = -0.38
+			t.lElX = 0.45; t.rElX = 0.18
+			t.rHiX = 0.82 * env; t.rKnX = -1.15 * env
+			t.lHiX = -0.52 * env; t.lKnX = -0.32 * env
+		end
+	elseif isGrounded then
+		if hSpd < 1.5 then
+			-- Idle breathing & subtle weight sway
+			idlePhase = (idlePhase + aDt * 2.2) % TWO_PI
+			local breath = math.sin(idlePhase)
+			local sway = math.sin(idlePhase * 0.5)
+			t.bobY = breath * 0.045
+			t.waistLean = -0.02 + breath * 0.025
+			t.rootBank = sway * 0.025
+			t.waistBank = -sway * 0.018
+			t.neckPitch = -breath * 0.02
+			t.lShX = breath * 0.035; t.lShZ = -0.08 - breath * 0.02
+			t.rShX = -breath * 0.035; t.rShZ = 0.08 + breath * 0.02
+			t.lElX = 0.22; t.rElX = 0.22
+			t.lHiZ = -0.02; t.rHiZ = 0.02
+			t.lKnX = -0.04; t.rKnX = -0.04
+		else
+			-- Expressive speed-driven running stride with lean, banking & counter-twist
+			local strideRate = math.clamp(hSpd * 0.34, 4.5, 16.5)
+			runPhase = (runPhase + aDt * strideRate) % TWO_PI
+			local amp = math.clamp(hSpd / 26.0, 0.22, 1.32)
+			local s = math.sin(runPhase)
+			local c = math.cos(runPhase)
+			local absS = math.abs(s)
+			local backSign = (fwdSpd < -1.0) and -1.0 or 1.0
+
+			local leanAmt = math.clamp(fwdSpd * 0.0085, -0.22, 0.42)
+			local bankAmt = math.clamp(-strSpd * 0.0085 - smoothYawRate * 0.0012, -0.32, 0.32)
+
+			t.bobY = (absS - 0.55) * 0.30 * amp
+			t.rootLean = -leanAmt * 0.65
+			t.waistLean = -leanAmt * 0.55
+			t.rootBank = bankAmt
+			t.waistBank = -bankAmt * 0.35
+			t.waistYaw = s * 0.16 * amp
+			t.neckPitch = leanAmt * 0.55
+			t.neckYaw = -t.waistYaw * 0.65
+
+			-- Legs: forward swing + sharp knee bend on recovery
+			local hipSwing = 0.92 * amp * backSign
+			t.lHiX = s * hipSwing
+			t.rHiX = -s * hipSwing
+			t.lKnX = -math.max(0, c * 0.95 + 0.28) * amp
+			t.rKnX = -math.max(0, -c * 0.95 + 0.28) * amp
+			t.lAnX = -t.lHiX * 0.25
+			t.rAnX = -t.rHiX * 0.25
+
+			-- Arms: counter-swing with bent elbows
+			local armSwing = 0.85 * amp * backSign
+			t.lShX = -s * armSwing
+			t.rShX = s * armSwing
+			t.lShZ = -0.10 - 0.06 * amp
+			t.rShZ = 0.10 + 0.06 * amp
+			t.lElX = 0.42 + math.max(0, -s) * 0.62 * amp
+			t.rElX = 0.42 + math.max(0, s) * 0.62 * amp
+		end
+	else
+		-- Airborne: jump rise (tucked) vs fall descent (splayed air control)
+		if vy > 3.0 then
+			local riseK = math.clamp(vy / 55.0, 0.2, 1.0)
+			t.rootLean = -0.14 * riseK
+			t.rootBank = math.clamp(-strSpd * 0.007 - smoothYawRate * 0.001, -0.26, 0.26)
+			t.lShX = 0.55 * riseK; t.lShZ = -0.35
+			t.rShX = 0.45 * riseK; t.rShZ = 0.35
+			t.lElX = 0.55; t.rElX = 0.55
+			t.lHiX = 0.72 * riseK; t.lKnX = -1.05 * riseK
+			t.rHiX = -0.22 * riseK; t.rKnX = -0.45 * riseK
+		else
+			local fallK = math.clamp(-vy / 85.0, 0.15, 1.0)
+			t.rootLean = -0.06 - 0.22 * fallK
+			t.rootBank = math.clamp(-strSpd * 0.007 - smoothYawRate * 0.001, -0.28, 0.28)
+			t.lShX = 0.38; t.lShZ = -0.68 - 0.25 * fallK
+			t.rShX = 0.38; t.rShZ = 0.68 + 0.25 * fallK
+			t.lElX = 0.35; t.rElX = 0.35
+			t.lHiX = -0.18; t.lHiZ = -0.14 - 0.08 * fallK
+			t.rHiX = 0.16; t.rHiZ = 0.14 + 0.08 * fallK
+			t.lKnX = -0.35; t.rKnX = -0.52
+		end
+	end
+
+	-- Overlay: double-jump aerial tuck flip (snappy pitch pulse, never spins camera or un-spins rootLean!)
+	if flipTimer > 0 then
+		blendRate = 28.0
+		local fProg = 1.0 - (flipTimer / flipDur)
+		local tuck = math.sin(fProg * PI)
+		flipPitch = -fProg * TWO_PI
+		t.waistLean = -0.38 * tuck
+		t.lShX = 0.95 * tuck; t.rShX = 0.95 * tuck
+		t.lElX = 0.95 * tuck; t.rElX = 0.95 * tuck
+		t.lHiX = 1.15 * tuck; t.rHiX = 1.15 * tuck
+		t.lKnX = -1.55 * tuck; t.rKnX = -1.55 * tuck
+	else
+		flipPitch = 0
+	end
+
+	-- Overlay: landing squash & recovery bounce proportional to impact speed
+	if landTimer > 0 then
+		local lProg = 1.0 - (landTimer / landDur)
+		local squash = math.sin(lProg * PI) * (1.0 - lProg * 0.35) * landStrength
+		t.bobY -= 0.85 * squash
+		t.rootLean -= 0.26 * squash
+		t.waistLean -= 0.20 * squash
+		t.lShZ -= 0.32 * squash
+		t.rShZ += 0.32 * squash
+		t.lElX += 0.35 * squash
+		t.rElX += 0.35 * squash
+		t.lHiX += 0.55 * squash
+		t.rHiX += 0.55 * squash
+		t.lKnX -= 0.95 * squash
+		t.rKnX -= 0.95 * squash
+	end
+
+	local alpha = 1.0 - math.exp(-blendRate * aDt)
+	smoothPose(alpha)
+
+	-- Trail visibility (enabled only during dash, leap, grapple, or fast fall)
+	if dashTrail and dashTrail.Parent then
+		dashTrail.Enabled = isDashing or (trailLinger > 0) or (leapAnimTimer > 0.12) or (isGrappling and hSpd > 38) or (not isGrounded and vy < -95)
+	end
+
+	-- Grapple rope pulse & anchor spark
+	if isGrappling then
+		grapplePulsePhase = (grapplePulsePhase + aDt * 14.0) % TWO_PI
+		if ropeBeam and ropeBeam.Parent then
+			local pulse = 0.5 + 0.5 * math.sin(grapplePulsePhase)
+			ropeBeam.Width0 = 0.38 + pulse * 0.14
+			ropeBeam.Width1 = 0.26 + pulse * 0.12
+			ropeBeam.Color = COL_ROPE_PULSE
+		end
+		if anchorSpark and anchorSpark.Parent then
+			if not wasGrappling then
+				anchorSpark.Enabled = true
+				anchorSpark.Rate = 24
+			end
+		end
+	elseif wasGrappling then
+		if ropeBeam and ropeBeam.Parent then
+			ropeBeam.Width0 = 0.45
+			ropeBeam.Width1 = 0.35
+			ropeBeam.Color = COL_ROPE_IDLE
+		end
+		if anchorSpark and anchorSpark.Parent then
+			anchorSpark.Rate = 0
+			anchorSpark.Enabled = false
+		end
+	end
+	wasGrappling = isGrappling
+
+	-- Gentle, clamped dynamic Camera FOV kick (never fights CamTour Scriptable or initial framedOnce shot)
+	if fovReady and cam.CameraType == Enum.CameraType.Custom then
+		fovBase += (BASE_FOV - fovBase) * (1.0 - math.exp(-2.5 * aDt))
+		local spdBonus = math.clamp((hSpd - 28.0) / 85.0, 0, 1) * 5.0
+		local kick = 0
+		if isDashing then kick = 8.0
+		elseif leapAnimTimer > 0.22 then kick = 5.5
+		elseif isGrappling then kick = 4.5 end
+		local tgtFovOff = math.min(spdBonus + kick, 12.0)
+		local fovRate = (tgtFovOff > fovOffset) and 11.0 or 6.0
+		fovOffset += (tgtFovOff - fovOffset) * (1.0 - math.exp(-fovRate * aDt))
+		cam.FieldOfView = math.clamp(fovBase + fovOffset, MIN_FOV, MAX_FOV)
+	end
+end
+
+-- ============================================================================
+-- Original Core Physics / Remotes / Input Wiring (Preserved 100%)
+-- ============================================================================
+
 local function getHRP(): BasePart?
 	local ch = plr.Character
 	return ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -55,7 +869,7 @@ local function ensureRope(hrp: BasePart): boolean
 		if ropeBeam and ropeBeam.Parent then ropeBeam:Destroy() end
 		ropeBeam = Instance.new("Beam", hrp)
 		ropeBeam.Attachment0 = ropeAtt0; ropeBeam.Attachment1 = ropeAtt1
-		ropeBeam.Color = ColorSequence.new(Color3.fromRGB(255, 76, 48))
+		ropeBeam.Color = COL_ROPE_IDLE
 		ropeBeam.Width0 = 0.45; ropeBeam.Width1 = 0.35; ropeBeam.Enabled = false
 	end
 	return true
@@ -64,6 +878,10 @@ end
 local function disableRope()
 	if physState then physState.isGrappling = false end
 	if ropeBeam and ropeBeam.Parent then ropeBeam.Enabled = false end
+	if anchorSpark and anchorSpark.Parent then
+		anchorSpark.Rate = 0
+		anchorSpark.Enabled = false
+	end
 end
 
 local function syncStateConfig()
@@ -96,13 +914,17 @@ local function computeFeetOffset(hrp: BasePart, hum: Humanoid): number
 end
 
 local function setupCharacter(char: Model)
+	setupToken += 1
+	local myToken = setupToken
+	teardownCharacter(nil)
+
 	activeArc = nil; ropeAtt0 = nil; ropeBeam = nil; facingAO = nil
 	dashQueued = false; leapQueued = false; jumpQueued = false; grappleHeld = false
 	physAcc = 0; lastDashCount = 0; lastLeapCount = 0; lastGrapCount = 0
 
 	local hrp = char:WaitForChild("HumanoidRootPart", 5) :: BasePart?
 	local hum = char:WaitForChild("Humanoid", 5) :: Humanoid?
-	if not hrp or not hum then return end
+	if myToken ~= setupToken or not hrp or not hum or not char.Parent then return end
 
 	-- Hand full movement authority to shared MotionController (exact same path as AI clones!)
 	hum.PlatformStand = true
@@ -122,15 +944,37 @@ local function setupCharacter(char: Model)
 
 	MotionController.ensureAntiGravity(hrp)
 	ensureRope(hrp)
+
+	rigChar = char
+	cacheRigJoints(char, hum)
+	ensureFeedback(hrp, hum)
+
+	table.insert(rigConns, hum.Died:Connect(function()
+		resetJointTransforms()
+		if dashTrail and dashTrail.Parent then dashTrail.Enabled = false end
+		if ropeBeam and ropeBeam.Parent then ropeBeam.Enabled = false end
+		if anchorSpark and anchorSpark.Parent then anchorSpark.Enabled = false end
+	end))
+	table.insert(rigConns, char.AncestryChanged:Connect(function(_, parent)
+		if parent == nil then
+			teardownCharacter(char)
+		end
+	end))
+
 	physState = MotionController.newState(hrp.Position, hrp.Position + Vector3.new(0, 0, -10), {
 		mask = 3,
 		feetOffsetStuds = computeFeetOffset(hrp, hum),
 	})
 	syncStateConfig()
+	prevYawDeg = physState.yawDeg
+	wasGrounded = physState.isGrounded
 	_G.PlayerMotionState = physState
 end
 
 local framedOnce = false
+plr.CharacterRemoving:Connect(function(char)
+	teardownCharacter(char)
+end)
 plr.CharacterAdded:Connect(function(char)
 	task.spawn(setupCharacter, char)
 	if not framedOnce then
@@ -141,11 +985,19 @@ plr.CharacterAdded:Connect(function(char)
 			if hrp and cam and hrp.Position.Z > 450 then
 				cam.FieldOfView = 78
 				cam.CFrame = CFrame.lookAt(hrp.Position + Vector3.new(0, 14.0, 26.0), Vector3.new(0, 320, 0))
+				fovBase = cam.FieldOfView
+				fovOffset = 0
 			end
+			fovReady = true
 		end)
+	else
+		fovReady = true
 	end
 end)
-if plr.Character then task.spawn(setupCharacter, plr.Character) end
+if plr.Character then
+	fovReady = true
+	task.spawn(setupCharacter, plr.Character)
+end
 
 LaunchPlayerRE.OnClientEvent:Connect(function(destOrVel, flightTime)
 	local char = plr.Character
@@ -278,6 +1130,8 @@ RunService.Heartbeat:Connect(function(dt)
 	local cam = workspace.CurrentCamera
 	if not hrp or not hum or hum.Health <= 0 or not physState or not cam then
 		if ropeBeam then ropeBeam.Enabled = false end
+		if dashTrail and dashTrail.Parent then dashTrail.Enabled = false end
+		if anchorSpark and anchorSpark.Parent then anchorSpark.Enabled = false end
 		return
 	end
 
@@ -293,6 +1147,24 @@ RunService.Heartbeat:Connect(function(dt)
 		hrp.CFrame = CFrame.new(p, p + flatLook.Unit)
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		physState.vel = Vector3.zero
+		if rigType ~= "None" then
+			local pt = tgtPose
+			resetPoseTable(pt)
+			flipPitch = 0
+			pt.rootLean = -0.35 - 0.25 * math.sin(t * PI)
+			pt.lShX = -0.85; pt.rShX = -0.85
+			pt.lShZ = -0.35; pt.rShZ = 0.35
+			pt.lHiX = 0.45; pt.rHiX = -0.35
+			pt.lKnX = -0.85; pt.rKnX = -0.45
+			smoothPose(1.0 - math.exp(-14.0 * math.clamp(dt, 0, 0.05)))
+		end
+		if fovReady and cam.CameraType == Enum.CameraType.Custom then
+			local aDt = math.clamp(dt, 0, 0.05)
+			fovBase += (BASE_FOV - fovBase) * (1.0 - math.exp(-2.5 * aDt))
+			fovOffset += (0 - fovOffset) * (1.0 - math.exp(-6.0 * aDt))
+			cam.FieldOfView = math.clamp(fovBase + fovOffset, MIN_FOV, MAX_FOV)
+		end
+		if dashTrail and dashTrail.Parent then dashTrail.Enabled = true end
 		if t >= 1 then
 			activeArc = nil
 			MotionController.setAntiGravity(hrp, true)
@@ -371,7 +1243,26 @@ RunService.Heartbeat:Connect(function(dt)
 		ropeBeam.Enabled = false
 	end
 
+	-- Procedural R15/R6 character animation & tactile feedback (strictly read-only on physState)
+	if rigChar == char and rigType ~= "None" then
+		updateAnimAndFeedback(dt, hrp, hum, cam)
+	end
+
 	_G.AbilityCDs.dashRem = physState.dashCdTimer
 	_G.AbilityCDs.leapRem = physState.hasLeapt and 1.0 or 0
 	_G.AbilityCDs.grappleReady = physState.availGrapple
+end)
+
+-- Write procedural Motor6D.Transform in Stepped so it cleanly overrides Animator right before physics/render.
+RunService.Stepped:Connect(function()
+	local char = plr.Character
+	if not char or not char.Parent or rigChar ~= char or rigType == "None" then
+		return
+	end
+	local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hrp or not hum or hum.Health <= 0 then
+		return
+	end
+	applyPoseToRig()
 end)
