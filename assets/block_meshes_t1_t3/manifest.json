@@ -1,0 +1,245 @@
+{
+  "kit_version": "r7",
+  "blender_version": "3.4.1",
+  "resolution": [
+    1280,
+    720
+  ],
+  "samples": 36,
+  "topdown_samples": 48,
+  "closeup_samples": 56,
+  "sample_clamp_direct": 2.4,
+  "sample_clamp_indirect": 1.0,
+  "scale": "1 BU = ~3 Roblox studs",
+  "themes": {
+    "sunlit_clockwork": {
+      "pieces": {
+        "t1_courtyard": {
+          "file": "t1_courtyard.glb",
+          "triangles": 1168,
+          "bytes": 1031312,
+          "embedded_images": 12
+        },
+        "t1_step_blocks": {
+          "file": "t1_step_blocks.glb",
+          "triangles": 568,
+          "bytes": 996428,
+          "embedded_images": 12
+        },
+        "t1_jump_pad": {
+          "file": "t1_jump_pad.glb",
+          "triangles": 584,
+          "bytes": 726892,
+          "embedded_images": 9
+        },
+        "t2_deck": {
+          "file": "t2_deck.glb",
+          "triangles": 812,
+          "bytes": 1008308,
+          "embedded_images": 12
+        },
+        "t2_dash_span": {
+          "file": "t2_dash_span.glb",
+          "triangles": 588,
+          "bytes": 724100,
+          "embedded_images": 9
+        },
+        "t2_dash_ring": {
+          "file": "t2_dash_ring.glb",
+          "triangles": 2724,
+          "bytes": 237488,
+          "embedded_images": 3
+        },
+        "t3_leap_beam": {
+          "file": "t3_leap_beam.glb",
+          "triangles": 4332,
+          "bytes": 880440,
+          "embedded_images": 9
+        },
+        "t3_recv_balcony": {
+          "file": "t3_recv_balcony.glb",
+          "triangles": 744,
+          "bytes": 1006256,
+          "embedded_images": 12
+        },
+        "t3_clockwork_belfry": {
+          "file": "t3_clockwork_belfry.glb",
+          "triangles": 11572,
+          "bytes": 1854260,
+          "embedded_images": 17
+        }
+      },
+      "total_triangles": 23092,
+      "sky_horizon": [
+        182,
+        220,
+        248
+      ],
+      "sky_zenith": [
+        68,
+        130,
+        204
+      ],
+      "renders": [
+        "sunlit_clockwork_hero.jpg",
+        "sunlit_clockwork_opposite.jpg",
+        "sunlit_clockwork_closeup.jpg",
+        "sunlit_clockwork_topdown.jpg"
+      ],
+      "build_render_seconds": 181.25
+    },
+    "industrial_skyforge": {
+      "pieces": {
+        "t1_foundry_bay": {
+          "file": "t1_foundry_bay.glb",
+          "triangles": 732,
+          "bytes": 831448,
+          "embedded_images": 9
+        },
+        "t1_launch_gantry": {
+          "file": "t1_launch_gantry.glb",
+          "triangles": 540,
+          "bytes": 821492,
+          "embedded_images": 9
+        },
+        "t1_jump_pad": {
+          "file": "t1_jump_pad.glb",
+          "triangles": 324,
+          "bytes": 806728,
+          "embedded_images": 9
+        },
+        "t2_deck": {
+          "file": "t2_deck.glb",
+          "triangles": 732,
+          "bytes": 833844,
+          "embedded_images": 9
+        },
+        "t2_dash_rail": {
+          "file": "t2_dash_rail.glb",
+          "triangles": 300,
+          "bytes": 806708,
+          "embedded_images": 9
+        },
+        "t2_dash_chevron": {
+          "file": "t2_dash_chevron.glb",
+          "triangles": 1440,
+          "bytes": 545716,
+          "embedded_images": 6
+        },
+        "t3_leap_thruster": {
+          "file": "t3_leap_thruster.glb",
+          "triangles": 1836,
+          "bytes": 905036,
+          "embedded_images": 9
+        },
+        "t3_recv_balcony": {
+          "file": "t3_recv_balcony.glb",
+          "triangles": 384,
+          "bytes": 808268,
+          "embedded_images": 9
+        },
+        "t3_turbine_stacks": {
+          "file": "t3_turbine_stacks.glb",
+          "triangles": 19796,
+          "bytes": 2017060,
+          "embedded_images": 12
+        }
+      },
+      "total_triangles": 26084,
+      "sky_horizon": [
+        224,
+        232,
+        244
+      ],
+      "sky_zenith": [
+        64,
+        86,
+        128
+      ],
+      "renders": [
+        "industrial_skyforge_hero.jpg",
+        "industrial_skyforge_opposite.jpg",
+        "industrial_skyforge_closeup.jpg",
+        "industrial_skyforge_topdown.jpg"
+      ],
+      "build_render_seconds": 116.21
+    },
+    "crimson_jade_pagoda": {
+      "pieces": {
+        "t1_zen_courtyard": {
+          "file": "t1_zen_courtyard.glb",
+          "triangles": 1620,
+          "bytes": 1258592,
+          "embedded_images": 15
+        },
+        "t1_moon_gate": {
+          "file": "t1_moon_gate.glb",
+          "triangles": 1168,
+          "bytes": 1031752,
+          "embedded_images": 12
+        },
+        "t1_jump_pad": {
+          "file": "t1_jump_pad.glb",
+          "triangles": 584,
+          "bytes": 540908,
+          "embedded_images": 9
+        },
+        "t2_deck": {
+          "file": "t2_deck.glb",
+          "triangles": 1472,
+          "bytes": 1209292,
+          "embedded_images": 15
+        },
+        "t2_dash_rail": {
+          "file": "t2_dash_rail.glb",
+          "triangles": 552,
+          "bytes": 702328,
+          "embedded_images": 12
+        },
+        "t2_torii_arch": {
+          "file": "t2_torii_arch.glb",
+          "triangles": 768,
+          "bytes": 998956,
+          "embedded_images": 12
+        },
+        "t3_leap_beam": {
+          "file": "t3_leap_beam.glb",
+          "triangles": 4936,
+          "bytes": 729516,
+          "embedded_images": 9
+        },
+        "t3_entry_terrace": {
+          "file": "t3_entry_terrace.glb",
+          "triangles": 604,
+          "bytes": 707240,
+          "embedded_images": 12
+        },
+        "t3_pagoda_spire": {
+          "file": "t3_pagoda_spire.glb",
+          "triangles": 10924,
+          "bytes": 1929296,
+          "embedded_images": 16
+        }
+      },
+      "total_triangles": 22628,
+      "sky_horizon": [
+        238,
+        192,
+        206
+      ],
+      "sky_zenith": [
+        64,
+        52,
+        114
+      ],
+      "renders": [
+        "crimson_jade_pagoda_hero.jpg",
+        "crimson_jade_pagoda_opposite.jpg",
+        "crimson_jade_pagoda_closeup.jpg",
+        "crimson_jade_pagoda_topdown.jpg"
+      ],
+      "build_render_seconds": 117.39
+    }
+  },
+  "total_seconds": 422.09
+}
