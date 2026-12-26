@@ -598,3 +598,564 @@ def add_sculpted_airship(name, dock_edge_pt, yaw_rad, mats, col, scale=1.0):
         mp = Matrix.Translation(prop_c) @ rot_m @ Matrix.Rotation(pa, 4, "X") @ Matrix.Diagonal((0.025 * scale, 0.24 * scale, 0.042 * scale, 1.0))
         bmesh.ops.create_cube(bm_prop, size=1.0, matrix=mp)
     make_obj(f"{name}_Propeller", bm_prop, mats["gold_leaf"], col, smooth=False)
+
+    # Rigging cables connecting gondola to hull rib anchors
+    bm_rig = bmesh.new()
+    for sx in (-0.32, 0.0, 0.32):
+        for sy in (-0.12, 0.12):
+            p_g = gond_c + fwd * (sx * scale) + side * (sy * scale) + Vector((0, 0, gond_h * 0.45))
+            p_h = ship_c + fwd * (sx * 1.3 * scale) + side * (sy * 1.8 * scale) - Vector((0, 0, hull_r * 0.72))
+            add_strut(bm_rig, p_g, p_h, 0.009 * scale, segs=6)
+
+    # Mooring ropes tied taut to T4 dock edge
+    for sx in (-0.42, 0.42):
+        p_ship = gond_c + fwd * (sx * scale) - side * (gond_w * 0.5)
+        p_dock = dock_edge_pt + fwd * (sx * 0.9 * scale) + Vector((0, 0, 0.08))
+        add_strut(bm_rig, p_ship, p_dock, 0.012, segs=6)
+    make_obj(f"{name}_Rigging", bm_rig, mats["rope_hemp"], col, smooth=False)
+
+    # 3. SOLID CONTINUOUS BOARDING GANGPLANK anchored flush onto BOTH T4 dock edge AND gondola deck!
+    gond_deck_edge = gond_c - side * (gond_w * 0.45) + Vector((0, 0, gond_h * 0.46))
+    dock_anchor = dock_edge_pt + Vector((0, 0, 0.01))
+    add_ribbon(f"{name}_Gangplank", [dock_anchor, gond_deck_edge], 0.20, 0.045, mats["cedar_wood"], col, smooth=False)
+    bm_gr = bmesh.new()
+    for sgn in (-1.0, 1.0):
+        off = fwd * (sgn * 0.095) + Vector((0, 0, 0.08))
+        add_strut(bm_gr, dock_anchor + off, gond_deck_edge + off, 0.016, segs=6)
+    make_obj(f"{name}_GangplankRails", bm_gr, mats["vermilion"], col, smooth=False)
+
+
+def add_moon_gate_portal(x, y, mats, col):
+    """Upgraded Moon-Gate portal: ONE continuous solid extruded stone arch with clean vertical keystone clearance."""
+    r_mid = 0.54
+    arch_w = 0.16   # radial thickness
+    arch_d = 0.30   # X depth
+    r_in = r_mid - arch_w * 0.5
+    r_out = r_mid + arch_w * 0.5
+    z_spring = 0.72
+    z_impost_top = z_spring + 0.04  # arch legs embed +0.04 m deep into impost plinths!
+
+    # Solid flared stone plinths + impost capitals flanking the West causeway
+    for sgn in (-1, 1):
+        py = y + sgn * r_mid
+        add_beveled_box(f"MoonGate_PlinthBase_{sgn}", (x, py, 0.30), (0.40, 0.34, 0.16), mats["stone_dark"], col, bevel=0.018)
+        add_beveled_box(f"MoonGate_PlinthShaft_{sgn}", (x, py, 0.53), (0.34, 0.24, 0.36), mats["stone_granite"], col, bevel=0.016)
+        add_beveled_box(f"MoonGate_ImpostCap_{sgn}", (x, py, z_impost_top - 0.04), (0.42, 0.30, 0.08), mats["stone_dark"], col, bevel=0.014)
+
+    # ONE continuous solid extruded curved arch mesh (clean outer/inner arc normals, zero wedges, zero twist!)
+    bm_arch = bmesh.new()
+    segs = 32
+    hx = arch_d * 0.5
+    rings = []
+    arch_angles = [math.pi * (i / segs) for i in range(segs + 1)]
+    for i, a in enumerate(arch_angles):
+        if i == 0 or i == segs:
+            y_in, z_in = y + r_in * math.cos(a), z_spring - 0.08
+            y_out, z_out = y + r_out * math.cos(a), z_spring - 0.08
+        else:
+            y_in, z_in = y + r_in * math.cos(a), z_spring + r_in * math.sin(a)
+            y_out, z_out = y + r_out * math.cos(a), z_spring + r_out * math.sin(a)
+        rings.append((
+            bm_arch.verts.new((x - hx, y_in, z_in)),
+            bm_arch.verts.new((x + hx, y_in, z_in)),
+            bm_arch.verts.new((x + hx, y_out, z_out)),
+            bm_arch.verts.new((x - hx, y_out, z_out)),
+        ))
+    for i in range(len(rings) - 1):
+        a0, b0 = rings[i], rings[i + 1]
+        for k in range(4):
+            k2 = (k + 1) % 4
+            bm_arch.faces.new((a0[k], b0[k], b0[k2], a0[k2]))
+    bm_arch.faces.new((rings[0][3], rings[0][2], rings[0][1], rings[0][0]))
+    bm_arch.faces.new((rings[-1][0], rings[-1][1], rings[-1][2], rings[-1][3]))
+    bmesh.ops.recalc_face_normals(bm_arch, faces=bm_arch.faces[:])
+    bmesh.ops.bevel(bm_arch, geom=bm_arch.edges[:], offset=0.008, segments=1, affect="EDGES", clamp_overlap=True)
+    make_obj("MoonGate_ArchRing", bm_arch, mats["stone_granite"], col, smooth=True)
+
+    # Dark granite keystone seated proud at arch apex WITH wide crisp shadow reveal below lintel!
+    z_apex = z_spring + r_mid
+    add_beveled_box("MoonGate_Keystone", (x, y, z_apex + 0.005), (arch_d + 0.04, 0.18, 0.18), mats["stone_dark"], col, bevel=0.014)
+
+    # Two crisp flanking stone side pilasters & corbel brackets supporting the elevated lintel
+    z_lintel_bot = z_apex + 0.225
+    for sgn in (-1, 1):
+        py = y + sgn * (r_out - 0.02)
+        pil_h = z_lintel_bot - z_impost_top + 0.02
+        add_beveled_box(f"MoonGate_SidePilaster_{sgn}", (x, py, z_impost_top + pil_h * 0.5 - 0.01),
+                        (0.24, 0.13, pil_h), mats["stone_granite"], col, bevel=0.012)
+        add_beveled_box(f"MoonGate_LintelBracket_{sgn}", (x, py, z_lintel_bot - 0.03),
+                        (0.36, 0.19, 0.065), mats["stone_dark"], col, bevel=0.010)
+
+    # Stepped capstone lintel + curved slate-blue eave roof cleanly elevated above keystone
+    add_beveled_box("MoonGate_Lintel", (x, y, z_apex + 0.265), (0.44, 1.48, 0.08), mats["stone_dark"], col, bevel=0.015)
+    add_beveled_box("MoonGate_EaveVermilion", (x, y, z_apex + 0.335), (0.50, 1.66, 0.055), mats["vermilion"], col, bevel=0.01)
+    bm_mr = bmesh.new()
+    add_pagoda_roof(bm_mr, x, y, z_apex + 0.335, half_w=0.34, height=0.22, curve_lift=0.05)
+    mr_obj = make_obj("MoonGate_RoofCore", bm_mr, mats["roof_slate"], col, smooth=False)
+    mr_obj.scale = (1.0, 2.62, 1.0)
+    mr_obj.location = (0, y * (1.0 - 2.62), 0)
+
+
+# ---------------------------------------------------------------------------
+# Main Build — Option C
+# ---------------------------------------------------------------------------
+def build_option_c():
+    clear_scene()
+    mats = build_materials()
+
+    col_env = get_or_create_collection("Environment")
+    col_harbor = get_or_create_collection("Harbor")
+    col_tiers = get_or_create_collection("Tiers")
+    col_pagodas = get_or_create_collection("Pagoda_Lanterns")
+    col_ships = get_or_create_collection("Sky_Airships")
+    col_crown = get_or_create_collection("Astrolabe_Crown")
+
+    # Circular Ocean disc at Z = 0.02 (R = 140 m, 64 radial segments — zero rectangular corners!)
+    bm_oc = bmesh.new()
+    segs_oc = 64
+    radii_oc = [3.0, 6.0, 12.0, 24.0, 48.0, 80.0, 115.0, 140.0]
+    v_center = bm_oc.verts.new((0.0, 0.0, 0.0))
+    rings_oc = []
+    for rad_oc in radii_oc:
+        ring = [bm_oc.verts.new((rad_oc * math.cos(i * math.tau / segs_oc), rad_oc * math.sin(i * math.tau / segs_oc), 0.0)) for i in range(segs_oc)]
+        rings_oc.append(ring)
+    for i in range(segs_oc):
+        i2 = (i + 1) % segs_oc
+        bm_oc.faces.new((v_center, rings_oc[0][i], rings_oc[0][i2]))
+    for ri in range(len(rings_oc) - 1):
+        r0_v, r1_v = rings_oc[ri], rings_oc[ri + 1]
+        for i in range(segs_oc):
+            i2 = (i + 1) % segs_oc
+            bm_oc.faces.new((r0_v[i], r1_v[i], r1_v[i2], r0_v[i2]))
+    ocean = make_obj("Ocean", bm_oc, mats["ocean"], col_env, smooth=True)
+    ocean.location = (0.0, 0.0, 0.02)
+
+    # Harbor Promenade Ring (R=2.38, Z=0.24, width=0.18)
+    add_ring_band("Harbor_Promenade", 0.20, 2.29, 2.47, 0.08, mats["cedar_wood"], col_harbor, segs=60)
+    add_ring_band("Harbor_VermilionEdge", 0.25, 2.44, 2.48, 0.045, mats["vermilion"], col_harbor, segs=60)
+    for i in range(16):
+        a = i * math.tau / 16.0
+        px, py = 2.38 * math.cos(a), 2.38 * math.sin(a)
+        bm_p = bmesh.new()
+        add_strut(bm_p, Vector((px, py, 0.02)), Vector((px, py, 0.24)), 0.072, segs=8)
+        make_obj(f"Harbor_Piling_{i}", bm_p, mats["stone_dark"], col_harbor, smooth=False)
+
+    # West (-X) Causeway Bridge + Upgraded Moon-Gate Portal
+    add_beveled_box("West_Causeway_Deck", (-3.22, 0.0, 0.20), (1.88, 0.56, 0.08), mats["cedar_wood"], col_harbor, bevel=0.01)
+    for sgn in (-1, 1):
+        add_beveled_box(f"West_Causeway_Rail_{sgn}", (-3.22, sgn * 0.26, 0.30), (1.86, 0.045, 0.12), mats["vermilion"], col_harbor, bevel=0.008)
+        for xx in (-3.95, -3.35, -2.75):
+            bm_cp = bmesh.new()
+            add_strut(bm_cp, Vector((xx, sgn * 0.24, 0.02)), Vector((xx, sgn * 0.24, 0.34)), 0.048, segs=8)
+            make_obj(f"Causeway_Pier_{xx:.1f}_{sgn}", bm_cp, mats["stone_dark"], col_harbor, smooth=False)
+
+    # Minimalist Roblox player-scale figure (0.055 m tall, light cream capsule + head) on West causeway deck
+    bm_fig = bmesh.new()
+    fx, fy, fz = -3.08, 0.08, 0.24
+    bmesh.ops.create_cone(bm_fig, cap_ends=True, segments=12, radius1=0.011, radius2=0.010, depth=0.036,
+                          matrix=Matrix.Translation((fx, fy, fz + 0.020)))
+    bmesh.ops.create_uvsphere(bm_fig, u_segments=12, v_segments=8, radius=0.010,
+                              matrix=Matrix.Translation((fx, fy, fz + 0.046)))
+    make_obj("Scale_Figure", bm_fig, mats["canvas_cream"], col_harbor, smooth=True)
+
+    add_moon_gate_portal(-2.46, 0.0, mats, col_harbor)
+    add_torii_sky_bridge("Causeway_to_T1", Vector((-2.32, 0.0, 0.24)), Vector((-1.40, 0.0, 0.24)), 0.44, mats, col_harbor, support_z=0.02)
+
+    # Grounded Tiers — Outward-expanding cedar & vermilion sky-dock wings with dougong brackets!
+    tiers = [
+        ("T1", 0.24, 1.44, 6, mats["tier1_deck"], 0.90),
+        ("T2", 0.84, 1.68, 8, mats["tier2_deck"], 1.12),
+        ("T3", 1.52, 1.92, 10, mats["tier3_deck"], 1.36),
+        ("T4", 2.56, 2.16, 12, mats["tier4_deck"], 1.58),
+        ("T5", 4.04, 2.16, 10, mats["tier5_deck"], 1.66),
+    ]
+    tier_meta = {}
+    bm_masts = bmesh.new()
+    bm_feet = bmesh.new()
+    for idx, (tname, z, half_s, pad_count, dmat, inner_r) in enumerate(tiers):
+        # Continuous cedar deck ring connecting all sky-dock wings cleanly
+        add_ring_band(f"{tname}_RingBeam", z - 0.055, inner_r, half_s, 0.09, mats["cedar_wood"], col_tiers, segs=48)
+        add_ring_band(f"{tname}_VermilionTrim", z - 0.115, inner_r * 0.98, half_s * 1.02, 0.045, mats["vermilion"], col_tiers, segs=48)
+
+        # Heavy timber frame piers tying each tier SOLIDLY to lower ring slab footing pads & upper deck beam
+        # (ZERO dangling vertical struts outside the lower rim!)
+        prev_z = 0.02 if idx == 0 else tiers[idx - 1][1]
+        for k in range(8):
+            a = k * math.tau / 8.0 + idx * 0.12
+            ca, sa = math.cos(a), math.sin(a)
+            tan_v = Vector((-sa, ca, 0.0))
+            px_top, py_top = (half_s - 0.16) * ca, (half_s - 0.16) * sa
+            if idx == 0:
+                # T1 piers extend straight down into the seabed
+                add_strut(bm_masts, Vector((px_top, py_top, prev_z)), Vector((px_top, py_top, z - 0.055)), 0.062, segs=8)
+                add_box(bm_feet, (px_top, py_top, 0.06), (0.16, 0.16, 0.08), rot_z=a)
+            else:
+                prev_r_anchor = tiers[idx - 1][2] - 0.22
+                z_bot = prev_z - 0.045  # seated solidly inside lower RingBeam!
+                z_top = z - 0.055       # seated flush inside upper RingBeam!
+                # Square granite/timber footing pad seated on lower ring slab
+                pad_c = Vector((prev_r_anchor * ca, prev_r_anchor * sa, prev_z - 0.020))
+                add_box(bm_feet, pad_c, (0.18, 0.24, 0.070), rot_z=a)
+                # Paired angled timber struts BOTH anchored solidly at bottom footing pad AND top upper deck beam!
+                p_bot_o = Vector((prev_r_anchor * ca, prev_r_anchor * sa, z_bot)) + tan_v * 0.055
+                p_bot_i = Vector((prev_r_anchor * ca, prev_r_anchor * sa, z_bot)) - tan_v * 0.055
+                p_top_o = Vector(((half_s - 0.15) * ca, (half_s - 0.15) * sa, z_top)) + tan_v * 0.050
+                p_top_i = Vector(((half_s - 0.28) * ca, (half_s - 0.28) * sa, z_top)) - tan_v * 0.050
+                add_strut(bm_masts, p_bot_o, p_top_o, 0.054, segs=8)
+                add_strut(bm_masts, p_bot_i, p_top_i, 0.044, segs=8)
+
+        # Stepped dougong sky-dock wing pads
+        pad_r = 0.5 * (inner_r + half_s)
+        for p_i in range(pad_count):
+            a = p_i * math.tau / pad_count + idx * 0.16
+            if idx == 0 and abs(math.atan2(math.sin(a - math.pi), math.cos(a - math.pi))) < 0.35:
+                continue
+            px, py = pad_r * math.cos(a), pad_r * math.sin(a)
+            add_dougong_pad(f"{tname}_Pad_{p_i}", (px, py, z + 0.028), 0.44 + 0.03 * idx, 0.38 + 0.03 * idx, dmat, mats, col_tiers, rot_z=a)
+
+        tier_meta[tname] = {"z": z, "half": half_s, "inner_r": inner_r}
+    make_obj("Timber_Frame_Masts", bm_masts, mats["cedar_dark"], col_tiers, smooth=False)
+    make_obj("Timber_Footing_Pads", bm_feet, mats["stone_dark"], col_tiers, smooth=False)
+
+    # Programmatically computed sweeping arched vermilion torii sky-bridges between EVERY tier
+    bridge_specs = [
+        ("T1", "T2", math.radians(145), math.radians(95)),
+        ("T2", "T3", math.radians(55), math.radians(5)),
+        ("T3", "T4", math.radians(-40), math.radians(-92)),
+        ("T4", "T5", math.radians(-145), math.radians(-198)),
+    ]
+    for src, dst, a0, a1 in bridge_specs:
+        z0, r0 = tier_meta[src]["z"], tier_meta[src]["half"] - 0.10
+        z1, r1 = tier_meta[dst]["z"], tier_meta[dst]["half"] - 0.10
+        p0 = Vector((r0 * math.cos(a0), r0 * math.sin(a0), z0))
+        p1 = Vector((r1 * math.cos(a1), r1 * math.sin(a1), z1))
+        add_torii_sky_bridge(f"Bridge_{src}_{dst}", p0, p1, 0.28, mats, col_tiers, support_z=z0)
+
+    # Protruding T4 timber sky-dock spars holding 2 sculpted Sky-Airships CLEARLY OUT in open sky!
+    # Diagonal timber knee braces anchor solidly into T3 & T4 ring beams (ZERO dangling struts!)
+    for s_name, a_deg, spar_r, ship_scale, yaw_off in (("North", 114.0, 3.92, 1.12, 0.0), ("East", -68.0, 3.76, 1.06, 0.0)):
+        sa = math.radians(a_deg)
+        p_t4 = Vector((2.10 * math.cos(sa), 2.10 * math.sin(sa), 2.56))
+        p_mid = Vector((0.5 * (2.10 + spar_r) * math.cos(sa), 0.5 * (2.10 + spar_r) * math.sin(sa), 2.56))
+        p_tip = Vector((spar_r * math.cos(sa), spar_r * math.sin(sa), 2.56))
+        add_torii_sky_bridge(f"SkyDockSpar_{s_name}", p_t4, p_tip, 0.34, mats, col_ships, support_z=None)
+        # Diagonal outrigger timber knee-brace struts anchored solidly to T4 ring beam & T3 ring beam!
+        bm_sp = bmesh.new()
+        p_t4_anchor = Vector((1.98 * math.cos(sa), 1.98 * math.sin(sa), 2.48))
+        p_t3_anchor = Vector((1.78 * math.cos(sa), 1.78 * math.sin(sa), 1.48))
+        add_strut(bm_sp, p_t3_anchor, p_tip, 0.048, segs=8)
+        add_strut(bm_sp, p_t4_anchor, p_mid, 0.040, segs=8)
+        tan_s = Vector((-math.sin(sa), math.cos(sa), 0.0))
+        for sgn_k in (-1.0, 1.0):
+            add_strut(bm_sp, p_t3_anchor + tan_s * (sgn_k * 0.14), p_tip + tan_s * (sgn_k * 0.12), 0.032, segs=8)
+        make_obj(f"SkyDockBrace_{s_name}", bm_sp, mats["cedar_dark"], col_ships, smooth=False)
+        add_sculpted_airship(f"Airship_{s_name}", p_tip, yaw_rad=sa - math.pi * 0.5 + yaw_off, mats=mats, col=col_ships, scale=ship_scale)
+
+    # T5 Perimeter guardrails/parapets & radial connecting walkways (top Z=4.054, strictly 0.014 m BELOW pad overlay Z=4.068!)
+    add_ring_band("T5_OuterRail_Top", 4.04 + 0.14, 2.14, 2.20, 0.032, mats["vermilion"], col_tiers, segs=48)
+    add_ring_band("T5_OuterRail_Mid", 4.04 + 0.075, 2.14, 2.20, 0.024, mats["gold_leaf"], col_tiers, segs=48)
+    add_ring_band("T5_InnerRail_Top", 4.04 + 0.13, 1.62, 1.67, 0.030, mats["vermilion"], col_tiers, segs=48)
+    bm_t5p = bmesh.new()
+    for p_i in range(24):
+        pa = p_i * math.tau / 24.0
+        for rr in (2.17, 1.645):
+            add_box(bm_t5p, (rr * math.cos(pa), rr * math.sin(pa), 4.04 + 0.07), (0.035, 0.035, 0.15), rot_z=pa)
+    make_obj("T5_RailPosts", bm_t5p, mats["cedar_dark"], col_tiers, smooth=False)
+    add_ring_band("T5_WalkwayRing", 4.04 + 0.002, 1.66, 2.14, 0.024, mats["cedar_wood"], col_tiers, segs=48)
+
+    # 4 Varied-Height Stacked Pagoda Beacon Lanterns (solid continuous timber cores + lit upper shoji!)
+    # Heights per spec: 3.50, 4.25, 4.90, 3.80
+    pagoda_specs = [
+        ("Pagoda_NW", -2.30, 2.30, 4.90, 5),
+        ("Pagoda_NE", 2.30, 2.30, 4.25, 4),
+        ("Pagoda_SE", 2.30, -2.30, 3.80, 3),
+        ("Pagoda_SW", -2.30, -2.30, 3.50, 3),
+    ]
+    for pname, px, py, pz, n_tiers in pagoda_specs:
+        add_pagoda_lantern_tower(pname, px, py, pz, n_tiers, mats, col_pagodas)
+        p_t = Vector((px, py, 0.24)).normalized() * (math.hypot(px, py) - 0.44)
+        p_t.z = 0.24
+        p_h = Vector((px, py, 0.24)).normalized() * 2.38
+        p_h.z = 0.24
+        add_torii_sky_bridge(f"{pname}_Walk", p_t, p_h, 0.34, mats, col_harbor, support_z=0.02)
+
+    # Sun-Astrolabe Crown centered at (0, 0, 7.76)
+    # SCULPTURAL TWIN-CRESCENT vermilion-and-gold floating torii sanctuary cradle (zero twisting, zero Z-fighting!)
+    crown_c = Vector((0.0, 0.0, 7.76))
+    for k, a_deg in enumerate((115.0, 295.0)):
+        a = math.radians(a_deg)
+        rad_dir = Vector((math.cos(a), math.sin(a), 0.0))
+        tan_side = Vector((-math.sin(a), math.cos(a), 0.0))  # constant side_hint perpendicular to radial arch plane!
+        p0 = Vector((1.96 * math.cos(a), 1.96 * math.sin(a), 4.04))
+        p1 = Vector((2.32 * math.cos(a), 2.32 * math.sin(a), 5.85))
+        p2 = Vector((1.88 * math.cos(a), 1.88 * math.sin(a), 7.55))
+        p3 = Vector((1.18 * math.cos(a), 1.18 * math.sin(a), 8.28))
+        pts_c = []
+        for s in range(29):
+            t = s / 28.0
+            u = 1.0 - t
+            pt = (p0 * (u ** 3) + p1 * (3 * u ** 2 * t) + p2 * (3 * u * t ** 2) + p3 * (t ** 3))
+            pts_c.append(pt)
+        rib_w, rib_t = 0.17, 0.22
+        add_ribbon(f"Crown_Crescent_{k}", pts_c, rib_w, rib_t, mats["vermilion"], col_crown, smooth=True, side_hint=tan_side)
+        # Gold trim band strictly offset OUTWARD along curve normal by +0.015 m clear radial gap (ZERO coplanar Z-fighting!)
+        gold_w, gold_t = 0.070, 0.056
+        out_offset = (rib_t * 0.5) + 0.015 + (gold_t * 0.5)
+        pts_g = []
+        for i, p in enumerate(pts_c):
+            if i == 0:
+                tang = (pts_c[1] - pts_c[0]).normalized()
+            elif i == len(pts_c) - 1:
+                tang = (pts_c[-1] - pts_c[-2]).normalized()
+            else:
+                tang = (pts_c[i + 1] - pts_c[i - 1]).normalized()
+            n_out = tan_side.cross(tang).normalized()
+            if n_out.dot(rad_dir) < 0:
+                n_out = -n_out
+            pts_g.append(p + n_out * out_offset)
+        add_ribbon(f"Crown_CrescentGold_{k}", pts_g, gold_w, gold_t, mats["gold_leaf"], col_crown, smooth=True, side_hint=tan_side)
+        # Heavy carved stone-and-timber pedestal anchor on T5
+        add_beveled_box(f"Crown_Pedestal_{k}", (p0.x, p0.y, 4.22), (0.38, 0.38, 0.40), mats["cedar_dark"], col_crown, rot=(0, 0, a), bevel=0.02)
+
+        # Segmented gold clamping collar bands, stepped vermilion joinery brackets & hanging warm lanterns
+        bm_cc_gold = bmesh.new()
+        bm_cc_verm = bmesh.new()
+        bm_cc_lant = bmesh.new()
+        bm_cc_trim = bmesh.new()
+        for ci, c_idx in enumerate((4, 8, 12, 16, 20, 24)):
+            pc = pts_c[c_idx]
+            tang_c = (pts_c[c_idx + 1] - pts_c[c_idx - 1]).normalized()
+            n_out = tan_side.cross(tang_c).normalized()
+            if n_out.dot(rad_dir) < 0:
+                n_out = -n_out
+            q_c = Vector((0, 0, 1)).rotation_difference(tang_c)
+            rot_c = q_c.to_matrix().to_4x4()
+            # Gold clamping collar band wrapping the crescent rib cleanly
+            m_col = Matrix.Translation(pc) @ rot_c @ Matrix.Diagonal((rib_w + 0.068, rib_t + 0.072, 0.088, 1.0))
+            bmesh.ops.create_cube(bm_cc_gold, size=1.0, matrix=m_col)
+            # Stepped vermilion timber joinery / rafter brackets projecting inward & outward
+            for sgn_br, b_len in ((-1.0, 0.14), (1.0, 0.10)):
+                p_br = pc + n_out * (sgn_br * (rib_t * 0.5 + b_len * 0.45))
+                m_br = Matrix.Translation(p_br) @ rot_c @ Matrix.Diagonal((rib_w * 0.85, b_len, 0.056, 1.0))
+                bmesh.ops.create_cube(bm_cc_verm, size=1.0, matrix=m_br)
+            # Hanging warm shoji lanterns suspended cleanly beneath brackets at 3 hero stations per arm
+            if ci in (1, 3, 5):
+                p_hook = pc - n_out * (rib_t * 0.5 + 0.16)
+                p_l = p_hook - Vector((0, 0, 0.18))
+                add_strut(bm_cc_trim, p_hook, p_l + Vector((0, 0, 0.06)), 0.008, segs=6)
+                add_box(bm_cc_trim, p_l + Vector((0, 0, 0.062)), (0.105, 0.105, 0.022), rot_z=a)
+                add_box(bm_cc_trim, p_l - Vector((0, 0, 0.062)), (0.095, 0.095, 0.022), rot_z=a)
+                m_lg = Matrix.Translation(p_l) @ Matrix.Rotation(a, 4, "Z") @ Matrix.Diagonal((0.082, 0.082, 0.115, 1.0))
+                bmesh.ops.create_cube(bm_cc_lant, size=1.0, matrix=m_lg)
+        bmesh.ops.bevel(bm_cc_gold, geom=bm_cc_gold.edges[:], offset=0.006, segments=1, affect="EDGES", clamp_overlap=True)
+        make_obj(f"Crown_Collars_{k}", bm_cc_gold, mats["gold_leaf"], col_crown, smooth=False)
+        make_obj(f"Crown_Brackets_{k}", bm_cc_verm, mats["vermilion"], col_crown, smooth=False)
+        make_obj(f"Crown_Lanterns_{k}", bm_cc_lant, mats["shoji_glow"], col_crown, smooth=False)
+        make_obj(f"Crown_LanternTrim_{k}", bm_cc_trim, mats["cedar_dark"], col_crown, smooth=False)
+
+    # Overhead curved vermilion torii kasagi lintel wings crowning the sanctuary!
+    for k, z_bar, span, rad in ((0, 8.38, 1.56, 0.09), (1, 8.08, 1.28, 0.06)):
+        pts_k = []
+        a = math.radians(115.0)
+        tan_k = Vector((-math.sin(a), math.cos(a), 0.0))
+        for s in range(19):
+            t = (s / 18.0) * 2.0 - 1.0
+            pt = Vector((t * span * math.cos(a), t * span * math.sin(a), z_bar + 0.22 * (t ** 2)))
+            pts_k.append(pt)
+        add_ribbon(f"Crown_ToriiLintel_{k}", pts_k, rad * 1.6, rad * 1.3,
+                   mats["vermilion"] if k == 0 else mats["gold_leaf"], col_crown, smooth=True, side_hint=tan_k)
+
+    # Grounded Astrolabe rings & Sun/Moons (scaled +12% larger to fill upper apex heroically!)
+    ast_s = 1.12
+    add_torus("AstroCradle", crown_c, 1.24 * ast_s, 0.056, mats["vermilion"], col_crown, major_segs=72, rot=(0, 0, 0))
+    add_torus("AstroOuter", crown_c, 1.28 * ast_s, 0.044, mats["gold_leaf"], col_crown, major_segs=72, rot=(math.radians(22), math.radians(-16), 0))
+    add_torus("AstroMeridian", crown_c, 1.02 * ast_s, 0.036, mats["cedar_dark"], col_crown, major_segs=64, rot=(math.radians(76), 0, math.radians(25)))
+    add_torus("AstroInner", crown_c, 0.76 * ast_s, 0.030, mats["gold_leaf"], col_crown, major_segs=56, rot=(math.radians(-40), math.radians(22), math.radians(10)))
+
+    bm_sun = bmesh.new()
+    bmesh.ops.create_uvsphere(bm_sun, u_segments=28, v_segments=18, radius=0.16 * ast_s)
+    sun_obj = make_obj("ArmillarySun", bm_sun, mats["sun_core"], col_crown, smooth=True)
+    sun_obj.location = crown_c
+
+    for i, off in enumerate([(1.00, 0.0, 0.16), (-0.88, 0.50, -0.16), (0.22, 1.00, 0.22), (-0.26, -0.98, -0.14)]):
+        bm_m = bmesh.new()
+        bmesh.ops.create_uvsphere(bm_m, u_segments=18, v_segments=12, radius=0.075 * ast_s)
+        m_obj = make_obj(f"AstroMoon_{i}", bm_m, mats["moon_pearl"], col_crown, smooth=True)
+        m_obj.location = crown_c + Vector(off) * ast_s
+
+    return tier_meta
+
+
+# ---------------------------------------------------------------------------
+# Sky, Lighting, Cameras, Cycles Render & Denoise
+# ---------------------------------------------------------------------------
+def setup_world_and_lights():
+    scene = bpy.context.scene
+    world = bpy.data.worlds.new("SkyWorld")
+    scene.world = world
+    world.use_nodes = True
+    nt = world.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputWorld")
+    bg = nt.nodes.new("ShaderNodeBackground")
+    bg.inputs["Strength"].default_value = 0.96
+    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(tc.outputs["Generated"], sep.inputs["Vector"])
+
+    # Warm late-afternoon sunlit sky gradient (zero horizon banding)
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.interpolation = "B_SPLINE"
+    ramp.color_ramp.elements[0].position = 0.0
+    ramp.color_ramp.elements[0].color = (0.86, 0.80, 0.74, 1.0)
+    ramp.color_ramp.elements[1].position = 0.22
+    ramp.color_ramp.elements[1].color = (0.72, 0.80, 0.92, 1.0)
+    e2 = ramp.color_ramp.elements.new(0.55)
+    e2.color = (0.34, 0.56, 0.84, 1.0)
+    e3 = ramp.color_ramp.elements.new(1.0)
+    e3.color = (0.16, 0.34, 0.66, 1.0)
+    nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
+
+    col_l = get_or_create_collection("Lighting")
+    sun_data = bpy.data.lights.new("SunKey", type="SUN")
+    sun_data.energy = 3.3
+    sun_data.color = (1.0, 0.90, 0.78)
+    sun_data.angle = math.radians(1.8)
+    sun = bpy.data.objects.new("SunKey", sun_data)
+    sun.rotation_euler = Euler((math.radians(52), math.radians(16), math.radians(-62)), "XYZ")
+    col_l.objects.link(sun)
+
+    fill_data = bpy.data.lights.new("FillBounce", type="AREA")
+    fill_data.energy = 140.0
+    fill_data.size = 11.0
+    fill_data.color = (0.72, 0.82, 0.98)
+    fill = bpy.data.objects.new("FillBounce", fill_data)
+    fill.location = (-6.5, -5.0, 1.6)
+    fill.rotation_euler = (Vector((0, 0, 2.3)) - fill.location).to_track_quat("-Z", "Y").to_euler()
+    col_l.objects.link(fill)
+
+
+def make_camera(name, loc, target, lens=26.0):
+    col = get_or_create_collection("Cameras")
+    cam_data = bpy.data.cameras.new(name)
+    cam_data.lens = lens
+    cam_data.clip_start = 0.05
+    cam_data.clip_end = 250.0
+    cam = bpy.data.objects.new(name, cam_data)
+    cam.location = loc
+    cam.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+    col.objects.link(cam)
+    return cam
+
+
+def configure_cycles(res_x=960, res_y=540):
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.use_denoising = False
+    scene.cycles.use_adaptive_sampling = True
+    scene.cycles.adaptive_threshold = 0.025
+    scene.cycles.sample_clamp_direct = 8.0
+    scene.cycles.sample_clamp_indirect = 3.5
+    scene.cycles.max_bounces = 6
+    scene.cycles.diffuse_bounces = 3
+    scene.cycles.glossy_bounces = 3
+    scene.cycles.transmission_bounces = 4
+    scene.cycles.transparent_max_bounces = 4
+    scene.render.resolution_x = res_x
+    scene.render.resolution_y = res_y
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "JPEG"
+    scene.render.image_settings.quality = 94
+    scene.view_settings.view_transform = "Filmic"
+    scene.view_settings.exposure = -0.10
+
+
+def denoise_image(path, h=5, sharpen=0.22):
+    import cv2
+    img = cv2.imread(path)
+    if img is None:
+        return
+    den = cv2.fastNlMeansDenoisingColored(img, None, h=h, hColor=h, templateWindowSize=7, searchWindowSize=21)
+    if sharpen > 0:
+        blur = cv2.GaussianBlur(den, (0, 0), 1.0)
+        den = cv2.addWeighted(den, 1.0 + sharpen, blur, -sharpen, 0)
+    cv2.imwrite(path, den, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+
+
+def run_verification(tier_meta):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    total_objs = total_verts = total_faces = 0
+    min_co = Vector((1e9, 1e9, 1e9))
+    max_co = Vector((-1e9, -1e9, -1e9))
+    center_intruders = []
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or obj.name == "Ocean":
+            continue
+        total_objs += 1
+        me = obj.evaluated_get(depsgraph).to_mesh()
+        total_verts += len(me.vertices)
+        total_faces += len(me.polygons)
+        mw = obj.matrix_world
+        hit = False
+        for v in me.vertices:
+            co = mw @ v.co
+            min_co.x, min_co.y, min_co.z = min(min_co.x, co.x), min(min_co.y, co.y), min(min_co.z, co.z)
+            max_co.x, max_co.y, max_co.z = max(max_co.x, co.x), max(max_co.y, co.y), max(max_co.z, co.z)
+            if 0.60 <= co.z <= 6.20 and math.hypot(co.x, co.y) < 0.45:
+                hit = True
+        if hit:
+            center_intruders.append(obj.name)
+        obj.evaluated_get(depsgraph).to_mesh_clear()
+
+    fp = {k: round(v["half"] * 2.0, 2) for k, v in tier_meta.items()}
+    print("VERIFY_REPORT:", json.dumps({
+        "option": "C",
+        "objects": total_objs,
+        "verts": total_verts,
+        "faces": total_faces,
+        "bbox_min": [round(min_co.x, 3), round(min_co.y, 3), round(min_co.z, 3)],
+        "bbox_max": [round(max_co.x, 3), round(max_co.y, 3), round(max_co.z, 3)],
+        "tier_footprints_m": fp,
+        "outward_expanding": (fp["T1"] < fp["T2"] < fp["T3"] < fp["T4"] <= fp["T5"]),
+        "center_skywell_intruders": center_intruders,
+    }))
+
+
+def render_views(render_enabled=True):
+    scene = bpy.context.scene
+    # Off-axis hero azimuth -154° (clears low SW pagoda & showcases twin airships + Moon-Gate + twin-crescent crown!)
+    az_h = math.radians(-154.0)
+    cam_hero = make_camera("Cam_Hero", (15.2 * math.cos(az_h), 15.2 * math.sin(az_h), 3.45), (0.0, 0.0, 3.90), lens=26.0)
+    cam_eye = make_camera("Cam_PlayerEye", (-4.02, 0.0, 0.54), (0.4, 0.0, 2.95), lens=18.0)
+    az_o = math.radians(-148.0)
+    cam_over = make_camera("Cam_Overview", (17.2 * math.cos(az_o), 17.2 * math.sin(az_o), 13.2), (0.0, 0.0, 3.8), lens=26.0)
+
+    if not render_enabled:
+        return
+    for cam, out_path, spp, h_den, sharp in [
+        (cam_hero, os.path.join(OUT_DIR, "option_c_hero.jpg"), 76, 5.5, 0.25),
+        (cam_eye, os.path.join(OUT_DIR, "option_c_player_eye.jpg"), 76, 7.5, 0.25),
+        (cam_over, os.path.join(OUT_DIR, "option_c_overview.jpg"), 76, 5.5, 0.25),
+    ]:
+        scene.camera = cam
+        scene.cycles.samples = spp
+        scene.render.filepath = out_path
+        bpy.ops.render.render(write_still=True)
+        denoise_image(out_path, h=h_den, sharpen=sharp)
+        print(f"RENDERED: {out_path} ({spp} spp)")
+
+
+def main():
+    tier_meta = build_option_c()
+    setup_world_and_lights()
+    configure_cycles(960, 540)
+    run_verification(tier_meta)
+    render_views(render_enabled="--no-render" not in sys.argv)
+
+
+if __name__ == "__main__":
+    main()
