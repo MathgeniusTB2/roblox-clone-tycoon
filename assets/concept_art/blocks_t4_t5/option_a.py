@@ -27,6 +27,7 @@ CELL_METERS = CELL_STUDS / M_TO_STUDS  # ~13.45 m
 T4_COLOR = (242 / 255.0, 142 / 255.0, 72 / 255.0)   # #F28E48
 T5_COLOR = (255 / 255.0, 216 / 255.0, 78 / 255.0)   # #FFD84E
 CYAN_GRAPPLE = (0.0, 0.941, 1.0)                    # #00F0FF
+MAGENTA_T5 = (1.0, 0.14, 0.86)                      # #FF24DB (T5 apex anchors)
 
 
 # ---------------------------------------------------------------------------
@@ -122,16 +123,16 @@ def make_water_mat(name):
     noise.inputs["Detail"].default_value = 3.0
     ramp = nt.nodes.new("ShaderNodeValToRGB")
     ramp.color_ramp.elements[0].position = 0.3
-    ramp.color_ramp.elements[0].color = (*srgb_to_linear((0.06, 0.52, 0.64)), 1.0)
+    ramp.color_ramp.elements[0].color = (*srgb_to_linear((0.03, 0.24, 0.44)), 1.0)
     ramp.color_ramp.elements[1].position = 0.75
-    ramp.color_ramp.elements[1].color = (*srgb_to_linear((0.16, 0.78, 0.80)), 1.0)
+    ramp.color_ramp.elements[1].color = (*srgb_to_linear((0.05, 0.40, 0.56)), 1.0)
     nt.links.new(tex_coord.outputs["Object"], noise.inputs["Vector"])
     nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
     nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
     set_bsdf(bsdf, ["Roughness"], 0.08)
     set_bsdf(bsdf, ["Metallic"], 0.05)
-    set_bsdf(bsdf, ["Emission Color", "Emission"], (*srgb_to_linear((0.08, 0.52, 0.60)), 1.0))
-    set_bsdf(bsdf, ["Emission Strength"], 0.30)
+    set_bsdf(bsdf, ["Emission Color", "Emission"], (*srgb_to_linear((0.03, 0.22, 0.38)), 1.0))
+    set_bsdf(bsdf, ["Emission Strength"], 0.20)
     return mat
 
 
@@ -416,14 +417,16 @@ def add_scale_dummy(name, pos, mat_body, mat_accent):
     add_cylinder(f"{name}_Head", 0.17, 0.17, 0.34, (x, y, z + 1.22), segs=18, mat=mat_accent, smooth=True)
 
 
-def add_double_halo_anchor(name, base_pos, post_height, yaw_deg, mats, omnidirectional_cross=False):
+def add_double_halo_anchor(name, base_pos, post_height, yaw_deg, mats, omnidirectional_cross=False, ring_mat_key="cyan"):
     """
-    Deep navy/dark-bronze solid halo collar with proud #00F0FF cyan grapple rings on BOTH faces.
-    When omnidirectional_cross=True, adds a perpendicular/tilted cross-hoop so the cyan ring
+    Deep navy/dark-bronze solid halo collar with proud glowing grapple rings on BOTH faces.
+    Dual-coded: #00F0FF cyan (T4) -> #FF24DB electric magenta (T5).
+    When omnidirectional_cross=True, adds a perpendicular/tilted cross-hoop so the ring
     silhouette reads unmistakably from both hero AND opposite-azimuth overview cameras.
     """
     bx, by, bz = base_pos
     post_h = post_height
+    ring_mat = mats[ring_mat_key]
     add_cylinder(f"{name}_Base", 0.48, 0.36, 0.45, (bx, by, bz + 0.225), segs=16, mat=mats["brass"], smooth=True)
     add_cylinder(f"{name}_Post", 0.19, 0.15, post_h, (bx, by, bz + post_h * 0.5), segs=16, mat=mats["navy"], smooth=True)
 
@@ -433,31 +436,31 @@ def add_double_halo_anchor(name, base_pos, post_height, yaw_deg, mats, omnidirec
     # Primary upright halo collar (deep navy outer)
     collar = add_torus(
         f"{name}_Collar_A", 0.88, 0.16, (bx, by, ring_z),
-        rot=(math.pi / 2.0, 0.0, yaw), major_segs=36, minor_segs=14, mat=mats["navy"]
+        rot=(math.pi / 2.0, 0.0, yaw), major_segs=24, minor_segs=8, mat=mats["navy"]
     )
-    # Proud glowing cyan grapple rings on BOTH faces of the collar
+    # Proud glowing grapple rings on BOTH faces of the collar
     nx, ny = -math.sin(yaw), math.cos(yaw)
     for sign, label in [(-1.0, "F"), (1.0, "B")]:
         add_torus(
-            f"{name}_CyanRing_{label}", 0.88, 0.085,
+            f"{name}_Ring_{label}", 0.88, 0.068,
             (bx + nx * sign * 0.13, by + ny * sign * 0.13, ring_z),
-            rot=(math.pi / 2.0, 0.0, yaw), major_segs=36, minor_segs=12, mat=mats["cyan"]
+            rot=(math.pi / 2.0, 0.0, yaw), major_segs=24, minor_segs=8, mat=ring_mat
         )
 
     if omnidirectional_cross:
         # Cross-hoop perpendicular + tilted upward-facing halo so NEVER edge-on from any azimuth
         add_torus(
             f"{name}_Collar_B", 0.76, 0.13, (bx, by, ring_z),
-            rot=(math.pi / 2.0, 0.0, yaw + math.pi / 2.0), major_segs=36, minor_segs=12, mat=mats["navy"]
+            rot=(math.pi / 2.0, 0.0, yaw + math.pi / 2.0), major_segs=24, minor_segs=8, mat=mats["navy"]
         )
         add_torus(
-            f"{name}_CyanRing_Cross", 0.76, 0.08, (bx, by, ring_z),
-            rot=(math.pi / 2.0, 0.0, yaw + math.pi / 2.0), major_segs=36, minor_segs=12, mat=mats["cyan"]
+            f"{name}_Ring_Cross", 0.76, 0.062, (bx, by, ring_z),
+            rot=(math.pi / 2.0, 0.0, yaw + math.pi / 2.0), major_segs=24, minor_segs=8, mat=ring_mat
         )
-        # Tilted upward-facing cyan ring for elevated overview readability
+        # Tilted upward-facing ring for elevated overview readability
         add_torus(
-            f"{name}_CyanRing_Tilt", 1.02, 0.072, (bx, by, ring_z),
-            rot=(math.radians(28), math.radians(15), yaw), major_segs=36, minor_segs=12, mat=mats["cyan"]
+            f"{name}_Ring_Tilt", 1.02, 0.062, (bx, by, ring_z),
+            rot=(math.radians(28), math.radians(15), yaw), major_segs=24, minor_segs=8, mat=ring_mat
         )
     return collar
 
@@ -468,24 +471,34 @@ def add_fluted_column(name, base_pos, height, radius, mat_gold, mat_stone, mat_b
     # Classical stepped stone base plinth + bronze torus collar
     add_cylinder(f"{name}_PlinthBase", radius * 1.85, radius * 1.85, 0.34, (x, y, z + 0.17), segs=8, mat=mat_stone, smooth=False)
     add_cylinder(f"{name}_PlinthStep", radius * 1.56, radius * 1.42, 0.32, (x, y, z + 0.48), segs=8, mat=mat_stone, smooth=False)
-    add_torus(f"{name}_BaseCollar", radius * 1.24, radius * 0.22, (x, y, z + 0.72), major_segs=20, minor_segs=10, mat=bronze, smooth=True)
-    add_torus(f"{name}_BaseAstragal", radius * 1.08, radius * 0.12, (x, y, z + 0.94), major_segs=20, minor_segs=8, mat=mat_gold, smooth=True)
+    add_torus(f"{name}_BaseCollar", radius * 1.24, radius * 0.22, (x, y, z + 0.72), major_segs=12, minor_segs=6, mat=bronze, smooth=True)
+    add_torus(f"{name}_BaseAstragal", radius * 1.08, radius * 0.12, (x, y, z + 0.94), major_segs=12, minor_segs=6, mat=mat_gold, smooth=True)
 
     # Fluted tapered gold shaft
     shaft_h = max(0.8, height - 1.66)
     shaft_zc = z + 0.80 + shaft_h * 0.5
-    add_cylinder(f"{name}_Shaft", radius * 1.02, radius * 0.90, shaft_h, (x, y, shaft_zc), segs=16, mat=mat_gold, smooth=True)
-    # 8 crisp vertical flute ribs catching directional sunlight
+    add_cylinder(f"{name}_Shaft", radius * 1.02, radius * 0.90, shaft_h, (x, y, shaft_zc), segs=12, mat=mat_gold, smooth=True)
+    # 8 crisp vertical flute ribs merged into a single mesh per column
+    bm_flutes = bmesh.new()
     for k in range(8):
         ang = 2.0 * math.pi * k / 8.0
-        rx = x + math.cos(ang) * radius * 0.96
-        ry = y + math.sin(ang) * radius * 0.96
-        add_cylinder(f"{name}_Flute_{k}", radius * 0.16, radius * 0.13, shaft_h - 0.16, (rx, ry, shaft_zc), segs=6, mat=mat_gold, rot=(0, 0, ang), smooth=False)
+        rx = math.cos(ang) * radius * 0.96
+        ry = math.sin(ang) * radius * 0.96
+        xf = Matrix.Translation((rx, ry, 0.0)) @ Matrix.Rotation(ang, 4, 'Z')
+        bmesh.ops.create_cone(
+            bm_flutes, cap_ends=True, cap_tris=False, segments=6,
+            radius1=radius * 0.16, radius2=radius * 0.13, depth=shaft_h - 0.16, matrix=xf
+        )
+    flutes_mesh = bpy.data.meshes.new(f"{name}_Flutes")
+    bm_flutes.to_mesh(flutes_mesh)
+    bm_flutes.free()
+    flutes_obj = link_obj(f"{name}_Flutes", flutes_mesh, mat_gold, smooth=False)
+    flutes_obj.location = (x, y, shaft_zc)
 
     # Classical bronze collar necking + flared stone echinus & abacus capital
     cap_z = z + height
-    add_torus(f"{name}_CapNecking", radius * 1.06, radius * 0.13, (x, y, cap_z - 0.84), major_segs=20, minor_segs=8, mat=bronze, smooth=True)
-    add_torus(f"{name}_CapCollar", radius * 1.22, radius * 0.17, (x, y, cap_z - 0.62), major_segs=20, minor_segs=8, mat=mat_gold, smooth=True)
+    add_torus(f"{name}_CapNecking", radius * 1.06, radius * 0.13, (x, y, cap_z - 0.84), major_segs=12, minor_segs=6, mat=bronze, smooth=True)
+    add_torus(f"{name}_CapCollar", radius * 1.22, radius * 0.17, (x, y, cap_z - 0.62), major_segs=12, minor_segs=6, mat=mat_gold, smooth=True)
     add_cylinder(f"{name}_CapEchinus", radius * 1.18, radius * 1.62, 0.34, (x, y, cap_z - 0.40), segs=8, mat=bronze, smooth=False)
     add_cylinder(f"{name}_CapAbacus", radius * 1.82, radius * 1.82, 0.24, (x, y, cap_z - 0.12), segs=8, mat=mat_stone, smooth=False)
 
@@ -497,14 +510,15 @@ def build_scene():
     mats = {
         "limestone": make_limestone_mat("Limestone", (0.91, 0.86, 0.76), (0.74, 0.68, 0.58), roughness=0.58),
         "limestone_dark": make_limestone_mat("Limestone_Dark", (0.70, 0.64, 0.56), (0.54, 0.49, 0.43), roughness=0.66),
-        "brass": make_mat("Gilded_Brass", (0.86, 0.66, 0.28), metallic=0.88, roughness=0.26),
-        "solar_gold": make_mat("Solar_Gold", T5_COLOR, metallic=0.90, roughness=0.22),
-        "solar_gold_glow": make_mat("Solar_Gold_Glow", T5_COLOR, metallic=0.65, roughness=0.22, emission=T5_COLOR, emission_strength=0.65),
+        "brass": make_mat("Gilded_Brass", (0.88, 0.68, 0.28), metallic=0.86, roughness=0.30),
+        "solar_gold": make_mat("Solar_Gold", (1.0, 0.80, 0.26), metallic=0.88, roughness=0.29),
+        "solar_gold_glow": make_mat("Solar_Gold_Glow", T5_COLOR, metallic=0.65, roughness=0.24, emission=T5_COLOR, emission_strength=0.65),
         "t4_amber": make_mat("T4_Amber", T4_COLOR, metallic=0.18, roughness=0.28, emission=T4_COLOR, emission_strength=0.42),
-        "navy": make_mat("Deep_Navy_Bronze", (0.11, 0.16, 0.28), metallic=0.72, roughness=0.30),
+        "navy": make_mat("Deep_Navy_Bronze", (0.10, 0.16, 0.30), metallic=0.48, roughness=0.38),
         "sail": make_mat("Sail_Ivory", (0.97, 0.94, 0.87), metallic=0.04, roughness=0.38, coat=0.22),
         "cyan": make_mat("Cyan_Grapple", CYAN_GRAPPLE, metallic=0.08, roughness=0.14, emission=CYAN_GRAPPLE, emission_strength=4.5),
-        "water": make_water_mat("Turquoise_Pool"),
+        "magenta": make_mat("Magenta_T5_Grapple", MAGENTA_T5, metallic=0.08, roughness=0.14, emission=MAGENTA_T5, emission_strength=4.8),
+        "water": make_water_mat("Sapphire_Pool"),
         "foliage": make_mat("Terrace_Foliage_Dark", (0.14, 0.44, 0.22), metallic=0.0, roughness=0.68),
         "foliage_light": make_mat("Terrace_Foliage_Light", (0.28, 0.64, 0.30), metallic=0.0, roughness=0.62),
         "terracotta": make_mat("Planter_Terracotta", (0.72, 0.34, 0.22), metallic=0.02, roughness=0.68),
@@ -566,14 +580,17 @@ def build_scene():
     add_arc_deck("Mid_Terrace_Platform", 5.8, 10.8, 48, 128, 3.85, 4.5, segs=20, mat=mats["limestone"])
     add_arc_deck("Mid_Terrace_Upper", 5.4, 9.6, 82, 148, 6.1, 6.8, segs=18, mat=mats["limestone"])
     add_arc_deck("Mid_Terrace_UpperRim", 9.45, 9.75, 82, 148, 6.45, 6.88, segs=18, mat=mats["brass"])
-    # Flush continuous stepped apron matching Spiral_Ramp_B & Mid_Terrace_Upper radii (zero overhang/seam)
-    for si in range(6):
-        frac = (si + 1) / 7.0
+    # Smooth stepped apron aligned flush with Spiral_Ramp_B & Mid_Terrace_Upper radii (zero overhang shelf or jagged notch)
+    apron_steps = 12
+    for si in range(apron_steps):
+        frac = (si + 1) / (apron_steps + 1.0)
         step_z_top = 4.5 + (6.8 - 4.5) * frac
-        step_a0 = 62.0 + si * 3.3
+        step_z_bot = 4.5 + (6.8 - 4.5) * max(0.0, (si - 1) / (apron_steps + 1.0)) - 0.18
+        step_a0 = 56.0 + si * 2.25
         step_a1 = 84.0
-        add_arc_deck(f"Mid_Terrace_ApronStep_{si}", 5.65, 9.6, step_a0, step_a1, 4.35, step_z_top, segs=12, mat=mats["limestone"])
-    add_ramp_arc("Spiral_Ramp_B", 5.8, 9.55, 58, 90, 4.5, 6.8, 0.65, segs=20, mat=mats["limestone"])
+        add_arc_deck(f"Mid_Terrace_ApronStep_{si:02d}", 5.80, 9.58, step_a0, step_a1, step_z_bot, step_z_top, segs=12, mat=mats["limestone"])
+    add_ramp_arc("Spiral_Ramp_B", 5.80, 9.58, 56, 90, 4.5, 6.8, 0.65, segs=24, mat=mats["limestone"])
+    add_ramp_arc("Spiral_Ramp_B_OuterCurb", 9.48, 9.74, 56, 86, 4.54, 6.84, 0.34, segs=24, mat=mats["brass"])
     add_arc_deck("Mid_Terrace_BrassEdge", 10.4, 10.9, 48, 128, 4.35, 4.65, segs=20, mat=mats["brass"])
     for idx, deg in enumerate([60, 88, 118]):
         a = math.radians(deg)
@@ -581,10 +598,10 @@ def build_scene():
         add_fluted_column(f"Mid_Col_{idx}", (8.4 * math.cos(a), 8.4 * math.sin(a), -1.4), top_z + 1.12, 0.52, mats["solar_gold"], mats["limestone"], mat_bronze=mats["brass"])
 
     # Layered terracotta planter beds with multi-tiered faceted cypress/botanical tufts
-    for idx, deg in enumerate([58, 102, 134]):
+    for idx, (deg, pr) in enumerate([(52, 8.2), (102, 6.7), (134, 6.7)]):
         a = math.radians(deg)
         tz = 4.5 if deg < 82 else 6.8
-        px, py = 6.7 * math.cos(a), 6.7 * math.sin(a)
+        px, py = pr * math.cos(a), pr * math.sin(a)
         add_clustered_shrub(
             f"Planter_{idx}", (px, py, tz), 0.78,
             mats["foliage"], mat_foliage_light=mats["foliage_light"],
@@ -615,40 +632,51 @@ def build_scene():
         cx, cy = 4.1 * math.cos(ang), 4.1 * math.sin(ang)
         add_fluted_column(f"T5_GoldCol_{k}", (cx, cy, -0.1), 10.45, 0.36, mats["solar_gold"], mats["limestone"], mat_bronze=mats["brass"])
 
-    # Upper Ring Gallery (z = 11.0)
-    add_arc_deck("T5_Ring_Gallery", 2.4, 6.2, 0, 360, 10.2, 11.0, segs=32, mat=mats["limestone"])
-    add_torus("T5_Gallery_GoldRim", 6.22, 0.22, (0, 0, 11.05), major_segs=48, minor_segs=12, mat=mats["solar_gold"])
-    add_torus("T5_Gallery_InnerRim", 2.42, 0.16, (0, 0, 11.05), major_segs=36, minor_segs=10, mat=mats["brass"])
+    # Upper Ring Gallery (z = 11.0) with radial brass paving seams & low stepped outer curb
+    add_arc_deck("T5_Ring_Gallery", 2.4, 6.2, 0, 360, 10.2, 11.0, segs=28, mat=mats["limestone"])
+    add_arc_deck("T5_Gallery_StepCurb", 5.82, 6.22, 0, 360, 10.98, 11.18, segs=28, mat=mats["limestone_dark"])
+    add_torus("T5_Gallery_GoldRim", 6.22, 0.22, (0, 0, 11.05), major_segs=32, minor_segs=8, mat=mats["solar_gold"])
+    add_torus("T5_Gallery_InnerRim", 2.42, 0.16, (0, 0, 11.05), major_segs=24, minor_segs=8, mat=mats["brass"])
+    add_torus("T5_Gallery_MidSeam", 4.30, 0.055, (0, 0, 11.005), major_segs=28, minor_segs=6, mat=mats["brass"])
+    for k in range(8):
+        ang = k * math.pi / 4.0 + math.pi / 8.0
+        add_box(
+            f"T5_Gallery_Seam_{k}",
+            (3.25, 0.085, 0.04),
+            (4.18 * math.cos(ang), 4.18 * math.sin(ang), 11.012),
+            rot=(0, 0, ang),
+            mat=mats["brass"],
+        )
 
     # Trunnion-mounted interlocking astrolabe rings (z = 14.2, finial ~18.5)
     astrolabe_z = 14.1
     # Heavy trunnion piers rooted on T5 ring gallery
     for sign, label in [(-1, "L"), (1, "R")]:
-        add_box(f"T5_TrunnionPier_{label}", (0.72, 0.72, 3.3), (sign * 3.85, 0.0, 12.65), mat=mats["navy"], bevel_width=0.06)
-        add_cylinder(f"T5_TrunnionAxle_{label}", 0.22, 0.22, 1.0, (sign * 3.55, 0.0, astrolabe_z), rot=(0, math.pi / 2, 0), segs=16, mat=mats["solar_gold"])
+        add_box(f"T5_TrunnionPier_{label}", (0.72, 0.72, 3.3), (sign * 3.85, 0.0, 12.65), mat=mats["brass"], bevel_width=0.06)
+        add_cylinder(f"T5_TrunnionAxle_{label}", 0.22, 0.22, 1.0, (sign * 3.55, 0.0, astrolabe_z), rot=(0, math.pi / 2, 0), segs=12, mat=mats["solar_gold"])
 
     # Interlocking solar-gold astrolabe rings (warm solar gold only — NO cyan outside grapple anchors!)
-    add_torus("T5_Astrolabe_Outer", 3.35, 0.20, (0, 0, astrolabe_z), rot=(math.pi / 2, 0, 0), major_segs=56, minor_segs=14, mat=mats["solar_gold"])
-    add_torus("T5_Astrolabe_Mid", 2.65, 0.16, (0, 0, astrolabe_z), rot=(math.radians(62), math.radians(28), 0), major_segs=48, minor_segs=12, mat=mats["brass"])
-    add_torus("T5_Astrolabe_Inner", 1.95, 0.13, (0, 0, astrolabe_z), rot=(math.radians(28), math.radians(-52), 0), major_segs=44, minor_segs=12, mat=mats["solar_gold"])
-    add_torus("T5_Astrolabe_Equatorial", 3.10, 0.10, (0, 0, astrolabe_z), rot=(0, 0, 0), major_segs=48, minor_segs=10, mat=mats["solar_gold_glow"])
+    add_torus("T5_Astrolabe_Outer", 3.35, 0.20, (0, 0, astrolabe_z), rot=(math.pi / 2, 0, 0), major_segs=36, minor_segs=10, mat=mats["solar_gold"])
+    add_torus("T5_Astrolabe_Mid", 2.65, 0.16, (0, 0, astrolabe_z), rot=(math.radians(62), math.radians(28), 0), major_segs=32, minor_segs=8, mat=mats["brass"])
+    add_torus("T5_Astrolabe_Inner", 1.95, 0.13, (0, 0, astrolabe_z), rot=(math.radians(28), math.radians(-52), 0), major_segs=28, minor_segs=8, mat=mats["solar_gold"])
+    add_torus("T5_Astrolabe_Equatorial", 3.10, 0.10, (0, 0, astrolabe_z), rot=(0, 0, 0), major_segs=32, minor_segs=8, mat=mats["solar_gold_glow"])
 
     # Central gilded finial spire (top ~18.5)
-    add_cylinder("T5_Astrolabe_Spindle", 0.18, 0.10, 7.2, (0, 0, 14.5), segs=16, mat=mats["solar_gold"])
-    add_cylinder("T5_Astrolabe_CoreOrb", 0.58, 0.58, 0.9, (0, 0, astrolabe_z), segs=18, mat=mats["t4_amber"])
-    add_cylinder("T5_Finial_Cone", 0.34, 0.03, 1.55, (0, 0, 17.85), segs=16, mat=mats["solar_gold"])
+    add_cylinder("T5_Astrolabe_Spindle", 0.18, 0.10, 7.2, (0, 0, 14.5), segs=12, mat=mats["solar_gold"])
+    add_cylinder("T5_Astrolabe_CoreOrb", 0.58, 0.58, 0.9, (0, 0, astrolabe_z), segs=14, mat=mats["t4_amber"])
+    add_cylinder("T5_Finial_Cone", 0.34, 0.03, 1.55, (0, 0, 17.85), segs=12, mat=mats["solar_gold"])
 
     # 7. Sculpted Tapered Airfoil Wing-Sails
     add_airfoil_sail("T4_Sail_A", (-9.4, -5.8, 0.0), 7.8, 2.5, yaw_deg=35, tilt_deg=10, mat=mats["sail"], mast_mat=mats["brass"])
     add_airfoil_sail("T4_Sail_B", (4.6, -9.8, 0.0), 6.9, 2.2, yaw_deg=-25, tilt_deg=-8, mat=mats["sail"], mast_mat=mats["brass"])
     add_airfoil_sail("Mid_Sail", (1.8, 9.6, 4.5), 7.4, 2.35, yaw_deg=142, tilt_deg=11, mat=mats["sail"], mast_mat=mats["brass"])
 
-    # 8. Unmistakable #00F0FF Cyan Grapple Rings on Deep Navy Halo Collars
-    # Lower-mid anchor uses omnidirectional_cross=True so NEVER edge-on in overview!
-    add_double_halo_anchor("Grapple_T4_Dock", (-1.5, -9.6, 0.0), 2.3, 18.0, mats, omnidirectional_cross=True)
-    add_double_halo_anchor("Grapple_LowerMid", (8.2, 1.5, 2.65), 2.2, 72.0, mats, omnidirectional_cross=True)
-    add_double_halo_anchor("Grapple_MidTerrace", (-3.8, 7.8, 6.8), 2.3, 155.0, mats, omnidirectional_cross=True)
-    add_double_halo_anchor("Grapple_T5_Approach", (-5.5, -1.8, 11.0), 2.0, -35.0, mats, omnidirectional_cross=True)
+    # 8. Dual-coded Grapple Rings on Deep Navy Halo Collars: #00F0FF Cyan (T4) -> #FF24DB Magenta (T5)
+    # All 4 anchors sit on outer rims with clear sky/stone sightlines (zero pillar occlusion!)
+    add_double_halo_anchor("Grapple_T4_Dock", (-2.8, -10.0, 0.0), 2.3, 18.0, mats, omnidirectional_cross=True, ring_mat_key="cyan")
+    add_double_halo_anchor("Grapple_LowerMid", (9.1, 1.5, 2.38), 2.2, 72.0, mats, omnidirectional_cross=True, ring_mat_key="cyan")
+    add_double_halo_anchor("Grapple_MidTerrace", (-8.5, 2.25, 7.68), 2.0, 155.0, mats, omnidirectional_cross=True, ring_mat_key="magenta")
+    add_double_halo_anchor("Grapple_T5_Approach", (-5.85, 0.0, 11.0), 2.0, -25.0, mats, omnidirectional_cross=True, ring_mat_key="magenta")
 
 
 # ---------------------------------------------------------------------------
@@ -706,6 +734,17 @@ def setup_world_and_lights():
     fill.location = (-18.0, 14.0, 16.0)
     direction = Vector((0.0, 0.0, 5.0)) - fill.location
     fill.rotation_euler = direction.to_track_quat('-Z', 'Y').to_euler()
+
+    # Warm sandstone/gold bounce fill from shaded side so gold columns stay rich warm brushed gold
+    bounce_data = bpy.data.lights.new("Warm_Gold_Bounce", type='AREA')
+    bounce_data.energy = 680.0
+    bounce_data.size = 20.0
+    bounce_data.color = (1.0, 0.88, 0.68)
+    bounce = bpy.data.objects.new("Warm_Gold_Bounce", bounce_data)
+    bpy.context.collection.objects.link(bounce)
+    bounce.location = (16.0, -18.0, 7.0)
+    direction_b = Vector((0.0, 0.0, 6.0)) - bounce.location
+    bounce.rotation_euler = direction_b.to_track_quat('-Z', 'Y').to_euler()
 
 
 def point_camera(cam, loc, target, lens=32.0):
@@ -865,8 +904,8 @@ def main():
     stats = compute_stats()
     print("MASSING_STATS " + json.dumps(stats))
 
-    # Hero shot (generous margin around bottom foundation rim and top finial ~18.6)
-    point_camera(cam, (-24.5, -31.0, 12.6), (0.0, 0.0, 7.2), lens=25.0)
+    # Hero shot (generous margin around bottom foundation rim and top finial ~18.6; clear gap beside T5 left pier)
+    point_camera(cam, (-6.0, -38.0, 12.4), (0.0, 0.0, 7.2), lens=25.0)
     hero_png = os.path.join(args.out_dir, "option_a_hero.png")
     bpy.context.scene.render.filepath = hero_png
     bpy.ops.render.render(write_still=True)
