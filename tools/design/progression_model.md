@@ -1,261 +1,223 @@
-# Apex Clone Tycoon — Progression & Economy Model (`redesigned`)
+# Apex Clone Tycoon — Progression & Economy Model
 
-**Branch:** `gemini/tycoon-design-progression-economy`  
-**Simulator:** `tools/design/economy_sim.py` (pure Python 3 stdlib, deterministic `seed=42`, `horizon=240m`, `dt=15s`)  
-**Physics Constraint:** `GameConfig.PHYSICS` and `MotionController` are **untouched**; all progression upgrades operate on existing pad multipliers, gear unlocks, and economy formulas.
+Generated from live `main` baseline facts and verified by `tools/design/economy_sim.py` (120 min, `dt = 1s`, pure Python 3 stdlib).
 
 ---
 
-## 1. Executive Summary & Simulator Comparison
+## 1. Diagnosis of Current Economy (`GameConfig.ECONOMY` + `BASE_PADS`)
 
-Running `python3 tools/design/economy_sim.py` across 4 active playstyles plus a `passive_afk` control case (with **zero hardcoded simulator skips** — `try_ascend` runs identically for every profile) validates the `redesigned` economy against the `current` baseline:
-
-1. **T5 Gem Wall Reduced (-27.0% total cost) & Clean T4 → T5 Pacing Restored:**
-   - Current T5 Gem-gated pads total **760 Gems** (`85 + 115 + 135 + 185 + 240`), yet `launcher_t4 → launcher_t5` collapsed to **0.0m** for `active_parkour` and `hybrid` in single-run progression because players accumulated Gems faster than Cash.
-   - Redesigned T5 Gem pads total **555 Gems** (`80 + 85 + 95 + 180 + 115`), with `launcher_t4` retuned to `$24,000`, `launcher_t5` set to `180G`, and `ROOM_CLEAR_GEMS = {0, 1, 2, 4, 14}` (`FIRST_CLEAR_GEM_MULT = 1.25`, `CLONE_GEM_MULT = 0.25`).
-   - Every active playstyle now spends **3.5m–4.5m** genuinely playing T4 rooms before unlocking T5 in **both** single-run and with-ascensions trajectories, with total Gem wait (`GemW`) bounded to **2.2m–4.0m**.
-   - **Cross-branch Apex Gate:** `chamber_tier_apex` now requires `("chamber_tier_grap", "launcher_t5")`, guaranteeing T5 Apex clones never unlock before the T5 Launcher (`14.2m–21.0m` single-run).
-2. **Ascension Loop Decompressed & Curve Flattened (-9.8% to Shard 8):**
-   - Current `floor(sqrt(lifetimeCash / 100000))` fires Asc 1 mid-T3/T4 (`13.0m–22.8m`) while imposing a punishing quadratic `N²` wall putting Shard 8 at **$6,400,000**.
-   - Redesigned `floor((lifetimeCash / 500000) ^ 0.85)` combined with `ASCEND_MIN_TIER_FIRST = 5` and `ASCEND_MIN_PLAYER_CLEARS = 12` places **Ascension 1 cleanly at T5 (`13.8m–20.2m`)**, spaces **Asc 1 → Asc 2 at `7.0m–11.2m`**, **Asc 2 → Asc 3 at `4.5m–7.2m`**, and brings Shard 8 down to **$5,773,362** (`-9.8%`).
-3. **Playstyle Parity Tightened (`1.47x` across ALL metrics) & Dead Nodes Cleaned:**
-   - 34 baseline pads audited → **32 purposeful pads** (`clones=13`, `acrobat=8`, `launchers=4`, `vault=7`).
-   - **All playstyle spreads `<= 1.60x`:** Single-run T5 Launcher **1.47x** (vs `1.81x` current), With-ascensions Ascension 1 **1.47x** (vs `1.75x` current), With-ascensions T5 Launcher **1.47x** (vs `1.68x` current).
-   - **Honest `passive_afk` anti-exploit verified (NO `if` hack):** Running the exact same `try_ascend` for every profile reveals `passive_afk` **actually exploits Ascension 1 in `current`** (`$568,995`, `ascensions=1`, `shards=1`, `passive_share=93.8%`), whereas in `redesigned` it genuinely stalls at **`$257,300`, `ascensions=0`, `shards=0`, `pads=13`, `passive_share=30.8%`** because passive vault output decays to **`20%`** outside the **90s Kinetic Activity Window** and Ascension requires **`>= 12` manual `ClearPad_` clears** plus **`launcher_t5`**.
-
-### Exact Verbatim Simulator Output (`seed=42, horizon=240m`)
-
-#### Current Economy (`pads=34 [clones=14, acrobat=9, launchers=4, vault=7]`, T5 Gem Wall = `760 Gems`, 8th Shard = `$6,400,000`)
-
-**[A] Single-Run Progression (`enable_ascensions=False`)**
-
-| Playstyle | T2 | T3 | T4 | T5 | T4→T5 | Apex | Crown | GemW | Gap |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `active_parkour` | 2.2m | 12.8m | 16.8m | 16.8m | 0.0m | 17.2m | 20.0m | 2.0m | 2.0m |
-| `swarm_investor` | 6.0m | 20.5m | 25.2m | 26.8m | 1.5m | 24.2m | 31.8m | 4.2m | 2.8m |
-| `streak_risk` | 6.5m | 11.2m | 19.8m | 20.0m | 0.2m | 15.0m | 22.0m | 1.5m | 2.2m |
-| `hybrid` | 5.0m | 11.0m | 14.8m | 14.8m | 0.0m | 15.8m | 17.5m | 1.0m | 2.0m |
-
-- Single-run T5 Launcher spread: **1.81x** | Base Evolution (`hybrid`): `S1=0.5m -> S2=5.0m -> S3=11.0m -> S4=14.8m -> S5=15.8m`
-
-**[B] Full Loop With Ascensions (`enable_ascensions=True`)**
-
-| Playstyle | T2 | T3 | T4 | T5 | T4→T5 | Apex | Asc1 | Asc2 | Asc3 | A1→A2 | A2→A3 | Act% | Pas% |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `active_parkour` | 2.2m | 12.8m | 23.0m | 24.8m | 1.8m | 23.2m | 15.0m | 24.8m | 30.0m | 9.8m | 5.2m | 76.7% | 4.0% |
-| `swarm_investor` | 6.0m | 20.5m | 36.2m | 39.0m | 2.8m | 35.0m | 22.8m | 39.8m | 54.0m | 17.0m | 14.2m | 52.7% | 7.0% |
-| `streak_risk` | 6.5m | 11.2m | 23.0m | 24.2m | 1.2m | 23.0m | 13.8m | 24.8m | 32.8m | 11.0m | 8.0m | 77.4% | 3.7% |
-| `hybrid` | 5.0m | 11.0m | 23.2m | 23.2m | 0.0m | 24.2m | 13.0m | 24.8m | 31.2m | 11.8m | 6.5m | 71.6% | 4.8% |
-
-- `passive_afk` control (same `try_ascend`): `lifetime=$568,995`, `ascensions=1`, `shards=1`, `pads=14`, `passive_share=93.8%`
-- Playstyle spread (with ascensions): Ascension 1 = **1.75x** | T5 Launcher = **1.68x**
-
-#### Redesigned Economy (`pads=32 [clones=13, acrobat=8, launchers=4, vault=7]`, T5 Gem Wall = `555 Gems`, 8th Shard = `$5,773,362`)
-
-**[A] Single-Run Progression (`enable_ascensions=False`)**
-
-| Playstyle | T2 | T3 | T4 | T5 | T4→T5 | Apex | Crown | GemW | Gap |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `active_parkour` | 2.2m | 8.2m | 10.8m | 14.5m | 3.8m | 15.8m | 12.0m | 4.0m | 2.2m |
-| `swarm_investor` | 4.5m | 12.8m | 15.8m | 20.2m | 4.5m | 21.0m | 17.5m | 3.8m | 2.5m |
-| `streak_risk` | 2.5m | 8.5m | 10.2m | 13.8m | 3.5m | 14.2m | 11.8m | 2.2m | 2.0m |
-| `hybrid` | 2.8m | 9.5m | 11.5m | 16.0m | 4.5m | 16.5m | 12.8m | 3.5m | 3.2m |
-
-- Single-run T5 Launcher spread: **1.47x** | Base Evolution (`hybrid`): `S1=0.5m -> S2=2.8m -> S3=9.5m -> S4=11.5m -> S5=16.5m`
-
-**[B] Full Loop With Ascensions (`enable_ascensions=True`)**
-
-| Playstyle | T2 | T3 | T4 | T5 | T4→T5 | Apex | Asc1 | Asc2 | Asc3 | A1→A2 | A2→A3 | Act% | Pas% |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `active_parkour` | 2.2m | 8.2m | 10.8m | 14.5m | 3.8m | 32.5m | 14.5m | 21.5m | 26.0m | 7.0m | 4.5m | 40.8% | 1.6% |
-| `swarm_investor` | 4.5m | 12.8m | 15.8m | 20.2m | 4.5m | 49.0m | 20.2m | 31.5m | 38.8m | 11.2m | 7.2m | 20.9% | 1.9% |
-| `streak_risk` | 2.5m | 8.5m | 10.2m | 13.8m | 3.5m | 35.0m | 13.8m | 22.5m | 28.2m | 8.8m | 5.8m | 38.8% | 1.6% |
-| `hybrid` | 2.8m | 9.5m | 11.5m | 16.0m | 4.5m | 40.0m | 16.0m | 25.2m | 31.5m | 9.2m | 6.2m | 34.4% | 1.8% |
-
-- `passive_afk` control (same `try_ascend`): `lifetime=$257,300`, `ascensions=0`, `shards=0`, `pads=13`, `passive_share=30.8%`
-- Playstyle spread (with ascensions): Ascension 1 = **1.47x** | T5 Launcher = **1.47x**
+- **Exact Tech Tree Totals (34 pads):** Cash sum = **`$379,165`** (Clones `$81,280`, Acrobat `$123,330`, Launchers `$65,900`, Vault `$108,655`); Gem sum = **`760◆`** (`85 + 135 + 185 + 115 + 240`).
+- **Critical Exploit — Uncapped Compound Interest (`vault_interest`):** `+5%/min` compounding (`1.05^t`) with no cap and no kinetic activity requirement eclipses room-clear income completely.
+  - In `economy_sim.py --mode current`, `afk_interest_probe` buys `vault_interest` at **`10.52m`** and earns **`$10,054,783`** sitting idle at Hub (**`99.44%`** of lifetime Cash `$10,362,656`).
+  - Even active players get **`91.8%–94.8%`** of their lifetime Cash from passive interest/drip (`$1.86B–$4.33B` total), reducing active kinetic parkour to **`4.7%–7.2%`** (and clones to **`0.5%–1.0%`**).
+- **Premature Ascension Threshold (`ASCEND_MIN_LIFETIME = $100,000`):** Every archetype hits `Asc1` (`9.5m–12.1m`) before reaching `T4` (`18.2m–33.1m`) or `T5` (`24.1m–33.6m`).
+- **Late-Game Gem Cliff:** `760◆` required vs. `ROOM_CLEAR_GEMS = {0, 1, 3, 7, 16}` (`0◆` in T1 means new players cannot discover Gems until T2; low clone gem multiplier `0.20` widens the gap for swarm builders).
+- **Filler & Weak Post-Refactor Nodes:**
+  - `vault_tube_1/2/3` (`$4/s`, `$32/s`, `$160/s`) encourage idle waiting and lose relevance rapidly vs. room clears (`$60–$14,000`).
+  - `chamber_magnet_1` (`$3,200`) and `self_magnet` (`$2,600`) became low-value after ambient crystal clutter removal.
+  - `GameConfig.RARITIES` still retains unused legacy `cash`/`gems` payout fields (boss drops compute from `ROOM_CLEAR_CASH`/`GEMS`).
 
 ---
 
-## 2. Redesigned `GameConfig.ECONOMY`
+## 2. Redesigned Economy Parameters (`CURRENT` vs `PROPOSED`)
 
-| Constant | Current | Redesigned | Rationale |
-| --- | ---: | ---: | --- |
-| `START_CASH` | `0` | `0` | Immediate first action (`chamber_unlock` $0, `vault_tube_1` $35). |
-| `ROOM_CLEAR_CASH` | `{60, 240, 960, 3800, 14000}` | `{75, 280, 1050, 4100, 15000}` | Smooth early-to-mid Cash cadence into T2–T5. |
-| `ROOM_CLEAR_GEMS` | `{0, 1, 3, 7, 16}` | `{0, 1, 2, 4, 14}` | Spaces T4 → T5 cleanly (3.5m–4.5m) while keeping T5 rewarding. |
-| `FIRST_CLEAR_CASH_MULT` | `2.2` | `2.2` | Preserves strong exploration payoff. |
-| `FIRST_CLEAR_GEM_MULT` | `1.5` | `1.25` | Prevents pre-farming full T5 Gem cost during T2–T3. |
-| `CLONE_CLEAR_MULT` | `0.25` | `0.68` | Keeps `swarm_investor` competitive (`1.47x` spread vs active). |
-| `CLONE_GEM_MULT` | `0.20` | `0.25` | Meaningful clone Gem support without collapsing T4 → T5. |
-| `ROOM_CLEAR_CD_PLAYER` | `20.0` | `20.0` | Unchanged; keeps routing brisk. |
-| `ROOM_CLEAR_CD_CLONE` | `28.0` | `22.0` | Tighter clone rhythm supporting `swarm_investor`. |
-| `COMBO_STEP / CAP / WINDOW` | `0.125 / 0.75 / 22.0` | `0.125 / 0.75 / 22.0` | Unchanged; `self_flow` extends window by `+4s`. |
-| `STREAK_PER_GRAB` | `0.25` | `0.25` | Unchanged. |
-| `STREAK_TIER_BONUS` | `0.25` | `0.25` | Unchanged. |
-| `STREAK_CAP` | `4.0` | `4.0` | Unchanged. |
-| `STREAK_BANK_FACTOR` | `0.65` | `0.45` | Prevents `streak_risk` from outrunning all other builds (`1.47x` spread). |
-| `STREAK_EARLY_BANK_FACTOR` | `0.65` | `0.32` | Applied when `max_tier() <= 2` to smooth early risk-vs-swarm parity. |
-| `STREAK_MIN_GEM_HEAT` | `0.90` | `0.80` | Lets lower-risk players earn streak Gems slightly earlier. |
-| `TIER_MASTERY_CASH_MULT` | `3.0` | `3.0` | Unchanged. |
-| `TIER_MASTERY_GEM_MULT` | `2.0` (min 2) | `2.0` (min 2) | Unchanged. |
-| `ASCEND_MIN_LIFETIME` | `100000` | `500000` | Places Asc 1 cleanly at T5 instead of premature T3/T4 reset. |
-| `ASCEND_MIN_PLAYER_CLEARS` | `0` | `12` | Anti-exploit gate: requires manual `ClearPad_` clears per Ascension. |
-| `ASCEND_MIN_TIER_FIRST` | `1` | `5` | Ensures first Ascension unlocks only after reaching `launcher_t5`. |
-| `SHARD_EXPONENT` | `0.50` (`sqrt`) | `0.85` | Flattens late-game `N²` wall while pacing Asc 1 → 2 → 3 cleanly. |
-| `SHARD_MULT` | `0.50` (+50%/shard) | `0.45` (+45%/shard) | Balances smoother shard ramp against runaway multipliers. |
-| `KINETIC_WINDOW_SEC` | `0.0` (disabled) | `90.0` | Vault tubes/interest pay 100% only within 90s of a manual clear. |
-| `IDLE_PASSIVE_MULT` | `1.0` | `0.20` | Passive output decays to 20% when idle beyond `KINETIC_WINDOW_SEC`. |
+| Parameter | CURRENT | PROPOSED | Rationale |
+|---|---:|---:|---|
+| `ROOM_CLEAR_CASH` | `{60, 240, 960, 3800, 14000}` | `{85, 290, 1080, 4400, 17500}` | Keeps FTUE `T2` unlock smooth at `3.0–5.1m` under honest `dt = 1s` timing |
+| `ROOM_CLEAR_GEMS` | `{0, 1, 3, 7, 16}` | `{1, 2, 5, 10, 22}` | Smooth geometric-like curve (`2.0× / 2.5× / 2.0× / 2.2×`); introduces `1◆` in T1 and removes the old `T4→T5` cliff |
+| `CLONE_CLEAR_MULT` | `0.25` | `0.28` | Keeps swarm build competitive (`8.9%–11.8%` of active lifetime income) |
+| `CLONE_GEM_MULT` | `0.20` | `0.30` | Closes Gem gap for `swarm_builder` |
+| `ASCEND_MIN_LIFETIME` | `$100,000` | `$6,500,000` | Ensures all 4 active archetypes unlock `T2–T5` during `Asc0` with a `2.9–3.3m` victory lap before `Asc1` |
+| `SHARD_MULT` | `0.50` (+50%/shard) | `0.95` (+95%/shard) | Drives snappy compounding so `Asc1→Asc2` and `Asc2→Asc3` are strictly faster than `Asc0→Asc1` |
+| `ASCEND_SHARD_EXP` | `0.50` (`sqrt`) | `0.75` (`x^0.75`) | Smooths shard thresholds alongside `SHARD_MULT = 0.95` so prestige runs accelerate instead of decelerating |
+| Interest / Dividend | `+5%/min` uncapped, always on | `+3.0%/min`, capped `2.15 × ROOM_CLEAR_CASH[max_tier] × shard_mult / min`, **60s kinetic window only** | Scales meaningfully for active T4/T5 (`4.19%–4.70%` of room cadence) while cutting `afk_interest_probe` to **`0.21%`** and `afk_clones_on_probe` to **`0.05%`** |
+| `player_clear_cd_floor` | `6.0s` (hardcoded) | `6.0s` (exposed on `EconomyConfig`) | Physical minimum room traversal time floor (remainder carryover, no `dt` quantization) |
+| Simulation Step `dt` | `10.0s` (quantized) | **`1.0s` (remainder carryover)** | `while timer <= 0: ... timer += cooldown` eliminates discrete `10s/20s` cooldown distortion |
+| Tech Tree Totals | 34 pads, `$379,165`, `760◆` | **33 pads, `$328,510`, `1,340◆`** | Trims dead drip/filler; balances smoothed Gem curve and `T4→T5` pacing |
 
-### Ascension Shard Thresholds (Computed Programmatically from `floor((lifetimeCash / base) ^ exp)`)
+**Ascension Formula (accelerating prestige curve):**
+```text
+totalShardsEarnedTarget = floor((lifetimeCash / 6500000) ** 0.75)
+shardsOnAscend = max(0, totalShardsEarnedTarget - totalShardsEarned)
+globalMult = 1.0 + totalShardsEarned * 0.95
+```
 
-| Total Shards | Current (`sqrt`, `$100,000`) | Redesigned (`^0.85`, `$500,000`) | Delta vs Current |
-| ---: | ---: | ---: | ---: |
-| 1 | $100,000 | **$500,000** | +400.0% |
-| 2 | $400,000 | **$1,130,116** | +182.5% |
-| 3 | $900,000 | **$1,820,913** | +102.3% |
-| 4 | $1,600,000 | **$2,554,323** | +59.6% |
-| 5 | $2,500,000 | **$3,321,144** | +32.8% |
-| 6 | $3,600,000 | **$4,115,684** | +14.3% |
-| 7 | $4,900,000 | **$4,934,044** | +0.7% |
-| 8 | $6,400,000 | **$5,773,362** | **-9.8%** |
+**Kinetic Dividend Formula (`vault_dividend`):**
+```text
+if (now - lastRoomClearTs) <= 60.0:
+    capPerMin = ROOM_CLEAR_CASH[maxUnlockedTier] * shardMult * 2.15
+    dividend = min(cash * ((1.03 ** (dt / 60.0)) - 1.0), capPerMin * (dt / 60.0))
+else:
+    dividend = 0.0
+```
 
----
+**Proposed Gem Pad Rebalance (`1,340◆` total, vs. `760◆` CURRENT under higher smoothed gem income):**
+- `chamber_tier_apex`: `85◆` → **`360◆`** (gates `T4 → T5` so no archetype skips T4)
+- `chamber_cap_3`: `135◆` → **`120◆`**
+- `chamber_overclock`: `185◆` → **`160◆`**
+- `launcher_t5`: `115◆` → **`480◆`** (gates `T4 → T5` so every archetype spends `>= 3.27m` in T4)
+- `gem_crown_aura`: `240◆` → **`220◆`** (`req="launcher_t5"`, `req_any=()` — T5 capstone Gem sink earned by clearing T5 `Sun-Astrolabe`)
 
-## 3. Complete 34-Pad Audit (`GameConfig.BASE_PADS` → 32 Pads)
+**Other Key Cost Adjustments:** `launcher_t2`: `$1,400 → $1,700`; `self_tether`: `$72,000 → $75,000`.
 
-### Branch 1: Clones (14 → 13 pads)
-
-| Old Pad ID | Action | New Pad ID | Cost (Old → New) | Notes / Effect |
-| --- | --- | --- | --- | --- |
-| `chamber_unlock` | Keep | `chamber_unlock` | `$0 → $0` | Spawns 1st Jumper clone. |
-| `chamber_cap_1` | Retune | `chamber_cap_1` | `$180 → $150` | Max 3 clones. |
-| `chamber_rate_1` | Retune | `chamber_rate_1` | `$650 → $560` | Spawn rate 4.2s. |
-| `chamber_tier_dash` | Retune | `chamber_tier_dash` | `$950 → $880` | Unlocks Dasher (T2). |
-| `chamber_echo_link` | **Merge** | `chamber_sync` | `$2,400 → $2,700` | Merged: `+0.10` heat per manual clear when clones active (up to 6 procs) & `-15%` clone room-clear CD. |
-| `chamber_life_1` | Retune | `chamber_life_1` | `$2,100 → $1,850` | 1.45× clone lifetime. |
-| `chamber_magnet_1` | **Repurpose** | `chamber_scavenger` | `$3,200 → $3,200` | Replaces dead magnet node: `+25%` clone clear Cash & auto-collects boss-drop shards. |
-| `chamber_tier_leap` | Retune | `chamber_tier_leap` | `$7,800 → $6,800` | Unlocks Leaper (T3). |
-| `chamber_cap_2` | Retune | `chamber_cap_2` | `$11,500 → $10,200` | Max 5 clones. |
-| `chamber_speed_1` | **Cut** | — | `$16,500 → (cut)` | Redundant stat-soup; rolled into tier archetype scaling & `chamber_overclock`. |
-| `chamber_tier_grap` | Retune | `chamber_tier_grap` | `$36,000 → $32,000` | Unlocks Grappler (T4). |
-| `chamber_tier_apex` | **Retune + Gate** | `chamber_tier_apex` | `85G → 80G` | Unlocks Apex (T5). **Cross-branch gate:** requires BOTH `chamber_tier_grap` AND `launcher_t5`. |
-| `chamber_cap_3` | Retune | `chamber_cap_3` | `135G → 85G` | Max 8 clones. |
-| `chamber_overclock` | Retune | `chamber_overclock` | `185G → 95G` | 3.2s / 1.75× life / `-25%` clone CD. |
-
-### Branch 2: Acrobat (9 → 8 pads)
-
-| Old Pad ID | Action | New Pad ID | Cost (Old → New) | Notes / Effect |
-| --- | --- | --- | --- | --- |
-| `self_dash` | Retune | `self_dash` | `$220 → $180` | Unlocks Dash Boots. |
-| `self_speed` | Retune | `self_speed` | `$460 → $420` | 1.3× speed multiplier (no physics base change). |
-| `self_dash_cd` | Retune | `self_dash_cd` | `$1,350 → $1,200` | 0.65× dash CD. |
-| `self_magnet` | **Repurpose** | `self_flow` | `$2,600 → $2,400` | Replaces dead magnet node: `+4s` combo window & `+10%` streak bank factor. |
-| `self_leap` | Retune | `self_leap` | `$3,900 → $3,600` | Unlocks Leap. |
-| `self_combo` | Retune | `self_combo` | `$7,800 → $7,200` | `+0.30` combo cap & `+6s` window. |
-| `self_air_boost` | **Cut** | — | `$13,500 → (cut)` | Redundant minor impulse tweak; keeps Acrobat focused on core verbs. |
-| `self_grapple` | Retune | `self_grapple` | `$21,500 → $19,500` | Unlocks Grapple Hook. |
-| `self_tether` | Retune | `self_tether` | `$72,000 → $58,000` | Extended tether & momentum reset synergy. |
-
-### Branch 3: Launchers (4 → 4 pads, `reqAny` preserved)
-
-| Pad ID | Action | Cost (Old → New) | Unlock Requirement |
-| --- | --- | --- | --- |
-| `launcher_t2` | Retune | `$1,400 → $1,250` | `reqAny`: `chamber_tier_dash` or `self_dash` |
-| `launcher_t3` | Retune | `$12,500 → $10,500` | `launcher_t2` + `reqAny`: `chamber_tier_leap` or `self_leap` |
-| `launcher_t4` | Retune | `$52,000 → $24,000` | `launcher_t3` + `reqAny`: `chamber_tier_grap` or `self_grapple` |
-| `launcher_t5` | Retune | `115G → 180G` | `launcher_t4` |
-
-**Cross-branch gating rule (`chamber_tier_apex` → `launcher_t5`):** In `current`, `chamber_tier_apex` depended only on `chamber_tier_grap`, allowing T5 Apex clones to unlock *before* the player owned `launcher_t5`. In `redesigned`, `chamber_tier_apex` requires `reqAll = ("chamber_tier_grap", "launcher_t5")`, ensuring T5 room traversal and Base Evolution Stage 5 always unlock in logical sequence (`launcher_t4` → `launcher_t5` → `chamber_tier_apex` → Stage 5).
-
-### Branch 4: Industry & Vault (7 → 7 pads, kinetic-gated passive caps)
-
-| Pad ID | Action | Cost (Old → New) | Effect (Old → New) |
-| --- | --- | --- | --- |
-| `vault_tube_1` | Keep | `$35 → $35` | `+$4/s` (100% inside 90s kinetic window; 20% idle). |
-| `vault_scout` | Retune | `$420 → $380` | `+35%` first-clear & shift bounty bonus (smoothed). |
-| `vault_tube_2` | Retune | `$4,200 → $3,600` | `+$32/s → +$26/s` (kinetic-gated). |
-| `vault_interest` | Retune | `$14,000 → $12,500` | `+5%/min → +4%/min`, cap `max(2000, 1.25 * ROOM_CLEAR_CASH[maxTier])` (kinetic-gated). |
-| `vault_tube_3` | Retune | `$44,000 → $38,000` | `+$160/s → +$115/s` (kinetic-gated). |
-| `gem_refiner` | Retune | `$46,000 → $38,000` | `+30%` Gem yield (additive). |
-| `gem_crown_aura` | Retune | `240G → 115G` | `1.45×` all Cash & Gems. |
+**Constellation Perks (preserved at `1/2/2/3 = 8★` total) & Relic Note:**
+- `try_ascend()` purchases perks in deterministic order when `astral_shards` allows: `perk_dash` (`1★`, persists `self_dash` across resets), `perk_shift` (`2★`, `+50%` shift bounty on World Shift), `perk_relic_slot` (`2★`), `perk_golden` (`3★`, `+50%` gem yield).
+- **`perk_relic_slot` & RNG-gated Relics:** Because Relic drops in live `CrystalManager` are RNG-gated, Relics and the extra slot granted by `perk_relic_slot` are intentionally excluded from the deterministic base-curve simulation (`economy_sim.py`) to keep baseline pacing variance at zero; when equipped in live play, Relics add only bounded, situational upside on top of the verified core loop.
 
 ---
 
-## 4. Relics & Constellation Perks
+## 3. Explicit Cuts, Merges & Transforms
 
-### Relics (`GameConfig.RELICS`, 3 slots default, 4 with `perk_relic_slot`; duplicate = `+6 Gems`)
-All 6 existing relics are retained verbatim to match `economy_sim.py` and `GameConfig.RELICS`:
-- `wind_feather`: **`+15%`** speed (`speed_m *= 1.15`)
-- `sun_lens`: **`+25%`** gem yield (additive)
-- `clock_gear`: **`-18%`** clone spawn CD (`cd_m *= 0.82`)
-- `magnet_core` *(re-scoped)*: `+25%` Core Surge shard/drop yield & auto-collects boss-drop shards
-- `gilded_compass`: `+35%` first-clear/shift/streak pay
-- `phoenix_coil`: saves 1 abyss fall / 75s
-
-### Constellation Perks (`GameConfig.CONSTELLATION_PERKS`, 8 total Astral Shards)
-- `perk_dash` (1 shard): Keep Dash Boots across Ascensions
-- `perk_relic_slot` (2 shards): Unlock 4th Relic slot
-- `perk_shift` (2 shards): `+50%` 10-min shift bounty & `+15%` quest Cash
-- `perk_golden` (3 shards): `+50%` all Gems & `+1` Gem on first clear
+| Old Pad ID(s) | Action | New Pad ID | Cost | New Effect & Rationale |
+|---|---|---|---|---|
+| `vault_tube_1` (`$35`), `vault_tube_2` (`$4,200`), `vault_tube_3` (`$44,000`) | **Cut & Merge (3 → 2)** | `vault_relay_1`, `vault_relay_2` | `$600`, `$18,000` | `+8%` and `+15%` **active room-clear Cash only** (not clone clears, bank bonuses, or tier mastery) |
+| `vault_interest` (`$14,000`) | **Transform** | `vault_dividend` | `$14,000` | `+3.0%/min`, capped `2.15 × ROOM_CLEAR_CASH[max_tier] × shard_mult / min`, active only within `60s` of a player room clear (`$0` AFK) |
+| `chamber_magnet_1` (`$3,200`) | **Transform** | `chamber_pickup_aura` | `$2,800` | `+15%` clone clear Cash (replaces low-value magnet after clutter removal) |
+| `self_magnet` (`$2,600`) | **Transform** | `self_momentum_aura` | `$2,800` | `+15%` bank efficiency (`0.65 → 0.80`) & `+20%` streak pickup radius |
+| `GameConfig.RARITIES` `cash`/`gems` | **Deprecate / Remove** | (compute from `ROOM_CLEAR_*`) | — | Eliminates dead legacy payout fields |
 
 ---
 
-## 5. Multi-Stage Base Evolution (Hub Visual Payoffs)
+## 4. Multi-Stage Base Evolution Tie-Ins
 
-| Stage | Name | Milestone Trigger | `hybrid` ETA (Single-Run) | Hub Architectural / Visual Hook |
-| :---: | --- | --- | ---: | --- |
-| **0** | Camp | Starting state (0–2 pads) | `0.0m` | Dirt pad rings, wooden spawn tent, dim T1 plinth |
-| **1** | Workshop | `chamber_unlock` + (`vault_tube_1` or `self_dash`) + `>=3` pads | `0.5m` | Stone clone bay frame, glowing brass deposit tube, bench lamps |
-| **2** | Foundry | `launcher_t2` + `>=7` pads | `2.8m` | Azure aqueduct arches, pressurized tube pipes, lit T2 jump pad |
-| **3** | Clockwork Spire | `launcher_t3` + `>=12` pads | `9.5m` | Rotating brass gear tower, beacon archways, floating tier banner |
-| **4** | Aether Dock | `launcher_t4` + `>=18` pads | `11.5m` | Suspended sky-dock gantry, tethered crystal lanterns, airship silhouette |
-| **5** | Sun-Astrolabe Citadel | `launcher_t5` + `chamber_tier_apex` | `16.5m` | Golden rotating astrolabe dome, solar crown halo, ambient aurora |
+| Stage | Name | Trigger Condition | Visual & Structural Evolution |
+|---|---|---|---|
+| **Stage 1** | **Outpost** | Start (`$0`, T1 unlocked) | Open starter pad, basic Clone Chamber stub, single Launcher deck |
+| **Stage 2** | **Workshop** | `launcher_t2` + ≥ 6 owned pads | Expanded West Clone Foundry bays, East Acrobat training gantry, Vault relay pylons |
+| **Stage 3** | **Citadel** | `launcher_t4` + ≥ 18 owned pads | Elevated North Launcher spire, gleaming SE Gem Refiner dome, tethered sky-bridges |
+| **Stage 4** | **Ascended Monument** | `ascensionCount >= 1` | Persistent Astral Obelisk scaled by total Stars: **`1★`** glow ring → **`3★`** floating rings → **`6★`** halo spire → **`10★+`** crown aura |
 
----
-
-## 6. Build Diversity & Anti-Exploit Analysis
-
-- **All 4 playstyles achieve `1.47x` parity across Single-Run T5, With-Ascensions T5, and Ascension 1:**
-  - `active_parkour` leads on active manual income share (**40.8%**), hitting T5 at **14.5m** (`T4→T5 = 3.8m`).
-  - `swarm_investor` leverages `CLONE_CLEAR_MULT = 0.68`, `ROOM_CLEAR_CD_CLONE = 22.0s`, and `chamber_scavenger` (`+25%` clone Cash) to hit T5 at **20.2m** (`1.47x` of fastest, `T4→T5 = 4.5m`).
-  - `streak_risk` pairs `hunter` spec (`1.45×` Gems) with high unbanked heat and Storm opportunism to hit T5 & Asc 1 fastest (**13.8m**, `T4→T5 = 3.5m`), balanced by lower `STREAK_BANK_FACTOR` (`0.45`, early `0.32`) and abyss-death halving risk.
-  - `hybrid` delivers the smoothest progression arc across S1–S5 (`0.5m → 2.8m → 9.5m → 11.5m → 16.5m`, **`5.0m` S4→S5 gap**), with only **3.5m** total Gem wait.
-- **Anti-exploit check (100% honest, zero simulator skips):**
-  - Both `current` and `redesigned` invoke `try_ascend` identically for `passive_afk`.
-  - Under `current`, `passive_afk` earns **`$568,995`** (`93.8%` passive) and **illegitimately triggers Ascension 1 (`1` shard)**.
-  - Under `redesigned`, the **90s Kinetic Activity Window** (`idle_passive_mult = 0.20`) plus `ASCEND_MIN_PLAYER_CLEARS = 12` and `ASCEND_MIN_TIER_FIRST = 5` keep `passive_afk` stalled at **`$257,300`**, **`0` Ascensions / `0` shards**, and **`30.8%` passive share** while active playstyles earn only **`1.6%–1.9%`** passively.
+- **Ascension Reset vs. Disconnect Cleanup:** Ascending resets transient run state (`cash`, `gems`, `owned` except `chamber_unlock`, `masteredTiers`, `unbankedHeat`, `unbankedRawCash`, `flowStacks`, `player_cd_timer`, `clone_cd_timer`, `last_kinetic_time`) while **persisting** `astralShards`, `totalShardsEarned`, `lifetimeCash`, `perks`, `relics`, `equippedRelics`, and `ascensionCount`. Disconnect plot cleanup only despawns the player's workspace tycoon model and cancels active clones/loops — **never** clears saved data.
 
 ---
 
-## 7. Backward-Compatible `SaveManager` Migration (`v2 → v3`)
+## 5. Playstyle Parity & Simulation Results (`economy_sim.py`, 120 min, `dt = 1s`)
 
-DataStore key bump: `ApexCloneTycoon_v2` → `ApexCloneTycoon_v3` (read `v3` first, fall back to `v2` if nil, migrate idempotently, never delete `v2` for safe rollback).
+Income is reported as an honest **3-way split** (`Kin% + Cln% + Int% ≈ 100%`):
+- **`Kin%`** = `(room_cash + bank_bonus) / total_income` (active kinetic room clears + banked combo bonuses)
+- **`Cln%`** = `clone_cash / total_income` (passive clone clears)
+- **`Int%`** = `(interest_cash + drip_cash) / total_income` (vault dividend/interest + passive drip)
 
-| Deprecated `v2` Pad ID | Action in `migrateV2ToV3(data)` | Refund / Remap Rule (Idempotent) |
-| --- | --- | --- |
-| `chamber_echo_link` | Remap | If owned and `not owned.chamber_sync`, set `chamber_sync = true`; remove legacy key. No double-grant or refund if `chamber_sync` already owned. |
-| `chamber_magnet_1` | Remap | If owned and `not owned.chamber_scavenger`, set `chamber_scavenger = true`; remove legacy key. No double-grant or refund if `chamber_scavenger` already owned. |
-| `self_magnet` | Remap | If owned and `not owned.self_flow`, set `self_flow = true`; remove legacy key. No double-grant or refund if `self_flow` already owned. |
-| `chamber_speed_1` | Refund | If owned and `not data.refundedV2Pads.chamber_speed_1`, remove from `owned`, add **`+16500`** to `data.cash`, and mark refunded. |
-| `self_air_boost` | Refund | If owned and `not data.refundedV2Pads.self_air_boost`, remove from `owned`, add **`+13500`** to `data.cash`, and mark refunded. |
+| Mode | Archetype | T2 (Asc) | T3 (Asc) | T4 (Asc) | T5 (Asc) | Asc1 | Asc2 | Asc3 | Gems | Prks | Kin% | Cln% | Int% | Lifetime Cash |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| CURRENT | `active_parkour` | 2.7m(A0) | 9.6m(A0) | 23.8m(A2) | 24.1m(A2) | 10.2m | 18.3m | 24.1m | 30.9m | 2 | 4.7% | 0.5% | 94.8% | `$4,325,011,578` |
+| CURRENT | `swarm_builder` | 3.4m(A0) | 11.3m(A0) | 33.1m(A2) | 33.6m(A2) | 12.1m | 24.2m | 33.8m | 42.7m | 2 | 7.2% | 1.0% | 91.8% | `$1,860,843,686` |
+| CURRENT | `risk_streak` | 5.4m(A0) | 10.5m(A0) | 18.2m(A1) | 30.7m(A3) | 11.6m | 18.5m | 24.2m | 32.5m | 2 | 5.2% | 0.5% | 94.3% | `$4,118,333,489` |
+| CURRENT | `hybrid_optimal` | 2.6m(A0) | 8.9m(A0) | 23.6m(A2) | 29.0m(A3) | 9.5m | 18.7m | 24.2m | 30.5m | 2 | 4.7% | 0.5% | 94.8% | `$4,279,966,407` |
+| CURRENT | `afk_interest_probe` | 4.4m(A0) | 10.2m(A0) | - | - | - | - | - | - | 0 | 0.6% | 0.0% | **99.4%** | `$10,362,656` |
+| CURRENT | `afk_clones_on_probe` | 4.4m(A0) | 10.2m(A0) | - | - | - | - | - | - | 0 | 0.4% | 0.7% | **98.9%** | `$14,396,912` |
+| **PROPOSED** | `active_parkour` | **3.1m(A0)** | **8.4m(A0)** | **10.3m(A0)** | **14.1m(A0)** | 17.3m | 27.2m | 35.2m | **14.5m** | 2 | **88.2%** | **9.4%** | **2.4%** | `$508,268,258` |
+| **PROPOSED** | `swarm_builder` | **4.8m(A0)** | **10.0m(A0)** | **15.1m(A0)** | **18.3m(A0)** | 21.2m | 34.8m | 45.1m | **18.9m** | 2 | **85.2%** | **11.8%** | **3.0%** | `$350,859,501` |
+| **PROPOSED** | `risk_streak` | **5.1m(A0)** | **9.0m(A0)** | **11.3m(A0)** | **15.3m(A0)** | 18.2m | 29.2m | 38.2m | **15.8m** | 2 | **88.8%** | **8.9%** | **2.3%** | `$512,500,222` |
+| **PROPOSED** | `hybrid_optimal` | **3.0m(A0)** | **8.1m(A0)** | **10.4m(A0)** | **14.3m(A0)** | 17.6m | 28.1m | 36.9m | **14.8m** | 2 | **88.2%** | **9.4%** | **2.4%** | `$493,519,866` |
+| **PROPOSED** | `afk_interest_probe` | 3.9m(A0) | 10.1m(A0) | - | - | - | - | - | - | 0 | **92.9%** | **6.9%** | **0.2%** | `$88,894` |
+| **PROPOSED** | `afk_clones_on_probe` | 3.9m(A0) | 10.1m(A0) | - | - | - | - | - | - | 0 | **17.0%** | **82.9%** | **0.1%** | `$484,857` |
 
-Migration invariants:
-1. Preserve `cash`, `gems`, `crystals`, `spec`, `relics`, `equippedRelics`, `astralShards`, `totalShardsEarned`, `lifetimeCash`, `perks`, `discoveredBlocks`, `playerClearedBlocks`, `masteredTiers`, `totalPlayerClears`, `bestStreak`, `ascensionCount`, `worldSeed`, and fractional accumulators (`gemFrac`, `cloneGemFrac`).
-2. Add `schemaVersion = 3`, `refundedV2Pads = {}` (idempotency guard against double-refund), and `baseStage = computeBaseStage(owned)`.
-3. **No-double-refund guard:** If a save already contains `chamber_sync`, `chamber_scavenger`, or `self_flow` alongside their legacy `v2` IDs (`chamber_echo_link`, `chamber_magnet_1`, `self_magnet`), simply strip the legacy key with **zero cash refund**.
-4. Recompute `pendingShards` safely with `math.max(0, math.floor((lifetimeCash / 500000) ^ 0.85) - totalShardsEarned)` so existing players never lose previously earned shards (`totalShardsEarned` is preserved verbatim).
+- **Dual AFK Exploit Elimination:**
+  - **Interest-only AFK (`afk_interest_probe`, clones off):** Acquired at `10.58m` (`PROPOSED`) vs `10.52m` (`CURRENT`). Total interest dropped from **`$10,054,783`** (`Kin=0.55% Cln=0.02% Int=99.44%`) to **`$186`** (`Kin=92.88% Cln=6.91% Int=0.21%`; clone cash `$6,143`, lifetime `$88,894`) — a **`54,058×` reduction**.
+  - **Clones-on AFK (`afk_clones_on_probe`, clones active):** Keeps passive clones running while parked at Hub (`last_kinetic_time` ages out past 60s). Total interest dropped from **`$13,986,202`** (`Kin=0.40% Cln=0.73% Int=98.88%`; clone cash `$104,445`, lifetime `$14,396,912`) to **`$225`** (`Kin=17.03% Cln=82.92% Int=0.05%`; clone cash `$402,067`, lifetime `$484,857`) — a **`62,161×` reduction**, transparently distinguishing passive clone clears (`82.92%`) from active kinetic play (`17.03%`).
+- **Active Dividend Value:** While actively playing T4/T5, `vault_dividend` contributes **`4.19%–4.70%`** of room-clear Cash cadence (`4.19%` `active_parkour`, `4.49%` `swarm_builder`, `4.70%` `risk_streak`, `4.28%` `hybrid_optimal`).
+- **Accelerating Prestige Pacing (PROPOSED):** Subsequent ascensions are strictly faster than `Asc0→Asc1` for all 4 active archetypes:
+  - `active_parkour`: `T4->T5=3.80m` | `Asc0->1=17.30m` | `Asc1->2=9.88m` | `Asc2->3=8.04m` | `T4/T5 div=4.19%`
+  - `swarm_builder`: `T4->T5=3.27m` | `Asc0->1=21.20m` | `Asc1->2=13.55m` | `Asc2->3=10.35m` | `T4/T5 div=4.49%`
+  - `risk_streak`: `T4->T5=4.05m` | `Asc0->1=18.25m` | `Asc1->2=10.95m` | `Asc2->3=8.98m` | `T4/T5 div=4.70%`
+  - `hybrid_optimal`: `T4->T5=3.94m` | `Asc0->1=17.62m` | `Asc1->2=10.48m` | `Asc2->3=8.78m` | `T4/T5 div=4.28%`
+- **Tier Pacing & Victory Lap (PROPOSED):** All 4 active archetypes unlock `T2` in **`3.0–5.1m`** (inside `2.5–5.5m`), spend **`3.27–4.05m`** in T4 before `T5`, unlock `T2–T5` in `Asc0`, complete `all_gem_pads` strictly **after** `T5` (`+0.4m` to `+0.6m` clearing T5 `Sun-Astrolabe` for `gem_crown_aura`), and enjoy a `2.9–3.3m` T5 victory lap before `Asc1`.
+- **Archetype Spread (PROPOSED, exact stdout ratios):** `T5` unlock spread = **`18.32m / 14.10m = 1.30x`** (`<= 1.6x`); `Asc3` spread = **`45.10m / 35.22m = 1.28x`** (`<= 1.5x`). Every archetype finishes `all_gem_pads` **>2× faster** in `PROPOSED` than in `CURRENT`.
+
+### Extended Late-Perk & Stage 4 Monument Check (`120 min, dt=1s, max_ascensions=10`)
+
+| Archetype | Asc | Stars | `perk_golden` (`3★`) | `6★` Halo Spire | `10★+` Crown Aura | Perks Acquired |
+|---|---:|---:|---:|---:|---:|---|
+| `active_parkour` | 10 | `10★` | `68.90m` | `56.10m` | `77.83m` | 4 (`perk_dash,perk_shift,perk_relic_slot,perk_golden`) |
+| `swarm_builder` | 10 | `10★` | `85.38m` | `70.42m` | `96.12m` | 4 (`perk_dash,perk_shift,perk_relic_slot,perk_golden`) |
+| `risk_streak` | 10 | `10★` | `75.27m` | `61.30m` | `85.38m` | 4 (`perk_dash,perk_shift,perk_relic_slot,perk_golden`) |
+| `hybrid_optimal` | 10 | `10★` | `72.58m` | `59.40m` | `81.95m` | 4 (`perk_dash,perk_shift,perk_relic_slot,perk_golden`) |
 
 ---
 
-## 8. Phase 1 Luau Implementation Checklist
+## 6. Backward-Compatible `SaveManager` Migration (`v2 → v3`)
 
-- [ ] Update `GameConfig.ECONOMY` constants to match Section 2 verbatim.
-- [ ] Update `CrystalManager.getPendingShards()` to `math.max(0, math.floor((lifetimeCash / 500000) ^ 0.85) - totalShardsEarned)` and enforce `ASCEND_MIN_PLAYER_CLEARS = 12` and `ASCEND_MIN_TIER_FIRST = 5`.
-- [ ] Add 90s Kinetic Activity Window multiplier (`1.0` active, `0.20` idle) to Vault Tube & Vault Interest ticks.
-- [ ] Update `GameConfig.BASE_PADS` per Section 3 (rename/repurpose `chamber_sync`, `chamber_scavenger`, `self_flow`; remove `chamber_speed_1`, `self_air_boost`; gate `chamber_tier_apex` on `launcher_t5`; apply new Cash/Gem costs).
-- [ ] Verify `GameConfig.RELICS` retains `wind_feather = +15%` and `clock_gear = -18%`; update `magnet_core` description & Core Surge pickup handler.
-- [ ] Add `computeBaseStage(owned)` helper and trigger hub Stage 0–5 prop visibility updates on pad purchase & Ascension reset.
-- [ ] Add idempotent `SaveManager.migrateV2ToV3(raw)` with `refundedV2Pads` and legacy-overlap no-double-refund guards, reading from `ApexCloneTycoon_v2` fallback and writing to `ApexCloneTycoon_v3`.
-- [ ] Re-verify `GameConfig.PHYSICS` and `MotionController` have zero diff.
-- [ ] Run `python3 tools/design/economy_sim.py` after any future constant tweak to confirm `GemW <= 4.0m`, `T4→T5 >= 3.5m`, all spreads `<= 1.60x`, and `passive_afk` stalls at `0` Ascensions.
+Schema key bump: `ApexCloneTycoon_v2` → `ApexCloneTycoon_v3` (reads `v2` automatically if `v3` is absent, writes `v3` only).
+*Note: `migrate_v2_to_v3` is verified against the standalone Python reference contract in `/tmp/qa_probes/test_economy_sim.py` pending Luau integration in `SaveManager.server.luau`.*
+
+### `v3` Preserved & Initialized Fields
+
+| Category | Fields |
+|---|---|
+| **Preserved verbatim (zero loss)** | `gems`, `crystals`, `spec`, `relics`, `equippedRelics`, `astralShards`, `totalShardsEarned`, `lifetimeCash`, `perks`, `unbankedHeat`, `unbankedRawCash`, `gemFrac`, `cloneGemFrac`, `worldSeed`, `discoveredBlocks`, `playerClearedBlocks`, `masteredTiers`, `roomClearCd`, `lastClearedRoomId`, `totalPlayerClears`, `bestStreak`, `ascensionCount`, `ts` |
+| **Initialized on migration (if absent)** | `lastRoomClearTs` (server-authoritative kinetic dividend timestamp, initialized to `0.0`) |
+| **Remapped / Refunded** | `owned` (`chamber_magnet_1 → chamber_pickup_aura`, `self_magnet → self_momentum_aura`, `vault_interest → vault_dividend`; `vault_tube_1/2/3` removed & refunded into `cash`) |
+
+```python
+import copy, math
+
+LEGACY_PAD_REMAP = {
+    "chamber_magnet_1": "chamber_pickup_aura",  # direct transform, no charge
+    "self_magnet":      "self_momentum_aura",   # direct transform, no charge
+    "vault_interest":   "vault_dividend",       # direct transform, no charge
+}
+LEGACY_PAD_REFUND = {
+    "vault_tube_1": 35,
+    "vault_tube_2": 4200,
+    "vault_tube_3": 44000,
+}
+
+def _sanitize_nonneg_num(val, default=0.0):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return default
+    f = float(val)
+    return f if math.isfinite(f) and f >= 0.0 else default
+
+def _sanitize_nonneg_int(val, default=0):
+    return int(math.floor(_sanitize_nonneg_num(val, float(default))))
+
+def migrate_v2_to_v3(old):
+    data = copy.deepcopy(old)
+    if old.get("schemaVersion") == 3:
+        data["cash"] = _sanitize_nonneg_num(data.get("cash", 0.0))
+        data["gems"] = _sanitize_nonneg_num(data.get("gems", 0.0))
+        data["lifetimeCash"] = _sanitize_nonneg_num(data.get("lifetimeCash", 0.0))
+        data["ascensionCount"] = _sanitize_nonneg_int(data.get("ascensionCount", 0))
+        data["astralShards"] = _sanitize_nonneg_int(data.get("astralShards", 0))
+        data["totalShardsEarned"] = _sanitize_nonneg_int(data.get("totalShardsEarned", 0))
+        data["lastRoomClearTs"] = _sanitize_nonneg_num(data.get("lastRoomClearTs", 0.0))
+        return data
+    data["schemaVersion"] = 3
+    new_owned = {}
+    refund = 0.0
+    for pad_id, is_owned in old.get("owned", {}).items():
+        if not is_owned:
+            continue
+        if pad_id in LEGACY_PAD_REMAP:
+            new_owned[LEGACY_PAD_REMAP[pad_id]] = True
+        elif pad_id in LEGACY_PAD_REFUND:
+            r = _sanitize_nonneg_num(LEGACY_PAD_REFUND[pad_id])
+            if math.isfinite(refund + r):
+                refund += r
+        else:
+            new_owned[pad_id] = True
+    data["owned"] = new_owned
+    total_cash = _sanitize_nonneg_num(old.get("cash", 0.0)) + refund
+    data["cash"] = total_cash if math.isfinite(total_cash) and total_cash >= 0.0 else 0.0
+    data["gems"] = _sanitize_nonneg_num(old.get("gems", 0.0))
+    data["lifetimeCash"] = _sanitize_nonneg_num(old.get("lifetimeCash", 0.0))
+    data["ascensionCount"] = _sanitize_nonneg_int(old.get("ascensionCount", 0))
+    data["astralShards"] = _sanitize_nonneg_int(old.get("astralShards", 0))
+    data["totalShardsEarned"] = _sanitize_nonneg_int(old.get("totalShardsEarned", 0))
+    data["lastRoomClearTs"] = _sanitize_nonneg_num(old.get("lastRoomClearTs", 0.0))
+    return data
+```
+
+- **Idempotency:** Migrating a `v3` payload is a strict no-op (with finite non-negative guard).
+- **Fairness:** Players who owned `vault_tube_1/2/3` receive up to `$48,235` Cash refund — enough to immediately buy `vault_relay_1` (`$600`) and `vault_relay_2` (`$18,000`) with `$29,635` left over.
+
+---
+
+## 7. Anti-Exploit & Guardrails
+
+1. **Zero physics changes:** Do **not** modify `GameConfig.PHYSICS`, `MotionController.stepTick`, or `ApexCloneTycoon.rbxl`.
+2. **Primary income strictly room clears:** Interest+drip `Int%` stays `< 1.0%` on both `afk_interest_probe` (`0.21%`) and `afk_clones_on_probe` (`0.05%`), and `<= 3.0%` across all active archetypes (`2.3%–3.0%` kinetic dividend share; `85.2%–88.8%` kinetic `Kin%` + `8.9%–11.8%` clone `Cln%`).
+3. **Server-authoritative kinetic window:** `lastRoomClearTs` updated only on validated server room clears (never client remotes).
+4. **Atomic streak/bank writes:** Update `unbankedHeat` and `unbankedRawCash` together on bank or Abyss death to prevent double-bank races.
+5. **Non-negative, finite clamping:** Reject `NaN`/`Inf`/negative balances in `SaveManager` load, migration, and payout paths.
