@@ -1,117 +1,75 @@
-# Spiral Mountain Hub — Concept Art & Spatial Options Guide
+# Carved Floating Spiral Mountain Player Hub — Concept Massing Guide (Round 5 Surgical Fix Verified)
 
-This guide pairs three 16:9 art-direction options (each with a Hero render and a 4-Stage Base Evolution sheet) directly against the locked spatial contract in `tools/mountain_swarm_r6/layout_spec.py` (Blender Z-up: `-X` Left, `+X` Right, `-Y` Front/hero camera, `+Y` Rear, `+Z` Up) and the modular `.glb` collections in `assets/base_meshes_mountain_r6/`.
+Three distinct low-poly Blender 3D concept massing options rendered in **Blender 3.4.1** with Cycles flat cel shading (`Diffuse + Emission`, no procedural bump/grain textures, `samples=48` hero / `24` top & evolution panels, `max_bounces=1`, `diffuse_bounces=0`, `transparent_max_bounces=4` for the soft-fading astrolabe beam, `view_transform='Standard'`, Freestyle ink outlines `thickness=1.45` hero / `1.15` top & evolution on A/C and `1.22` hero / `0.95` top & evolution on B with `Stage_Ascended_Beam` excluded, rendered at `1280x720` master and downsampled via `LANCZOS` to **`640x360` progressive RGB JPEG strictly `<= 35,000` bytes** with comfortable headroom `>= 1,245` bytes).
 
-## 1. Image Inventory
-
-All 6 deliverables are `640×360` progressive RGB JPEGs (`optimize=True, progressive=True, subsampling=2`), strictly under `35,840` bytes (`35 KB`).
-
-| Filename | Dimensions | Size (Bytes / KB) | JPEG Quality | PSNR (vs. resized src) | Depicts |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| `option_a_hero.jpg` | `640x360` | 34,745 B (33.93 KB) | `q=69` | 31.43 dB | Option A (Sunlit Solarpunk Citadel) full ascended island hero view |
-| `option_a_evolution.jpg` | `640x360` | 35,184 B (34.36 KB) | `q=61` | 30.29 dB | Option A 4-stage progression: Early Starter → Mid Expansion → Late Fortress → Ascended Endgame |
-| `option_b_hero.jpg` | `640x360` | 34,686 B (33.87 KB) | `q=67` | 31.39 dB | Option B (Arcane Slate & Bioluminescent Sanctuary) full ascended island hero view |
-| `option_b_evolution.jpg` | `640x360` | 35,066 B (34.24 KB) | `q=62` | 30.91 dB | Option B 4-stage progression: Early Starter → Mid Expansion → Late Fortress → Ascended Endgame |
-| `option_c_hero.jpg` | `640x360` | 34,923 B (34.10 KB) | `q=67` | 31.84 dB | Option C (Painted Volcanic Terracotta & Gilded Foundry) full ascended island hero view |
-| `option_c_evolution.jpg` | `640x360` | 35,168 B (34.34 KB) | `q=57` | 30.28 dB | Option C 4-stage progression: Early Starter → Mid Expansion → Late Fortress → Ascended Endgame |
+> **Coordinate provenance note:** `tools/mountain_swarm_r6/layout_spec.py` is not imported dynamically at runtime; the locked Z-up anchor coordinates (`cloning_bay`, `amethyst_vault`, `bio_foundry`, `right_landing_pad`, `wind_armory`, `central_crater`, `obsidian_fortress`, `volcanic_spire`, `summit_astrolabe`, `sky_portal`, `sky_maze_tower`, 5 `TIER_GATES`, 4 `CANNON_POSITIONS`, and 4 `SATELLITE_ISLETS`) are embedded directly inside each script from the specification coordinates.
 
 ---
 
-## 2. Side-by-Side Art Direction Comparison
+## 1. Option Overview & Verified Visual Traits
 
-| Dimension | Option A: Sunlit Solarpunk Citadel | Option B: Arcane Slate & Bioluminescent Sanctuary | Option C: Painted Volcanic Terracotta & Gilded Foundry |
-| :--- | :--- | :--- | :--- |
-| **Silhouette & Landmark Readability** | Clean warm-stone terraced mountain with soaring limestone aqueduct arches, bright emerald turf ledges, glassy domed `CloningBay` front apron, twin white waterfalls, purple `AmethystVault` left, green greenhouse `BioFoundry` right, sail-clad wooden windmills at `WindArmory`, dark basalt `ObsidianFortress` + `VolcanicSpire` with gold halo ring, and towering gold `SummitAstrolabe`. Very high daytime figure-ground clarity. | Dramatic jagged slate island connected by stone causeways and glowing cyan energy streams between floating rock islets. Strongest contrast between cool neutral cliffs and neon-emissive zones (`AmethystVault` giant crystal, domed cyan-teal `BioFoundry`, sail-winged `WindArmory`, dark obsidian citadel with cyan trims, vortex-crowned `VolcanicSpire`, floating gold `SummitAstrolabe`). | Bold storybook-painted red-ochre canyon mountain with thick carved parapets, compact copper-furnace `CloningBay` in the foreground, chain-tethered satellite rock islets, gothic iron `ObsidianFortress`, 4 distinct deck-mounted bronze cannons angled toward the floating golden `sky_portal`, and heavy brass `SummitAstrolabe`. Most cohesive industrial-fantasy silhouette. |
-| **Palette (Hex Codes) & Lighting / Sky Mood** | Sky: `#4B93D4` → `#BFE0F5`; Clouds: `#F4EAD8`; Limestone: `#D8C7A6` / `#9E8B6C`; Grass: `#7FB350`; Gold Astrolabe: `#E8B84B`; Obsidian: `#3B342E`; Waterfalls: `#6EC6E2`. Bright high-noon sun rays, soft warm bounce, zero harsh dark shadows. | Sky: `#3F4C7A` → `#F2C99A` (dusk horizon); Slate Rock: `#5B5F6B` / `#3D3B46`; Cyan Glow: `#33D8FF`; Bio-Teal: `#5CE8C0`; Amethyst: `#A64DFF`; Gold Astrolabe: `#EAB64A`; Lava: `#FF6A1A`. Twilight rim lighting with strong emissive bloom. | Sky: `#D99B78` → `#F7D7A8` (golden-hour haze); Terracotta: `#B86B43` / `#7A422B`; Stone Trim: `#C9B596`; Copper Furnace: `#C86D3B`; Iron Citadel: `#3E3B3E`; Acid Green: `#66E83D`; Amethyst: `#9E3FFF`; Gold Portal: `#F2B840`. Warm directional sunset beams and long sculpted shadows. |
-| **Multi-Stage Base Evolution** | **1. Early Starter:** Bare limestone mountain, `T1` Green gate, minimal glass `CloningBay` pod.<br>**2. Mid Expansion:** Twin waterfalls flowing, `CloningBay` apron widened, `BioFoundry` greenhouse & `AmethystVault` ruins appear, `T2` Cyan & `T3` Blue gates rise.<br>**3. Late Fortress:** All 5 gates (`T1–T5`), `CentralCrater` rings & pylons, `WindArmory`, `ObsidianFortress`, `VolcanicSpire`, and `SummitAstrolabe` base plinth installed.<br>**4. Ascended Endgame:** Full golden `SummitAstrolabe` erupts with vertical light beam; golden halo vortex forms above `VolcanicSpire`. | **1. Early Starter:** Jagged slate ledges, single glowing green starter portal on front apron.<br>**2. Mid Expansion:** Viaduct arches & `T1–T3` glowing archways span the chasm, `CloningBay`, `AmethystVault`, and `BioFoundry` go online.<br>**3. Late Fortress:** Full crater energy array, `WindArmory` sail-turbines, `ObsidianFortress`, smoking `VolcanicSpire`, `T4–T5` gates active.<br>**4. Ascended Endgame:** Golden `SummitAstrolabe` crowns peak; cyan vortex portal spins above `VolcanicSpire` and energy streams ring outer islets. | **1. Early Starter:** Terracotta mesa spiral with compact brick/copper `CloningBay` smelter and `T1` Green gate.<br>**2. Mid Expansion:** Stone parapets, twin waterfalls, `AmethystVault`, `BioFoundry`, `T2` Cyan & `T3` Blue gates built; empty central crater deck.<br>**3. Late Fortress:** `Crater` rings/pylons, `WindArmory` windmills, `ObsidianFortress` keep, smoking `VolcanicSpire`, 4 ridge cannons, and `T4–T5` gates complete.<br>**4. Ascended Endgame:** Gilded `SummitAstrolabe` atop peak and radiant floating golden `sky_portal` opens on the upper right with diagonal sunbeams. |
-| **Blender 3D Modularity & Roblox Future-Lighting Translatability** | **High.** Flat limestone faces, modular arch repeats, clean low-poly glass domes, and crisp foliage clumps map cleanly to Roblox `SmoothPlastic`/`Glass`/`Neon` under `Future` lighting without relying on heavy dark-scene bloom. | **Medium-High.** Translates strikingly under Roblox `Future` lighting with `PointLight`/`Neon` materials, but heavy atmospheric mist, energy ribbons, and glowing crystal facets require careful brightness tuning to stay readable on mobile low-graphics presets. | **High.** Chunky painted masonry, bevelled bronze cannons, iron battlements, and terracotta cliffs read cleanly even without high-end reflections; warm sunset `Atmosphere` + golden `PointLight` accents shine under Roblox `Future` lighting and mobile fallback alike. |
-| **Strengths / Trade-offs** | **+** Best daytime visibility for Roblox young/casual audience; cleanest floor-button contrast.<br>**−** Slightly generic fantasy-tycoon mood; `ObsidianFortress` sits a bit dark against bright turf. | **+** Highest visual "wow" factor and sci-fi-arcane appeal; glowing conduits visually guide player progression.<br>**−** Darker twilight palette (`lum ~110–117`) can mask floor upgrade pads and clone readability if not carefully lit. | **+** Strongest cohesion between volcano/foundry/cannons/portal; visibly shows all 4 cannons aimed at the floating `sky_portal`!<br>**−** Warm terracotta backdrop slightly lowers contrast for the `T4` Orange gate and gold buttons vs. cool stone or slate. |
-| **Recommended Pick Rationale** | **Runner-Up (Safe Broad-Appeal Choice):** Best if prioritizing bright daytime mobile clarity and classic Roblox tycoon legibility. | **Recommended for Showcase / "Hero" Identity (with bright fill tuning):** Best if leaning into high-contrast neon progression, glowing conduits, and memorable twilight atmosphere. | **Recommended Overall for Layout Fidelity & Biome Synergy:** Best integrates the `VolcanicSpire`, 4 `CANNON_POSITIONS`, and floating `sky_portal` while keeping strong painted contrast (`std=51.0`). |
+| Option | Theme | Sky Hex Palette | Key Verified Traits | Script | Meshes | Verts | Faces |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: |
+| **A** | Sunlit Solarpunk Citadel | `#C4E4F8` horizon → `#4B93D4` zenith via `ShaderNodeMapRange(-0.34, 0.00)` | Broad asymmetric amphitheater terraced mountain, continuous exterior spiral walkway (`T1_Green` → `T5_Gold`), `T5_Gold` nudged to `(-8.4, 5.4, 19.6)` with buttressed landing terrace (`T5Terrace`/`T5TerraceCap`/`T5ButtressL/R`), grounded `WindArmory` (`KeelMid`/`KeelTip`, `CliffBridge`, `KeelStrut`, blade phase `0.62`, blade length `5.3`), `Islet_1` nudged outward to `(-31.4, 8.2, 11.4, 3.8)` clear of blades, detailed `SkyMazeTower` (`MazeTowerPlinth`, `MazeCollarLow/Mid/Top`, `MazeRib_0..3`, `MazeWindow_0..3`, `MazeSpiral_0..8`), clean `Arc0..3` entry (`Arc2`/`Arc3` `end_frac=0.58`, clear below `SkyPortalDisc` & bracket), padded `TOP VIEW` inset (`136x77` at `(8, 8)`, `ortho_scale=100.0`) with crisp blue sky separation from windmill blade | `option_a.py` (61,141 B) | 1,342 | 17,398 | 14,860 |
+| **B** | Arcane Slate & Bioluminescent Sanctuary | `#3B8FA8` horizon glow → `#4162B2` cobalt → `#313984` indigo → `#1E1E54` zenith via `ShaderNodeMapRange(-0.34, 0.14)` | Tall asymmetric angular dark-slate split-spire crag, grounded `CragSummit` core (`CragSummitCoreLow`/`Hi`, `SummitCoreButtL/R`), deeper sculpted `UnderShard_0..4` keel, decluttered Freestyle (`crease_angle=146°`, `color=(0.18, 0.34, 0.50)`, `1.22`/`0.95` px), continuous unobstructed front exterior spiral walkway `T1_Green` → `T2_Cyan` → `T3_Blue` → `T4_Orange` → `T5_Gold` (`CausewayDeck=(162, 192, 228)`, `emit_fill=0.68`; `RuneTealSoft=(74, 186, 210)`, `emit_fill=0.62`), `EastLowFacetL` tucked beneath ledge, zero downward diagonal stubs under `T1_Green` (`truss_drop=0.0`), `SATELLITE_ISLETS[2]` (`Islet_2`) nudged to `(35.8, -11.6, 0.8, 3.7)` clear of `RightLandingPad`, simplified 4-blade `WindArmory` turbine (`WindBlade_0..3` + spars), detailed `SkyMazeTower`, clean `Arc0..3` entry (`Arc2`/`Arc3` `end_frac=0.58`, clear below `SkyPortalDisc` & bracket), padded `TOP VIEW` inset (`ortho_scale=100.0`) | `option_b.py` (54,242 B) | 386 | 6,678 | 6,130 |
+| **C** | Painted Volcanic Terracotta & Gilded Foundry | `#F5B87A` horizon → `#485B78` zenith via `ShaderNodeMapRange(-0.34, 0.00)` | Heavy stepped brutalist canyon mesa, carved vertical canyon buttresses & recessed fissures across `Mesa0` front wall, recessed iron-and-terracotta sluice channels framing `MagmaSpill` and `CoolSpill` past outer cliff edge, grounded `WindArmory` (`WindKeel0`, `WindKeel1`, `WindKeel2`, `WindCliffBridge`, `WindStrut0`, `WindStrut1`), upgraded `SkyMazeTower` with stepped crenellated brass crown (`MazeCrownBase`, 8 `MazeMerlon_0..7`, `MazeCrownTier`, `MazeCrownCap`, `MazeSpire`), clean `Arc0..3` entry (`Arc2`/`Arc3` `end_frac=0.58`, clear below `SkyPortalDisc` & bracket), padded `TOP VIEW` inset (`ortho_scale=104.0`) | `option_c.py` (58,965 B) | 666 | 9,016 | 8,039 |
 
 ---
 
-## 3. Grounded Spatial & Modular Contract (`tools/mountain_swarm_r6/layout_spec.py`)
+## 2. 15-Zone Unlock Matrix
 
-### 3.1 Modular `.glb` Collections (`assets/base_meshes_mountain_r6/`)
-Core 11 hub zone collections:
-- `MountainTerrain` (`MountainTerrain.glb`)
-- `SpiralPath_Gates` (`SpiralPath_Gates.glb`)
-- `CentralCrater` (`CentralCrater.glb`)
-- `CloningBay` (`CloningBay.glb`)
-- `BioFoundry` (`BioFoundry.glb`)
-- `AmethystVault` (`AmethystVault.glb`)
-- `ObsidianFortress` (`ObsidianFortress.glb`)
-- `VolcanicSpire` (`VolcanicSpire.glb`)
-- `WindArmory` (`WindArmory.glb`)
-- `SummitAstrolabe` (`SummitAstrolabe.glb`)
-- `Waterfalls_Clouds` (`Waterfalls_Clouds.glb`)
+| # | Modular Zone | Script Anchor / Name | Evolution Stage |
+| ---: | --- | --- | --- |
+| 1 | Cloning Bay | `CLONING_BAY` (`CloningDome`, `CloningPlinth`) | `EARLY` |
+| 2 | Tier 1 Gate | `TIER_GATES[0]` (`T1_Green`) | `EARLY` |
+| 3 | Amethyst Vault | `AMETHYST_VAULT` (`AmethystBase`/`Bunker`, crystals) | `MID` |
+| 4 | Bio-Foundry | `BIO_FOUNDRY` (`BioBase`, `BioDome`) | `MID` |
+| 5 | Right Landing Pad | `RIGHT_LANDING_PAD` (`LandingBase`, `LandingBridge`) | `MID` |
+| 6 | Tier 2 Gate | `TIER_GATES[1]` (`T2_Cyan`) | `MID` |
+| 7 | Tier 3 Gate | `TIER_GATES[2]` (`T3_Blue`) | `MID` |
+| 8 | Central Crater | `CENTRAL_CRATER` (pool/magma, rings, 4 pylons) | `LATE` |
+| 9 | Wind Armory | `WIND_ARMORY` (tower/turbine/collar, keels, bridge & struts) | `LATE` |
+| 10 | Obsidian Fortress | `OBSIDIAN_FORTRESS` (keep, turrets, facade) | `LATE` |
+| 11 | Volcanic Spire | `VOLCANIC_SPIRE` (stepped collars, radial vents) | `LATE` |
+| 12 | Tier 4 Gate | `TIER_GATES[3]` (`T4_Orange`) | `LATE` |
+| 13 | Tier 5 Gate | `TIER_GATES[4]` (`T5_Gold`, buttressed terrace on A) | `LATE` |
+| 14 | Summit Astrolabe | `SUMMIT_ASTROLABE` (rings, core, fading beam) | `ASCENDED` |
+| 15 | Sky Portal & Maze Tower | `SKY_PORTAL` + `SKY_MAZE_TOWER` (+ `SkyPortalBridge`, `Arc0..3`) | `ASCENDED` |
 
-Supporting collections in `assets/base_meshes_mountain_r6/`:
-- `FloorUpgradeButtons` (`FloorUpgradeButtons.glb`) — 28 flush floor upgrade pads
-- `Foliage` (`Foliage.glb`) — trees, vines, shrubs
-- `SkyMaze_Islands` (`SkyMaze_Islands.glb`) — sky maze tower & flanking floating islets
-- `Clones.glb` — marching clone rig/mesh collection
-
-### 3.2 Locked Landmark Anchors (`ANCHORS`)
-| Key | Center `(X, Y, Z)` | Floor Z | Rim Z | Radius |
-| :--- | :---: | :---: | :---: | :---: |
-| `cloning_bay` | `(0.0, -14.2, 0.0)` | `0.0` | — | `6.4` |
-| `amethyst_vault` | `(-20.0, -8.0, 2.0)` | `2.0` | — | `5.5` |
-| `bio_foundry` | `(19.0, -8.0, 1.6)` | `1.6` | — | `5.5` |
-| `right_landing_pad` | `(25.5, -16.2, 1.6)` | `1.6` | — | `4.0` |
-| `wind_armory` | `(-19.2, 3.8, 13.8)` | `13.8` | — | `5.8` |
-| `central_crater` | `(0.0, 3.5, 11.5)` | `4.5` | `11.8` | `8.2` |
-| `obsidian_fortress` | `(13.2, 8.2, 15.8)` | `15.8` | — | `5.2` |
-| `volcanic_spire` | `(18.8, 0.5, 10.6)` | `10.6` | — | `3.8` |
-| `summit_astrolabe` | `(0.0, 11.5, 21.8)` | `21.8` | — | `4.6` |
-| `sky_maze_tower` | `(36.5, 17.5, 20.5)` | `21.5` | — | `5.2` |
-| `sky_portal` | `(29.8, 12.2, 24.5)` | — | — | `2.3` |
-
-### 3.3 Tier Gates (`TIER_GATES` — Exit-Side Progression)
-| ID | Name | Position `(X, Y, Z)` | Yaw (deg) | RGBA |
-| :---: | :---: | :---: | :---: | :---: |
-| `T1` | Green | `(-11.8, -14.2, 1.8)` | `15°` | `(0.08, 0.92, 0.34, 1.0)` |
-| `T2` | Cyan | `(-10.2, -6.2, 5.6)` | `-18°` | `(0.04, 0.85, 0.96, 1.0)` |
-| `T3` | Blue | `(9.2, -4.5, 9.0)` | `160°` | `(0.10, 0.42, 0.98, 1.0)` |
-| `T4` | Orange | `(-10.8, 1.8, 13.4)` | `-22°` | `(0.98, 0.40, 0.05, 1.0)` |
-| `T5` | Gold | `(-7.8, 9.2, 18.8)` | `-38°` | `(1.00, 0.80, 0.08, 1.0)` |
-
-### 3.4 Secondary Spatial Arrays
-- **`CANNON_POSITIONS` (4 cannons aimed into `sky_portal`):**
-  1. `(10.6, 8.2, 20.2)` — Fortress roof left
-  2. `(15.8, 8.2, 20.2)` — Fortress roof right
-  3. `(22.6, -1.2, 11.2)` — Lower-right volcanic ridge upper
-  4. `(26.2, -4.8, 10.6)` — Lower-right volcanic ridge lower
-- **`CRATER_RINGS_Z`:** `[12.4, 15.2, 18.0]`
-- **`CRATER_PYLONS` (2L, 2R):** `(-7.8, 1.8, 14.8)`, `(-7.8, 5.4, 14.8)`, `(7.8, 1.8, 14.8)`, `(7.8, 5.4, 14.8)`
-- **`WATERFALLS` (4 segments):**
-  - `WF_Left_Upper`: `(-14.8, -5.8, 11.2)` → `(-16.2, -11.5, 2.2)` (width `2.4`)
-  - `WF_Left_Lower`: `(-16.8, -13.0, 2.0)` → `(-17.8, -16.8, -10.5)` (width `3.0`)
-  - `WF_Right_Upper`: `(12.2, -5.8, 10.2)` → `(11.5, -12.5, 0.6)` (width `2.8`)
-  - `WF_Right_Lower`: `(11.2, -14.8, 0.4)` → `(11.6, -18.2, -11.0)` (width `3.2`)
-- **`SATELLITE_ISLETS` (4 flanking islets):**
-  1. `pos: (-31.0, -5.0, 5.5)`, `scale: (4.2, 3.6, 5.2)`
-  2. `pos: (-28.5, 8.0, 11.5)`, `scale: (3.2, 2.8, 4.0)`
-  3. `pos: (31.5, -9.5, 2.5)`, `scale: (3.8, 3.4, 4.6)`
-  4. `pos: (36.0, 1.5, 8.5)`, `scale: (3.4, 3.0, 4.2)`
-- **`FLOOR_BUTTONS` (28 total flush deck pads):**
-  - Cloning Bay apron (4): `Bay_Vat2`, `Bay_Vat3`, `Bay_MegaBay`, `Bay_SpawnRate` (`z=0.0`)
-  - Amethyst Vault (3): `Vault_Unlock`, `Vault_Collect`, `Vault_Drill` (`z=2.0`)
-  - Bio-Foundry & Right Pad (4): `Bio_Bridge`, `Bio_Vat`, `Bio_Smelter`, `Bio_PadUnlock` (`z=1.6`)
-  - Gate Upgrade Pads T1–T5 (5): `Gate_T1_Pad` (`z=0.3`), `Gate_T2_Pad` (`z=5.6`), `Gate_T3_Pad` (`z=9.0`), `Gate_T4_Pad` (`z=13.4`), `Gate_T5_Pad` (`z=18.8`)
-  - Wind Armory plateau (2): `Wind_Mill1`, `Wind_Mill2` (`z=13.8`)
-  - Central Crater Rim (3): `Crater_Ring1`, `Crater_Ring2`, `Crater_Pylons` (`z=11.8`)
-  - Artillery / Volcanic Ridge (4): `Art_Cannon1`–`2` (`z=15.8`), `Art_Cannon3`–`4` (`z=10.6`)
-  - Summit Astrolabe dais (3): `Astro_Beam`, `Astro_Ascend`, `Astro_Relic` (`z=21.8`)
+> *Shared ambient/structural elements unlocked alongside the stages:* `Early` base mountain + lower starting ramp; `Mid` waterfalls/spillways + 4 `SATELLITE_ISLETS` + mid spiral path; `Late` upper spiral path + `CannonBastion`/`CannonShelf`/`CannonDeck` + `Cannon0..3`.
 
 ---
 
-## 4. Concept Art vs. Locked `layout_spec.py` Drift Notes (Stage 2 Modeling Guardrails)
+## 3. Round 5 Surgical Fixes (Verified on Disk & in Rendered Pixels)
 
-Stage 2 Blender modelers must treat the renders as **style/material/silhouette targets only** and snap all geometry 1:1 to `layout_spec.py`:
-- **`sky_portal` & `sky_maze_tower`:** Option C visibly places the floating golden `sky_portal` on the upper right (`(29.8, 12.2, 24.5)`), whereas Options A and B depict a vertical energy halo/vortex directly above the `VolcanicSpire` instead of an offset floating ring. `sky_maze_tower` is omitted from all three hero renders for composition clarity.
-- **`CANNON_POSITIONS`:** Option C clearly shows 4 bronze ridge cannons; Option A shows 2 angled cannons integrated on the `ObsidianFortress` crenellations; Option B shows 2 protruding volcano-side barrels. All 4 cannons must be built strictly at `CANNON_POSITIONS`.
-- **`right_landing_pad` & `FLOOR_BUTTONS`:** None of the 6 concept renders draw all 28 small glowing `FLOOR_BUTTONS` or the exact `right_landing_pad` apron; these must remain unobstructed and flush on the flat decks defined in `layout_spec.py`.
-- **`TIER_GATES` order & color:** Follow the exact exit-side progression `T1` Green → `T2` Cyan → `T3` Blue → `T4` Orange → `T5` Gold from `SPIRAL_PATH` (some concept renders slightly shift `T2`/`T3` screen-left vs. screen-right angles for dramatic perspective).
-- **`SATELLITE_ISLETS`:** Option A omits the 4 outer floating rock islets; Option B adds extra floating shards linked by cyan streams; Option C chains several islets directly to the cliff walls. Snap to the exact 4 `SATELLITE_ISLETS` transforms.
-- **Foreground `CloningBay` theme:** Option C styles `CloningBay` as an orange copper furnace/smelter rather than blue glass clone vats. If Option C is selected for Stage 2, keep the copper/brass frame aesthetic while retaining readable translucent clone vat cylinders on the deck.
+1. **`Arc2`/`Arc3` cannon tracer clearance (`option_a.py`, `option_b.py`, `option_c.py`):**
+   - Added `end_frac=0.76` parameter to `add_arc_tracers`.
+   - For `Arc2` and `Arc3`, set `end_frac=0.58`, `count=6`, smaller `lateral_bow=(0.8, -0.6)` / `(1.4, -1.0)`, and routed endpoints cleanly below/left of the portal rim (`(px - 5.20, py - 3.20, pz - 4.20)` / `(px - 4.00, py - 3.20, pz - 5.60)` on A/C; `p_front + Vector((-4.60, -1.20, -4.20))` / `p_front + Vector((-3.40, -1.20, -5.60))` on B) so zero tracer dots overlap `SkyPortalDisc`, its underside bracket, or truss struts in hero view.
+2. **Option A `WindArmory` vs `TOP VIEW` inset clearance (`option_a.py`):**
+   - Reduced `WindArmory` sail spar length from `5.9` to `5.3` (width peak `1.42` → `1.32`) and resized `TOP VIEW` inset from `152x86` at `(10, 10)` to `136x77` at `(8, 8)`, leaving crisp empty blue sky between the upper-left white sail blade tip and the inset border.
+3. **Option B mid-body spiral causeway, `T1_Green` stubs & `Islet_2` spacing (`option_b.py`):**
+   - Routed `T2_Cyan`, `T3_Blue`, and mid `SPIRAL_PATH` forward onto an unobstructed exterior ledge (`y = -10.8 .. -11.4`) clear of `CragEastLow` and `EastLowFacetL` / `EastLowBandA`.
+   - Lowered/tucked `EastLowFacetL` from `(4.8, -8.8, 1.0)` (`r=3.4, h=9.2`) to `(5.2, -7.2, -0.4)` (`r=2.8, h=6.2`) so it buttresses underneath the walkway instead of clipping across it.
+   - Guarded diagonal bracket truss generation with `if truss_drop > 0.0:` and set `truss_drop=0.0` on `EarlyCauseway_0..2` to eliminate downward diagonal stubs piercing the cliff face below `T1_Green`.
+   - Nudged `SATELLITE_ISLETS[2]` (`Islet_2`, 3rd islet) outward/downward from `(31.5, -9.5, 2.5, 4.0)` to `(35.8, -11.6, 0.8, 3.7)` so its orbital ring separates cleanly from `RightLandingPad`'s bridge edge.
+4. **Option C `SkyMazeTower` stepped crenellated brass crown (`option_c.py`):**
+   - Replaced the wide flared flat `MazeTowerCrown` (`top_scale=1.28`) with `MazeCrownBase`, 8 radial merlons (`MazeMerlon_0..7`), `MazeCrownTier`, `MazeCrownCap`, and emissive central spire (`MazeSpire`).
+
+---
+
+## 4. Verified QA Metrics (`640x360`, Progressive RGB JPEG, `<= 35,000 B`)
+
+| File | Dims | Mode / Prog | Size (B) | Headroom (B) | `meanLum` | `stdLum` | `meanRGB` | `whiteClip` |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: |
+| `option_a_hero.jpg` | `640x360` | RGB / prog | 32,414 | 2,586 | 178.95 | 41.75 | `(152.1, 187.5, 205.4)` | `0.00%` |
+| `option_b_hero.jpg` | `640x360` | RGB / prog | 31,704 | 3,296 | 99.61 | 30.46 | `(61.1, 107.9, 157.8)` | `0.00%` |
+| `option_c_hero.jpg` | `640x360` | RGB / prog | 33,084 | 1,916 | 143.11 | 53.47 | `(177.2, 134.1, 99.9)` | `0.00%` |
+| `option_a_evolution.jpg` | `640x360` | RGB / prog | 33,727 | 1,273 | 172.20 | 47.94 | `(145.7, 180.8, 197.6)` | `0.00%` |
+| `option_b_evolution.jpg` | `640x360` | RGB / prog | 32,447 | 2,553 | 94.95 | 31.50 | `(60.1, 101.3, 153.8)` | `0.00%` |
+| `option_c_evolution.jpg` | `640x360` | RGB / prog | 33,755 | 1,245 | 137.85 | 54.21 | `(171.2, 128.9, 96.6)` | `0.01%` |
+
+### Pairwise Hero `dRGB` (threshold `>= 40.0`)
+
+- `option_a_hero.jpg` vs `option_b_hero.jpg`: **`150.6`** (pixel L2 mean) / `129.9` (mean-RGB L2)
+- `option_a_hero.jpg` vs `option_c_hero.jpg`: **`138.0`** (pixel L2 mean) / `120.9` (mean-RGB L2)
+- `option_b_hero.jpg` vs `option_c_hero.jpg`: **`160.9`** (pixel L2 mean) / `132.3` (mean-RGB L2)
