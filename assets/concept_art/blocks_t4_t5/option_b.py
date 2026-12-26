@@ -267,8 +267,9 @@ def build_scene():
         "paint_orange": make_mat("Runway_Orange_Matte", T4_COLOR, metallic=0.02, roughness=0.78),
         "paint_cyan": make_mat("Runway_Cyan_Matte", (0.08, 0.66, 0.78), metallic=0.02, roughness=0.78),
         "steel": make_mat("Bridge_Steel", (0.44, 0.50, 0.62), metallic=0.84, roughness=0.30),
-        "gold": make_mat("Solar_Gold", T5_COLOR, metallic=0.92, roughness=0.20),
-        "gold_glow": make_mat("Solar_Disc_Trim", T5_COLOR, metallic=0.75, roughness=0.22, emission=T5_COLOR, emission_strength=0.65),
+        "gold": make_mat("Solar_Gold", (1.0, 0.78, 0.24), metallic=0.96, roughness=0.17, coat=0.25),
+        "gold_glow": make_mat("Solar_Disc_Trim", (1.0, 0.76, 0.22), metallic=0.86, roughness=0.18, emission=(1.0, 0.72, 0.18), emission_strength=0.45, coat=0.20),
+        "solar_core": make_mat("Solar_Core_Amber", (1.0, 0.72, 0.18), metallic=0.15, roughness=0.18, emission=(1.0, 0.72, 0.18), emission_strength=3.8),
         "t4_amber": make_mat("T4_Amber", T4_COLOR, metallic=0.18, roughness=0.28, emission=T4_COLOR, emission_strength=0.45),
         "cyan": make_mat("T4_Cyan_Crystal", CYAN_T4, metallic=0.05, roughness=0.12, emission=CYAN_T4, emission_strength=5.2),
         "magenta": make_mat("T5_Magenta_Crystal", MAGENTA_T5, metallic=0.05, roughness=0.12, emission=MAGENTA_T5, emission_strength=5.2),
@@ -279,7 +280,15 @@ def build_scene():
     # Diagonal staggered spine: T4 (-11, -8, 0) -> Mid Pylon Gantry (0, 0, 7.5) -> T5 (11.5, 8.5, 12.5)
     # 1. T4 Launch Hull (z = 0.0)
     t4_c = Vector((-11.0, -7.8, 0.0))
-    add_box("T4_Base_Foot", (7.4, 6.2, 2.2), t4_c + Vector((0, 0, -2.5)), mat=mats["basalt"], bevel_width=0.1)
+    # Articulated T4 foundation plinth (bottom z = -3.60)
+    add_box("T4_Base_FootPlate", (8.3, 6.9, 0.45), t4_c + Vector((0, 0, -3.375)), mat=mats["basalt"], bevel_width=0.06)
+    add_box("T4_Base_Foot", (7.4, 6.0, 1.35), t4_c + Vector((0, 0, -2.50)), mat=mats["basalt"], bevel_width=0.08)
+    add_box("T4_Base_TrimCobalt", (7.62, 6.22, 0.28), t4_c + Vector((0, 0, -2.18)), mat=mats["cobalt"], bevel_width=0.04)
+    add_box("T4_Base_TrimSteel", (7.78, 6.38, 0.14), t4_c + Vector((0, 0, -1.86)), mat=mats["steel"], bevel_width=0.025)
+    for gi, (gx, gy) in enumerate([(-1, -1), (1, -1), (1, 1), (-1, 1)]):
+        p_bot = t4_c + Vector((gx * 3.85, gy * 3.15, -3.20))
+        p_top = t4_c + Vector((gx * 3.40, gy * 2.75, -1.45))
+        add_beam(f"T4_Base_Gusset_{gi}", p_bot, p_top, 0.14, segs=6, mat=mats["steel"])
     add_box("T4_Hull_Lower", (9.2, 7.6, 1.4), t4_c + Vector((0, 0, -1.1)), mat=mats["cobalt"], bevel_width=0.12)
     add_box("T4_Deck_Main", (10.6, 8.4, 0.65), t4_c + Vector((0, 0, -0.325)), mat=mats["basalt"], bevel_width=0.08)
     add_box("T4_Amber_Band", (10.75, 8.55, 0.22), t4_c + Vector((0, 0, -0.68)), mat=mats["t4_amber"])
@@ -362,7 +371,17 @@ def build_scene():
     # 2. Twin Skeletal Pylon Masts (z = -3.6 -> 8.8) & Mid Gantry (z = 7.5)
     pylon_a_xy = (-2.6, 2.4)
     pylon_b_xy = (2.6, -2.4)
-    add_box("Mid_Pier_Plinth", (8.8, 8.2, 2.0), (0.0, 0.0, -2.6), rot=(0, 0, math.radians(-42)), mat=mats["basalt"], bevel_width=0.1)
+    # Articulated Mid_Pier_Plinth (rotated -42 deg, bottom z = -3.60)
+    mp_rot = (0, 0, math.radians(-42))
+    mp_c, mp_s = math.cos(math.radians(-42)), math.sin(math.radians(-42))
+    def mp_pt(lx, ly, lz):
+        return (lx * mp_c - ly * mp_s, lx * mp_s + ly * mp_c, lz)
+    add_box("Mid_Pier_FootPlate", (9.6, 9.0, 0.50), (0.0, 0.0, -3.35), rot=mp_rot, mat=mats["basalt"], bevel_width=0.07)
+    add_box("Mid_Pier_Plinth", (8.6, 8.0, 1.15), (0.0, 0.0, -2.55), rot=mp_rot, mat=mats["basalt"], bevel_width=0.08)
+    add_box("Mid_Pier_TrimCobalt", (8.88, 8.28, 0.24), (0.0, 0.0, -2.22), rot=mp_rot, mat=mats["cobalt"], bevel_width=0.04)
+    add_box("Mid_Pier_TrimSteel", (8.72, 8.12, 0.14), (0.0, 0.0, -1.92), rot=mp_rot, mat=mats["steel"], bevel_width=0.025)
+    for gi, (gx, gy) in enumerate([(-1, -1), (1, -1), (1, 1), (-1, 1)]):
+        add_beam(f"Mid_Pier_Gusset_{gi}", mp_pt(gx * 4.55, gy * 4.25, -3.15), mp_pt(gx * 3.90, gy * 3.60, -1.90), 0.16, segs=6, mat=mats["steel"])
     add_skeletal_pylon("Pylon_A", pylon_a_xy, -2.0, 8.8, 2.6, 1.25, mats["steel"], mats["cobalt"])
     add_skeletal_pylon("Pylon_B", pylon_b_xy, -2.0, 8.8, 2.6, 1.25, mats["steel"], mats["cobalt"])
     # Elevated gantry walkway bridging twin pylons at z = 7.5 (cantilevered deck slab)
@@ -413,7 +432,16 @@ def build_scene():
 
     # 3. T5 Octagonal Observatory Tower & Monumental Upright Gold Solar-Disc Ring (z = 12.5, tip ~21.4)
     t5_c = Vector((11.2, 8.0, 12.5))
-    add_cylinder("T5_Base_Plinth", 4.6, 4.2, 2.2, (t5_c.x, t5_c.y, -2.5), segs=8, mat=mats["basalt"], smooth=False)
+    # Articulated T5 octagonal foundation plinth (bottom z = -3.60)
+    add_cylinder("T5_Base_FootPlate", 5.15, 4.95, 0.55, (t5_c.x, t5_c.y, -3.325), segs=8, mat=mats["basalt"], smooth=False)
+    add_cylinder("T5_Base_Plinth", 4.55, 4.10, 1.25, (t5_c.x, t5_c.y, -2.45), segs=8, mat=mats["basalt"], smooth=False)
+    add_cylinder("T5_Base_TrimCobalt", 4.38, 4.38, 0.28, (t5_c.x, t5_c.y, -2.22), segs=8, mat=mats["cobalt"], smooth=False)
+    add_cylinder("T5_Base_TrimSteel", 4.24, 3.88, 0.24, (t5_c.x, t5_c.y, -1.72), segs=8, mat=mats["steel"], smooth=False)
+    for gi in range(8):
+        ga = gi * math.pi / 4.0 + math.pi / 8.0
+        p_bot = (t5_c.x + math.cos(ga) * 4.55, t5_c.y + math.sin(ga) * 4.55, -3.05)
+        p_top = (t5_c.x + math.cos(ga) * 2.95, t5_c.y + math.sin(ga) * 2.95, -1.35)
+        add_beam(f"T5_Base_Gusset_{gi}", p_bot, p_top, 0.14, segs=6, mat=mats["steel"])
     add_cylinder("T5_Core_Shaft", 2.8, 2.35, 13.8, (t5_c.x, t5_c.y, 4.4), segs=8, mat=mats["cobalt"], smooth=False)
     # Articulated horizontal metallic band ribs / truss collar rings + vertical structural fins
     for rz in [0.2, 2.2, 4.2, 6.2, 8.2, 10.0]:
@@ -427,10 +455,19 @@ def build_scene():
         fy = t5_c.y + math.sin(fa) * 2.66
         add_beam(f"T5_Shaft_VertRib_{fi}", (t5_c.x + math.cos(fa) * 2.92, t5_c.y + math.sin(fa) * 2.92, -1.6),
                  (t5_c.x + math.cos(fa) * 2.48, t5_c.y + math.sin(fa) * 2.48, 10.6), 0.10, segs=6, mat=mats["steel"])
-    # Cantilevered octagonal observatory deck at z = 12.5
+    # Cantilevered octagonal observatory deck at z = 12.5 with panel seams & matte orange/gold markings
     add_cylinder("T5_Observatory_Under", 3.4, 5.5, 1.45, (t5_c.x, t5_c.y, 11.25), segs=8, mat=mats["cobalt"], smooth=False)
     add_cylinder("T5_Observatory_Deck", 5.8, 5.6, 0.72, (t5_c.x, t5_c.y, 12.14), segs=8, mat=mats["basalt"], smooth=False)
     add_torus("T5_Deck_GoldTrim", 5.75, 0.18, (t5_c.x, t5_c.y, 12.35), major_segs=8, minor_segs=10, mat=mats["gold"], smooth=False)
+    add_torus("T5_Deck_OrangeBand", 4.92, 0.075, (t5_c.x, t5_c.y, 12.505), major_segs=8, minor_segs=6, mat=mats["paint_orange"], smooth=False)
+    for si, sdeg in enumerate([0, 45, 90, 135]):
+        add_box(f"T5_Deck_Seam_{si}", (10.3, 0.09, 0.03), (t5_c.x, t5_c.y, 12.506), rot=(0, 0, math.radians(sdeg)), mat=mats["seam"])
+    for gi, goff in enumerate([-0.75, 0.75]):
+        add_box(
+            f"T5_Deck_GoldGuide_{gi}", (2.4, 0.18, 0.035),
+            (t5_c.x - 3.35 + goff * 0.45, t5_c.y - 2.45 - goff * 0.6, 12.51),
+            rot=(0, 0, math.radians(36)), mat=mats["gold"]
+        )
     # Small glowing gold cupola
     add_cylinder("T5_Cupola", 2.6, 1.6, 1.3, (t5_c.x, t5_c.y, 13.15), segs=8, mat=mats["cobalt"], smooth=False)
 
@@ -438,13 +475,15 @@ def build_scene():
     disc_center = (t5_c.x, t5_c.y, 16.9)
     disc_yaw = math.radians(-35)
     add_torus("T5_SolarDisc_Outer", 4.15, 0.30, disc_center, rot=(math.pi / 2, 0, disc_yaw), major_segs=64, minor_segs=16, mat=mats["gold"])
+    add_torus("T5_SolarDisc_FlangeOut", 4.44, 0.08, disc_center, rot=(math.pi / 2, 0, disc_yaw), major_segs=64, minor_segs=10, mat=mats["gold"])
+    add_torus("T5_SolarDisc_FlangeIn", 3.86, 0.08, disc_center, rot=(math.pi / 2, 0, disc_yaw), major_segs=64, minor_segs=10, mat=mats["gold"])
     add_torus("T5_SolarDisc_Inner", 3.32, 0.14, disc_center, rot=(math.pi / 2, 0, disc_yaw), major_segs=56, minor_segs=12, mat=mats["gold_glow"])
     # Support cradle legs firmly rooted on T5 observatory deck
     for sign in [-1, 1]:
         ox = sign * 2.4 * math.cos(disc_yaw)
         oy = sign * 2.4 * math.sin(disc_yaw)
         add_beam(f"T5_DiscCradle_{sign}", (t5_c.x + ox, t5_c.y + oy, 12.45), (t5_c.x + ox * 0.65, t5_c.y + oy * 0.65, 13.85), 0.24, mat=mats["steel"])
-    # Subtle radial solar spokes
+    # Subtle radial solar spokes with sculpted rim clamp collars
     for k in range(8):
         ang = k * math.pi / 4.0
         p_in = (disc_center[0] + math.cos(ang) * 3.35 * math.cos(disc_yaw),
@@ -454,9 +493,10 @@ def build_scene():
                  disc_center[1] + math.cos(ang) * 4.05 * math.sin(disc_yaw),
                  disc_center[2] + math.sin(ang) * 4.05)
         add_beam(f"T5_DiscSpoke_{k}", p_in, p_out, 0.09, mat=mats["gold"])
-    # Central magenta core diamond suspended by vertical gold needle
+        add_box(f"T5_DiscClamp_{k}", (0.28, 0.28, 0.36), p_out, rot=(0.0, -ang, disc_yaw), mat=mats["steel"], bevel_width=0.03)
+    # Central warm luminous solar-amber core diamond suspended by vertical gold needle (distinct from magenta interactive anchors)
     add_beam("T5_Disc_Spindle", (t5_c.x, t5_c.y, 13.2), (t5_c.x, t5_c.y, 21.15), 0.11, mat=mats["gold"])
-    add_diamond_crystal("T5_Core_Crystal", disc_center, 0.72, 1.35, mats["magenta"])
+    add_diamond_crystal("T5_Core_Crystal", disc_center, 0.72, 1.35, mats["solar_core"])
 
     # 4. Steel Truss Bridges connecting staggered spine
     add_truss_bridge("Bridge_T4_Mid", (-6.2, -4.4, 0.15), (-1.8, -0.8, 3.65), 2.1, 1.25, 6, mats["steel"], mats["basalt"])
@@ -468,10 +508,10 @@ def build_scene():
     add_cylinder("Anchor_T4_Cyan_A_Collar", 0.28, 0.18, 0.30, (a_t4_base[0], a_t4_base[1], 0.24), segs=12, mat=mats["cobalt"], smooth=True)
     for bi, (bx, by) in enumerate([(-0.36, -0.36), (0.36, -0.36), (0.36, 0.36), (-0.36, 0.36)]):
         add_cylinder(f"Anchor_T4_Cyan_A_Bolt_{bi}", 0.06, 0.06, 0.10, (a_t4_base[0] + bx, a_t4_base[1] + by, 0.18), segs=6, mat=mats["gold"], smooth=False)
-    add_gimbal_crystal_anchor("Anchor_T4_Cyan_A", a_t4_base, (1.4, -1.2, 3.4), mats["steel"], mats["cyan"], 0.56, 1.1)
+    add_gimbal_crystal_anchor("Anchor_T4_Cyan_A", a_t4_base, (1.4, -1.2, 3.4), mats["steel"], mats["cyan"], 0.56, 1.1, arm_radius=0.175)
     add_gimbal_crystal_anchor("Anchor_T4_Cyan_B", (pylon_b_xy[0], pylon_b_xy[1], 5.6), (1.8, -1.6, 1.2), mats["steel"], mats["cyan"], 0.58, 1.15)
-    add_gimbal_crystal_anchor("Anchor_T5_Magenta_A", (pylon_a_xy[0], pylon_a_xy[1], 8.6), (-1.4, 1.5, 1.6), mats["steel"], mats["magenta"], 0.78, 1.53, arm_radius=0.176)
-    add_gimbal_crystal_anchor("Anchor_T5_Magenta_B", (t5_c.x - 4.2, t5_c.y + 3.2, 12.4), (-1.6, 1.2, 2.2), mats["steel"], mats["magenta"], 0.80, 1.60, arm_radius=0.176)
+    add_gimbal_crystal_anchor("Anchor_T5_Magenta_A", (pylon_a_xy[0], pylon_a_xy[1], 8.6), (-2.9, -0.2, 1.6), mats["steel"], mats["magenta"], 0.78, 1.53, arm_radius=0.176)
+    add_gimbal_crystal_anchor("Anchor_T5_Magenta_B", (t5_c.x - 4.2, t5_c.y + 3.2, 12.4), (-2.0, 1.4, 2.8), mats["steel"], mats["magenta"], 0.80, 1.60, arm_radius=0.176)
 
 
 # ---------------------------------------------------------------------------
@@ -489,10 +529,10 @@ def setup_world_and_lights():
     tex_coord = nt.nodes.new("ShaderNodeTexCoord")
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
     map_r = nt.nodes.new("ShaderNodeMapRange")
-    # Tightly map horizon Z [-0.28 .. 0.12] -> [0 .. 1] so the bright peach horizon glow sits
+    # Tightly map horizon Z [-0.36 .. -0.02] -> [0 .. 1] so the bright peach horizon glow sits
     # cleanly LOW behind the mid-tower gap, leaving the ENTIRE T5 gold solar-disc ring against rich cobalt!
-    map_r.inputs["From Min"].default_value = -0.28
-    map_r.inputs["From Max"].default_value = 0.12
+    map_r.inputs["From Min"].default_value = -0.36
+    map_r.inputs["From Max"].default_value = -0.02
     map_r.inputs["To Min"].default_value = 0.0
     map_r.inputs["To Max"].default_value = 1.0
     map_r.clamp = True
@@ -500,14 +540,14 @@ def setup_world_and_lights():
     ramp = nt.nodes.new("ShaderNodeValToRGB")
     ramp.color_ramp.elements[0].position = 0.0
     ramp.color_ramp.elements[0].color = (0.04, 0.07, 0.19, 1.0)  # deep cobalt nadir for overview
-    e_h0 = ramp.color_ramp.elements.new(0.46)
-    e_h0.color = (0.14, 0.16, 0.32, 1.0)
-    e_peach = ramp.color_ramp.elements.new(0.62)
-    e_peach.color = (0.62, 0.32, 0.24, 1.0)  # crisp bright peach twilight band behind mid-tower gap
-    e_v = ramp.color_ramp.elements.new(0.76)
-    e_v.color = (0.18, 0.15, 0.36, 1.0)  # dusk violet transition
+    e_h0 = ramp.color_ramp.elements.new(0.36)
+    e_h0.color = (0.14, 0.16, 0.34, 1.0)
+    e_peach = ramp.color_ramp.elements.new(0.50)
+    e_peach.color = (0.62, 0.32, 0.24, 1.0)  # crisp bright peach twilight band LOW behind mid-tower gap
+    e_v = ramp.color_ramp.elements.new(0.68)
+    e_v.color = (0.16, 0.15, 0.36, 1.0)  # dusk violet transition
     ramp.color_ramp.elements[-1].position = 1.0
-    ramp.color_ramp.elements[-1].color = (0.04, 0.09, 0.28, 1.0)  # rich deep cobalt behind ENTIRE T5 ring
+    ramp.color_ramp.elements[-1].color = (0.04, 0.10, 0.30, 1.0)  # rich cool cobalt behind ENTIRE T5 ring
 
     nt.links.new(tex_coord.outputs["Generated"], sep.inputs["Vector"])
     nt.links.new(sep.outputs["Z"], map_r.inputs["Value"])
@@ -546,6 +586,17 @@ def setup_world_and_lights():
     rim.location = (22.0, -20.0, 16.0)
     direction2 = Vector((0.0, 0.0, 9.0)) - rim.location
     rim.rotation_euler = direction2.to_track_quat('-Z', 'Y').to_euler()
+
+    # Warm directional rim highlight aimed at T5 burnished gold solar-disc ring
+    gold_rim_data = bpy.data.lights.new("Gold_Rim", type='AREA')
+    gold_rim_data.energy = 1100.0
+    gold_rim_data.size = 10.0
+    gold_rim_data.color = (1.0, 0.88, 0.62)
+    gold_rim = bpy.data.objects.new("Gold_Rim", gold_rim_data)
+    bpy.context.collection.objects.link(gold_rim)
+    gold_rim.location = (18.5, 1.0, 21.5)
+    direction3 = Vector((11.2, 8.0, 16.9)) - gold_rim.location
+    gold_rim.rotation_euler = direction3.to_track_quat('-Z', 'Y').to_euler()
 
 
 def point_camera(cam, loc, target, lens=28.0):
@@ -704,8 +755,8 @@ def main():
     stats = compute_stats()
     print("MASSING_STATS " + json.dumps(stats))
 
-    # Hero shot: low-to-mid 3/4 view framing ENTIRE T4 hull + T5 solar-disc ring against deep cobalt sky
-    point_camera(cam, (-19.5, -40.5, 13.8), (0.0, 0.2, 8.6), lens=24.0)
+    # Hero shot: off-axis 3/4 view staggering T4, Mid, and T5 left-to-right across the 16:9 frame with margin beneath T4_Base_FootPlate & T5 solar-disc ring against cool cobalt sky
+    point_camera(cam, (9.5, -42.5, 13.0), (-0.8, 0.0, 8.2), lens=23.5)
     hero_png = os.path.join(args.out_dir, "option_b_hero.png")
     bpy.context.scene.render.filepath = hero_png
     bpy.ops.render.render(write_still=True)
