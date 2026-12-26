@@ -6,8 +6,9 @@
 --   - CELL = 48 studs (4x4 room = 192x192 studs) with mechanic-integrated interiors verified 99.0% across 5 seeds by 360-deg RX 6900 XT RL policies!
 --   - Zero Z-fighting by construction: deduplicated hwall/vwall segments, butt-jointed between taller corner pillars, non-overlapping doorway aprons & thresholds
 --   - Clear R=238 Harbor Sea-Wall Promenade connecting all 4 Hub viaducts + direct bridge to T1 Entrance S (zero room clipping!)
---   - 4 monumental Brass Observatory Towers at (+-248, +-248) cradling the Sun-Astrolabe Crown at (0, 555, 0) outside the 9x9 maze!
+--   - 4 monumental Brass Observatory Towers at (±254, ±254) cradling the Sun-Astrolabe Crown at (0, 776, 0) outside the 9x9 maze!
 
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -420,15 +421,98 @@ local function generateTierMaze(rng, tierDef)
 end
 
 -- === 2. INTERACTIVE HELPERS & ARCHITECTURAL PROPS ===
+local function formatRoomName(ti, arch, rw, rh)
+	local pretty = arch:gsub("_", " "):gsub("(%a)([%w']*)", function(first, rest)
+		return first:upper() .. rest:lower()
+	end)
+	return string.format("T%d %s (%dx%d)", ti, pretty, rw, rh)
+end
+
+local function applyLightingAtmosphere()
+	Lighting.ClockTime = 16.3
+	Lighting.GeographicLatitude = 32
+	Lighting.Brightness = 2.6
+	Lighting.Ambient = Color3.fromRGB(91, 109, 130)
+	Lighting.OutdoorAmbient = Color3.fromRGB(124, 146, 171)
+	Lighting.ColorShift_Top = Color3.fromRGB(255, 230, 184)
+
+	local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+	if not atmo then
+		atmo = Instance.new("Atmosphere")
+		atmo.Name = "WorldAtmosphere"
+		atmo.Parent = Lighting
+	end
+	atmo.Density = 0.24
+	atmo.Offset = 0.18
+	atmo.Color = Color3.fromRGB(199, 223, 238)
+	atmo.Decay = Color3.fromRGB(122, 163, 196)
+	atmo.Glare = 0.18
+	atmo.Haze = 1.15
+
+	local bloom = Lighting:FindFirstChild("WorldBloom") or Lighting:FindFirstChildOfClass("BloomEffect")
+	if not bloom then
+		bloom = Instance.new("BloomEffect")
+		bloom.Name = "WorldBloom"
+		bloom.Parent = Lighting
+	end
+	bloom.Intensity = 0.28
+	bloom.Size = 24
+	bloom.Threshold = 1.15
+
+	local cc = Lighting:FindFirstChild("WorldColorCorrection") or Lighting:FindFirstChildOfClass("ColorCorrectionEffect")
+	if not cc then
+		cc = Instance.new("ColorCorrectionEffect")
+		cc.Name = "WorldColorCorrection"
+		cc.Parent = Lighting
+	end
+	cc.Saturation = 0.08
+	cc.Contrast = 0.06
+	cc.TintColor = Color3.fromRGB(255, 248, 236)
+end
+
 local function makeBoostPad(propsFolder, name, pos, destPos, flightDur, col)
+	local accent = col or Color3.fromRGB(72, 214, 198)
+	-- Stepped outer brass bezel ring (Y: [0.06, 0.42], strictly above deck surface pos.Y)
+	local bezel = makePart(propsFolder, name .. "_Bezel", Vector3.new(0.36, 12.8, 12.8),
+		CFrame.new(pos + Vector3.new(0, 0.24, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		BRASS, Enum.Material.Metal, 0, "Cyl")
+	bezel.Reflectance = 0.14; bezel.CanCollide = false; bezel.CastShadow = false
+	-- 4 cardinal brass floor ring ticks cleanly outside housing radius (5.7), embedded into bezel top (0.42)
+	for ti = 0, 3 do
+		local a = ti * math.pi * 0.5
+		local tickCF = CFrame.new(pos + Vector3.new(0, 0.49, 0)) * CFrame.Angles(0, a, 0) * CFrame.new(0, 0, -6.35)
+		local tick = makePart(propsFolder, string.format("%s_Tick_%d", name, ti), Vector3.new(0.55, 0.26, 1.15),
+			tickCF, BRASS, Enum.Material.Metal)
+		tick.Reflectance = 0.16; tick.CanCollide = false; tick.CastShadow = false
+	end
 	local housing = makePart(propsFolder, name .. "_Housing", Vector3.new(1.0, 11.4, 11.4),
 		CFrame.new(pos + Vector3.new(0, 0.35, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 		Color3.fromRGB(48, 52, 66), Enum.Material.Metal, 0, "Cyl")
 	housing.CanCollide = false; housing.CastShadow = false
-	local pad = makePart(propsFolder, name, Vector3.new(1.1, 8.6, 8.6),
-		CFrame.new(pos + Vector3.new(0, 0.55, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-		col or Color3.fromRGB(72, 214, 198), Enum.Material.Neon, 0.30, "Cyl")
+	-- Neon pad (Y: [0.10, 1.10], strictly above deck top 0.00 and non-coplanar with housing [-0.15, 0.85])
+	local pad = makePart(propsFolder, name, Vector3.new(1.0, 8.6, 8.6),
+		CFrame.new(pos + Vector3.new(0, 0.60, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		accent, Enum.Material.Neon, 0.30, "Cyl")
 	pad.CanCollide = false; pad.CastShadow = false
+	-- Forward directional chevron arrow pointing horizontally toward destPos (strictly above pad top pos.Y + 1.10)
+	local flatDir = Vector3.new(destPos.X - pos.X, 0, destPos.Z - pos.Z)
+	local f = (flatDir.Magnitude > 0.05) and flatDir.Unit or Vector3.new(1, 0, 0)
+	local chevCF = CFrame.lookAt(pos + Vector3.new(0, 1.24, 0), pos + Vector3.new(0, 1.24, 0) + f)
+	local tipLocal = Vector3.new(0, 0, -2.0)
+	for _, sgn in ipairs({ -1, 1 }) do
+		local tailLocal = Vector3.new(sgn * 1.95, 0, 1.15)
+		local pTip = (chevCF * CFrame.new(tipLocal * 0.90 + tailLocal * 0.10)).Position
+		local pTail = (chevCF * CFrame.new(tailLocal)).Position
+		local wing = makePart(propsFolder, name .. (sgn < 0 and "_ChevL" or "_ChevR"),
+			Vector3.new(0.72, 0.18, (pTip - pTail).Magnitude),
+			CFrame.lookAt((pTip + pTail) * 0.5, pTip),
+			accent, Enum.Material.Neon, 0.12)
+		wing.CanCollide = false; wing.CastShadow = false
+	end
+	local chevTip = makePart(propsFolder, name .. "_ChevTip", Vector3.new(0.82, 0.22, 0.82),
+		chevCF * CFrame.new(0, 0.04, -2.05) * CFrame.Angles(0, math.rad(45), 0),
+		Color3.fromRGB(255, 250, 232), Enum.Material.Neon, 0.08)
+	chevTip.CanCollide = false; chevTip.CastShadow = false
 	local cd = {}
 	pad.Touched:Connect(function(hit)
 		local plr = playerFromHit(hit); if not plr then return end
@@ -490,10 +574,18 @@ local function makeAnchorOrb(anchorsFolder, geometry, name, pos, spinList)
 	local orb = makePart(geometry, name .. "_Core", Vector3.new(4.8, 4.8, 4.8), CFrame.new(pos),
 		Color3.fromRGB(246, 126, 64), Enum.Material.Neon, 0.14, "Ball")
 	orb.CanCollide = false; orb.CastShadow = false
-	local halo = makePart(geometry, name .. "_Halo", Vector3.new(0.65, 8.8, 8.8),
-		CFrame.new(pos) * CFrame.Angles(0, 0, math.rad(90)), BRASS, Enum.Material.Metal, 0, "Cyl")
-	halo.Reflectance = 0.14; halo.CanCollide = false; halo.CastShadow = false
-	table.insert(spinList, { part = halo, origin = halo.CFrame, speed = 1.35 })
+	-- Hollow 12-segment brass armillary ring orbiting orb center (no solid disk bisecting core)
+	local haloRadius, haloSegs = 4.4, 12
+	local haloLen = (2 * math.pi * haloRadius / haloSegs) + 0.22
+	local haloTilt = CFrame.Angles(math.rad(18), 0, math.rad(10))
+	for hs = 0, haloSegs - 1 do
+		local a = (hs / haloSegs) * math.pi * 2
+		local orbitOff = haloTilt * CFrame.Angles(0, a, 0) * CFrame.new(haloRadius, 0, 0)
+		local seg = makePart(geometry, string.format("%s_Halo_%d", name, hs), Vector3.new(0.52, 0.52, haloLen),
+			CFrame.new(pos) * orbitOff, BRASS, Enum.Material.Metal, 0)
+		seg.Reflectance = 0.14; seg.CanCollide = false; seg.CastShadow = false
+		table.insert(spinList, { part = seg, origin = seg.CFrame, orbitCenter = pos, orbitOffset = orbitOff, speed = 1.35 })
+	end
 end
 
 local function makeSlab(parent, name, cx, topY, cz, sx, thick, sz, col, mat, castShadow)
@@ -609,6 +701,7 @@ end
 local function buildWorld(seedOpt)
 	if building then return end
 	building = true
+	applyLightingAtmosphere()
 
 	local world = workspace:WaitForChild("CloneWorld")
 	local rotSec = GameConfig.WORLD_GEN.ROTATION_SECONDS
@@ -749,7 +842,7 @@ local function buildWorld(seedOpt)
 			local blkId = string.format("T%d_R%d", ti, rm.id + 1)
 			local blkModel = Instance.new("Model", geometry); blkModel.Name = blkId
 			blkModel:SetAttribute("BlockId", blkId); blkModel:SetAttribute("Tier", ti)
-			blkModel:SetAttribute("Archetype", arch); blkModel:SetAttribute("BlockName", string.format("T%d %s (%dx%d)", ti, arch:gsub("_", " "), rm.rw, rm.rh))
+			blkModel:SetAttribute("Archetype", arch); blkModel:SetAttribute("BlockName", formatRoomName(ti, arch, rm.rw, rm.rh))
 
 			local startPos = doorEdgePos(rm.doorIn.r, rm.doorIn.c, rm.doorIn.side, W, H, baseY, 10.0)
 			local goalDoorPos = doorEdgePos(rm.doorOut.r, rm.doorOut.c, rm.doorOut.side, W, H, baseY, 10.0)
@@ -808,6 +901,42 @@ local function buildWorld(seedOpt)
 				capTop.CanCollide = false; capTop.CastShadow = false
 				local capBot = makePart(blkModel, name .. "_CapB", Vector3.new(bsx + 0.6, 1.2, bsz + 0.6), CFrame.new(ax, ay - bsy * 0.5 + 0.6, az), BRASS, Enum.Material.Metal)
 				capBot.CanCollide = false; capBot.CastShadow = false
+				-- High-contrast steel-and-brass lattice corner framing + coral-orange orb finial for tall flanking pylons (T4)
+				if bsy >= 24.0 then
+					local railH = math.max(4.0, bsy - 2.6)
+					local ox, oz = bsx * 0.44, bsz * 0.44
+					for ri, offs in ipairs({ { -ox, -oz }, { ox, -oz }, { -ox, oz }, { ox, oz } }) do
+						local rail = makePart(blkModel, name .. "_Rail_" .. ri, Vector3.new(0.65, railH, 0.65),
+							CFrame.new(ax + offs[1], ay, az + offs[2]), STEEL, Enum.Material.Metal)
+						rail.CanCollide = false; rail.CastShadow = false
+					end
+					for bi, bFrac in ipairs({ -0.26, 0.26 }) do
+						local ring = makePart(blkModel, name .. "_Band_" .. bi, Vector3.new(bsx + 0.45, 0.75, bsz + 0.45),
+							CFrame.new(ax, ay + bsy * bFrac, az), BRASS, Enum.Material.Metal)
+						ring.Reflectance = 0.14; ring.CanCollide = false; ring.CastShadow = false
+					end
+					local topY = ay + bsy * 0.5
+					-- Stem Y: [topY + 0.0, topY + 3.6], embedded 0.8 studs inside OrbFinial bottom (topY + 2.8)
+					local stem = makePart(blkModel, name .. "_OrbStem", Vector3.new(1.1, 3.6, 1.1),
+						CFrame.new(ax, topY + 1.8, az), BRASS, Enum.Material.Metal)
+					stem.Reflectance = 0.16; stem.CanCollide = false; stem.CastShadow = false
+					local orbPos = Vector3.new(ax, topY + 5.0, az)
+					local orb = makePart(blkModel, name .. "_OrbFinial", Vector3.new(4.4, 4.4, 4.4),
+						CFrame.new(orbPos), Color3.fromRGB(255, 118, 52), Enum.Material.Neon, 0.08, "Ball")
+					orb.CanCollide = false; orb.CastShadow = false
+					-- Hollow 12-segment brass armillary ring around orbPos (radius 3.8, angled 22 deg, zero bisecting disk)
+					local haloRadius, haloSegs = 3.8, 12
+					local haloLen = (2 * math.pi * haloRadius / haloSegs) + 0.18
+					local haloTilt = CFrame.Angles(math.rad(22), 0, math.rad(14))
+					for hs = 0, haloSegs - 1 do
+						local a = (hs / haloSegs) * math.pi * 2
+						local orbitOff = haloTilt * CFrame.Angles(0, a, 0) * CFrame.new(haloRadius, 0, 0)
+						local seg = makePart(blkModel, string.format("%s_OrbHalo_%d", name, hs), Vector3.new(0.44, 0.44, haloLen),
+							CFrame.new(orbPos) * orbitOff, BRASS, Enum.Material.Metal, 0)
+						seg.Reflectance = 0.18; seg.CanCollide = false; seg.CastShadow = false
+						table.insert(newSpins, { part = seg, origin = seg.CFrame, orbitCenter = orbPos, orbitOffset = orbitOff, speed = 1.25 })
+					end
+				end
 				-- Slender decorative basalt suspension rod/lantern keel below floating pylons (non-colliding!)
 				if deckBaseY and (ay - bsy * 0.5) > deckBaseY + 4.0 then
 					local fin = makePart(blkModel, name .. "_Fin", Vector3.new(bsx * 0.45, 5.2, bsz * 0.45),
@@ -1005,6 +1134,18 @@ local function buildWorld(seedOpt)
 						local bar = makePart(blkModel, "GantryBar_" .. ai, Vector3.new(2.2, 2.2, (pB - pA).Magnitude),
 							CFrame.lookAt((pA + pB) * 0.5, pB), BRASS, Enum.Material.Metal)
 						bar.CanCollide = false; bar.CastShadow = false
+						-- Taut 1.3x1.3 steel tension cable linking twin pylon orb stems cleanly above crossbar
+						local cA = pA + Vector3.new(0, 3.0, 0)
+						local cB = pB + Vector3.new(0, 3.0, 0)
+						local tCab = makePart(blkModel, "T4TensionCable_" .. ai, Vector3.new(1.3, 1.3, (cB - cA).Magnitude),
+							CFrame.lookAt((cA + cB) * 0.5, cB), STEEL, Enum.Material.Metal, 0)
+						tCab.CanCollide = false; tCab.CastShadow = false
+						for ti0, frac in ipairs({ 0.14, 0.86 }) do
+							local tbPos = cA:Lerp(cB, frac)
+							local tb = makePart(blkModel, string.format("T4Turnbuckle_%d_%d", ai, ti0), Vector3.new(1.9, 1.9, 2.2),
+								CFrame.lookAt(tbPos, cB), BRASS, Enum.Material.Metal)
+							tb.Reflectance = 0.16; tb.CanCollide = false; tb.CastShadow = false
+						end
 					end
 				end
 				pushNode(Vector3.new(gx, baseY + dy + 2.5, gz), "grapple", Vector3.new(gx, baseY + dy + 16.0, gz), 0.55)
@@ -1055,12 +1196,18 @@ local function buildWorld(seedOpt)
 						CFrame.new(gx + px * sgn * 8.0, baseY + dy + 9.0, gz + pz * sgn * 8.0), BRASS, Enum.Material.Metal)
 					gStrut.CanCollide = false; gStrut.CastShadow = false
 				end
-				-- Thin dramatic brass tension guide-cable connecting mid-anchor obelisk toward GoalAnc!
+				-- Thickened taut 1.4x1.4 steel tension cable connecting mid-anchor obelisk toward GoalAnc with brass turnbuckles!
 				local gLine0 = Vector3.new(amx, capBot + capH * 0.5, amz)
 				local gLine1 = gAncPos
-				local cab = makePart(blkModel, "ApexTensionCable", Vector3.new(0.45, 0.45, (gLine1 - gLine0).Magnitude),
-					CFrame.lookAt((gLine0 + gLine1) * 0.5, gLine1), BRASS, Enum.Material.Metal, 0.25)
+				local cab = makePart(blkModel, "ApexTensionCable", Vector3.new(1.4, 1.4, (gLine1 - gLine0).Magnitude),
+					CFrame.lookAt((gLine0 + gLine1) * 0.5, gLine1), STEEL, Enum.Material.Metal, 0)
 				cab.CanCollide = false; cab.CastShadow = false
+				for ti0, frac in ipairs({ 0.08, 0.92 }) do
+					local tbPos = gLine0:Lerp(gLine1, frac)
+					local tb = makePart(blkModel, "ApexCableTurnbuckle_" .. (ti0 - 1), Vector3.new(2.2, 2.2, 3.0),
+						CFrame.lookAt(tbPos, gLine1), BRASS, Enum.Material.Metal)
+					tb.Reflectance = 0.16; tb.CanCollide = false; tb.CastShadow = false
+				end
 				table.insert(primarySockets, Vector3.new(gx, baseY + dy, gz))
 				goalDeckPos = Vector3.new(gx, baseY + dy + 3.5, gz)
 				exitNeeded = true
@@ -1094,6 +1241,18 @@ local function buildWorld(seedOpt)
 			local clearPos = exitNeeded and (clearBase - Vector3.new(ux * 5.6, 0, uz * 5.6)) or clearBase
 			local clearCash = GameConfig.ECONOMY.ROOM_CLEAR_CASH[ti] or 60
 			local clearGems = GameConfig.ECONOMY.ROOM_CLEAR_GEMS[ti] or 0
+			-- Crisp outer brass bezel ring (Y: [0.06, 0.26]) & 4 cardinal floor ticks (Y: [0.20, 0.42], embedded into bezel)
+			local clrBezel = makePart(propsFolder, "ClearBezel_" .. blkId, Vector3.new(0.20, 11.2, 11.2),
+				CFrame.new(clearPos + Vector3.new(0, 0.16, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				BRASS, Enum.Material.Metal, 0, "Cyl")
+			clrBezel.Reflectance = 0.14; clrBezel.CanCollide = false; clrBezel.CastShadow = false
+			for ti0 = 0, 3 do
+				local a = ti0 * math.pi * 0.5
+				local tCF = CFrame.new(clearPos + Vector3.new(0, 0.31, 0)) * CFrame.Angles(0, a, 0) * CFrame.new(0, 0, -5.65)
+				local tBar = makePart(propsFolder, string.format("ClearTick_%s_%d", blkId, ti0), Vector3.new(0.55, 0.22, 1.30),
+					tCF, BRASS, Enum.Material.Metal)
+				tBar.Reflectance = 0.16; tBar.CanCollide = false; tBar.CastShadow = false
+			end
 			local clrPad = makePart(propsFolder, "ClearPad_" .. blkId, Vector3.new(0.45, 9.5, 9.5),
 				CFrame.new(clearPos + Vector3.new(0, 0.25, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 				Color3.fromRGB(255, 212, 82), Enum.Material.Neon, 0.36, "Cyl")
@@ -1130,7 +1289,7 @@ local function buildWorld(seedOpt)
 				clearPad = clrPad,
 				exitNeeded = exitNeeded,
 				pathNodes = pathNodes,
-				name = string.format("T%d %s (%dx%d)", ti, arch:gsub("_", " "), rm.rw, rm.rh),
+				name = formatRoomName(ti, arch, rm.rw, rm.rh),
 				doorIn = rm.doorIn, doorOut = rm.doorOut,
 				neighbors = {}, doorLinks = {}, jumpLinks = {},
 				nextRoomId = nil,
@@ -1189,11 +1348,18 @@ local function buildWorld(seedOpt)
 		local trimOuter = makePart(harborModel, "HarborCurb_" .. s, Vector3.new(1.0, 0.8, segLen),
 			CFrame.new(rcf.Position.X, t1Y + 0.4, rcf.Position.Z) * CFrame.Angles(0, a, 0) * CFrame.new(8.5, 0, 0), BRASS, Enum.Material.Metal)
 		trimOuter.CanCollide = false; trimOuter.CastShadow = false
+		local coping = makePart(harborModel, "HarborCoping_" .. s, Vector3.new(1.5, 0.36, segLen),
+			CFrame.new(rcf.Position.X, t1Y + 0.98, rcf.Position.Z) * CFrame.Angles(0, a, 0) * CFrame.new(8.5, 0, 0), LIMESTONE, Enum.Material.Limestone)
+		coping.CanCollide = false; coping.CastShadow = false
 		if s % 4 == 0 then
 			local pTop = t1Y - 4.2
 			local pH = math.max(4, pTop - (killY - 2))
 			makePart(harborModel, "HarborPier_" .. s, Vector3.new(6.8, pH, 6.8), CFrame.new(rcf.Position.X, killY - 2 + pH * 0.5, rcf.Position.Z), Color3.fromRGB(168, 160, 146), Enum.Material.Limestone).CastShadow = false
 			makePart(harborModel, "HarborFoot_" .. s, Vector3.new(10.0, 5.2, 10.0), CFrame.new(rcf.Position.X, killY - 0.5, rcf.Position.Z), Color3.fromRGB(84, 84, 86), Enum.Material.Basalt).CanCollide = false
+			local hfm = makePart(harborModel, "HarborFoam_" .. s, Vector3.new(0.35, 14.4, 14.4),
+				CFrame.new(rcf.Position.X, killY + 0.08, rcf.Position.Z) * CFrame.Angles(0, 0, math.rad(90)),
+				Color3.fromRGB(224, 246, 255), Enum.Material.SmoothPlastic, 0.65, "Cyl")
+			hfm.CanCollide = false; hfm.CastShadow = false
 			makePart(harborModel, "HarborTrim_" .. s, Vector3.new(19.0, 0.9, 7.6), CFrame.new(rcf.Position.X, t1Y - 4.2, rcf.Position.Z) * CFrame.Angles(0, a, 0), BRASS, Enum.Material.Metal).CanCollide = false
 			-- Warm harbor lantern bollard on outer parapet
 			local lPos = (CFrame.new(rcf.Position.X, t1Y, rcf.Position.Z) * CFrame.Angles(0, a, 0) * CFrame.new(8.2, 0, 0)).Position
@@ -1207,11 +1373,40 @@ local function buildWorld(seedOpt)
 		local chordX = -math.sqrt(math.max(100, ringR * ringR - t1EntrancePos.Z * t1EntrancePos.Z))
 		local harborJoin = Vector3.new(chordX + 6.0, t1Y, t1EntrancePos.Z)
 		local bLen = math.max(12, math.abs(t1DoorOut.X - harborJoin.X))
-		makeSlab(harborModel, "T1HarborCauseway", (t1DoorOut.X + harborJoin.X) * 0.5, t1Y - 0.14, t1EntrancePos.Z, bLen, 3.8, 16.0, LIMESTONE, Enum.Material.Limestone, true)
+		local bMidX = (t1DoorOut.X + harborJoin.X) * 0.5
+		makeSlab(harborModel, "T1HarborCauseway", bMidX, t1Y - 0.14, t1EntrancePos.Z, bLen, 3.8, 16.0, LIMESTONE, Enum.Material.Limestone, true)
+		if bLen > 6.0 then
+			for ri, sgn in ipairs({ -1, 1 }) do
+				local rail = makePart(harborModel, "CausewayRail_" .. ri, Vector3.new(bLen - 4.0, 0.72, 0.8),
+					CFrame.new(bMidX, t1Y + 0.22, t1EntrancePos.Z + sgn * 7.6), BRASS, Enum.Material.Metal)
+				rail.Reflectance = 0.14; rail.CanCollide = false; rail.CastShadow = false
+			end
+		end
+		if bLen >= 24.0 then
+			local cPiers = (bLen >= 56.0) and { 0.33, 0.67 } or { 0.50 }
+			local cTop = t1Y - 3.70
+			local cH = math.max(4.0, cTop - (killY - 2.0))
+			for pi, frac in ipairs(cPiers) do
+				local cpx = harborJoin.X + (t1DoorOut.X - harborJoin.X) * frac
+				local cpz = t1EntrancePos.Z
+				makePart(harborModel, "CausewayPier_" .. pi, Vector3.new(5.2, cH, 5.2),
+					CFrame.new(cpx, killY - 2.0 + cH * 0.5, cpz), Color3.fromRGB(168, 160, 146), Enum.Material.Limestone).CastShadow = false
+				local cCollar = makePart(harborModel, "CausewayPierCollar_" .. pi, Vector3.new(6.2, 1.4, 6.2),
+					CFrame.new(cpx, cTop - 0.5, cpz), BRASS, Enum.Material.Metal)
+				cCollar.Reflectance = 0.14; cCollar.CanCollide = false; cCollar.CastShadow = false
+				local cFoot = makePart(harborModel, "CausewayFoot_" .. pi, Vector3.new(8.4, 5.0, 8.4),
+					CFrame.new(cpx, killY - 0.6, cpz), Color3.fromRGB(84, 84, 86), Enum.Material.Basalt)
+				cFoot.CanCollide = false; cFoot.CastShadow = false
+				local cFoam = makePart(harborModel, "CausewayFoam_" .. pi, Vector3.new(0.35, 11.8, 11.8),
+					CFrame.new(cpx, killY + 0.08, cpz) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(224, 246, 255), Enum.Material.SmoothPlastic, 0.65, "Cyl")
+				cFoam.CanCollide = false; cFoam.CastShadow = false
+			end
+		end
 		makeBoostPad(propsFolder, "HarborExpressPad", harborJoin + Vector3.new(6, 0, 0), t1EntrancePos, 0.75, GameConfig.WORLD_TIERS[1].color)
 	end
 
-	-- === 5. FOUR THICK SCULPTED OBSERVATORY PYLONS (+-254, +-254) CRADLING SUN-ASTROLABE CROWN (Y=776, clear above T5 spires!) ===
+	-- === 5. FOUR THICK SCULPTED OBSERVATORY PYLONS (±254, ±254) CRADLING SUN-ASTROLABE CROWN (Y=776, clear above T5 spires!) ===
 	local crownY = 776.0
 	local crownPos = Vector3.new(0, crownY, 0)
 	local astro = Instance.new("Model", geometry); astro.Name = "SunAstrolabe"
@@ -1219,13 +1414,73 @@ local function buildWorld(seedOpt)
 		for _, sz in ipairs({ -1, 1 }) do
 			local tx, tz = sx * 254.0, sz * 254.0
 			local tH = crownY - 40.0 - killY
-			-- Stepped buttressed basalt & limestone sea plinth
+			local dirXZ = Vector3.new(-sx, 0, -sz).Unit
+			-- Stepped buttressed basalt & limestone sea plinth + water foam collar
 			makePart(astro, "ObsPlinth", Vector3.new(40, 32, 40), CFrame.new(tx, killY + 14, tz), Color3.fromRGB(108, 106, 102), Enum.Material.Basalt).CastShadow = false
+			local ofm = makePart(astro, "ObsFoam", Vector3.new(0.35, 58.0, 58.0),
+				CFrame.new(tx, killY + 0.08, tz) * CFrame.Angles(0, 0, math.rad(90)),
+				Color3.fromRGB(224, 246, 255), Enum.Material.SmoothPlastic, 0.65, "Cyl")
+			ofm.CanCollide = false; ofm.CastShadow = false
 			makePart(astro, "ObsPlinthMid", Vector3.new(30, 22, 30), CFrame.new(tx, killY + 38, tz) * CFrame.Angles(0, math.rad(45), 0), LIMESTONE, Enum.Material.Limestone).CastShadow = false
 			makePart(astro, "ObsShaft", Vector3.new(tH, 19.5, 19.5), CFrame.new(tx, killY + tH * 0.5, tz) * CFrame.Angles(0, 0, math.rad(90)), STEEL, Enum.Material.Metal, 0, "Cyl").CastShadow = false
 			makePart(astro, "ObsRib", Vector3.new(23.5, tH - 8.0, 3.6), CFrame.new(tx, killY + tH * 0.5, tz) * CFrame.Angles(0, math.atan2(tz, tx), 0), BRASS, Enum.Material.Metal).CanCollide = false
 			for _, bandY in ipairs({ 84, 152, 256, 404, 560, 668 }) do
 				makePart(astro, "ObsBand", Vector3.new(4.0, 25.0, 25.0), CFrame.new(tx, bandY, tz) * CFrame.Angles(0, 0, math.rad(90)), BRASS, Enum.Material.Metal, 0, "Cyl").CanCollide = false
+			end
+			-- Structural T1 quay brace tying tower lower plinth/shaft into HarborPromenade outer edge
+			local t1Tip = Vector3.new(tx, t1Y - 2.0, tz) + dirXZ * 112.2
+			local t1TopJoin = Vector3.new(tx, t1Y + 6.0, tz) + dirXZ * 10.2
+			local t1BotJoin = Vector3.new(tx, killY + 12.0, tz) + dirXZ * 18.0
+			local bChord1 = makePart(astro, "TierBracket_Chord_T1", Vector3.new(2.4, 2.4, (t1Tip - t1TopJoin).Magnitude),
+				CFrame.lookAt((t1TopJoin + t1Tip) * 0.5, t1Tip), STEEL, Enum.Material.Metal)
+			bChord1.CanCollide = false; bChord1.CastShadow = false
+			local bButt1 = makePart(astro, "TierBracket_Buttress_T1", Vector3.new(2.8, 2.8, (t1Tip - t1BotJoin).Magnitude),
+				CFrame.lookAt((t1BotJoin + t1Tip) * 0.5, t1Tip), STEEL, Enum.Material.Metal)
+			bButt1.CanCollide = false; bButt1.CastShadow = false
+			local bGusT1 = makePart(astro, "TierBracket_GussetTower_T1", Vector3.new(4.2, 5.2, 4.2),
+				CFrame.lookAt(t1TopJoin, t1Tip), BRASS, Enum.Material.Metal)
+			bGusT1.Reflectance = 0.14; bGusT1.CanCollide = false; bGusT1.CastShadow = false
+			local bGusE1 = makePart(astro, "TierBracket_GussetTip_T1", Vector3.new(4.0, 3.6, 4.0),
+				CFrame.lookAt(t1Tip, t1TopJoin), BRASS, Enum.Material.Metal)
+			bGusE1.Reflectance = 0.14; bGusE1.CanCollide = false; bGusE1.CastShadow = false
+			-- Structural T2-T5 flying-buttress/truss brackets connecting collar bands (y=84,152,256,404) cleanly outside tier perimeter
+			for ti = 2, 5 do
+				local tDef = GameConfig.WORLD_TIERS[ti]
+				local bandY = tDef.y
+				local tierHalf = tDef.W * CELL * 0.5
+				local tipPos = Vector3.new(sx * (tierHalf + 6.5), bandY - 2.0, sz * (tierHalf + 6.5))
+				local collarPos = Vector3.new(tx, bandY, tz) + dirXZ * 11.5
+				local kneePos = Vector3.new(tx, bandY - 24.0, tz) + dirXZ * 9.5
+				local midChord = collarPos:Lerp(tipPos, 0.5)
+				local midButt = kneePos:Lerp(tipPos, 0.45)
+				local chord = makePart(astro, "TierBracket_Chord_T" .. ti, Vector3.new(2.6, 2.6, (tipPos - collarPos).Magnitude),
+					CFrame.lookAt(midChord, tipPos), STEEL, Enum.Material.Metal)
+				chord.CanCollide = false; chord.CastShadow = false
+				local butt = makePart(astro, "TierBracket_Buttress_T" .. ti, Vector3.new(3.0, 3.0, (tipPos - kneePos).Magnitude),
+					CFrame.lookAt((kneePos + tipPos) * 0.5, tipPos), STEEL, Enum.Material.Metal)
+				butt.CanCollide = false; butt.CastShadow = false
+				local web = makePart(astro, "TierBracket_Web_T" .. ti, Vector3.new(1.6, 1.6, (midChord - midButt).Magnitude),
+					CFrame.lookAt((midButt + midChord) * 0.5, midChord), STEEL, Enum.Material.Metal)
+				web.CanCollide = false; web.CastShadow = false
+				local gusT = makePart(astro, "TierBracket_GussetTower_T" .. ti, Vector3.new(4.4, 5.2, 4.4),
+					CFrame.lookAt(collarPos, tipPos), BRASS, Enum.Material.Metal)
+				gusT.Reflectance = 0.14; gusT.CanCollide = false; gusT.CastShadow = false
+				local gusE = makePart(astro, "TierBracket_GussetTip_T" .. ti, Vector3.new(4.2, 4.2, 4.2),
+					CFrame.lookAt(tipPos, collarPos), BRASS, Enum.Material.Metal)
+				gusE.Reflectance = 0.14; gusE.CanCollide = false; gusE.CastShadow = false
+				local bNode = makePart(astro, "TierBracket_Node_T" .. ti, Vector3.new(5.6, 5.6, 5.6),
+					CFrame.new(tipPos), BRASS, Enum.Material.Metal, 0, "Ball")
+				bNode.Reflectance = 0.16; bNode.CanCollide = false; bNode.CastShadow = false
+				-- Intentional cantilever mooring pylon silhouette (vertical tie-rod + brass cap + lantern drop)
+				local bPin = makePart(astro, "TierBracket_Pin_T" .. ti, Vector3.new(1.5, 9.0, 1.5),
+					CFrame.new(tipPos + Vector3.new(0, -1.8, 0)), STEEL, Enum.Material.Metal)
+				bPin.CanCollide = false; bPin.CastShadow = false
+				local bCap = makePart(astro, "TierBracket_Cap_T" .. ti, Vector3.new(3.6, 1.2, 3.6),
+					CFrame.new(tipPos + Vector3.new(0, 3.0, 0)), BRASS, Enum.Material.Metal)
+				bCap.Reflectance = 0.16; bCap.CanCollide = false; bCap.CastShadow = false
+				local bLamp = makePart(astro, "TierBracket_Beacon_T" .. ti, Vector3.new(2.0, 2.0, 2.0),
+					CFrame.new(tipPos + Vector3.new(0, -6.8, 0)), Color3.fromRGB(255, 214, 128), Enum.Material.Glass, 0.25, "Ball")
+				bLamp.CanCollide = false; bLamp.CastShadow = false
 			end
 			-- Flared brass cornice capital + glowing lantern finial capping pylon cleanly
 			local capY = killY + tH
@@ -1233,7 +1488,6 @@ local function buildWorld(seedOpt)
 			makePart(astro, "ObsCapFinial", Vector3.new(15.0, 15.0, 15.0), CFrame.new(tx, capY + 13.0, tz), Color3.fromRGB(255, 224, 136), Enum.Material.Glass, 0.25, "Ball").CanCollide = false
 			-- Swept brass arch bridging cleanly into horizontal AstroCradle collar ring!
 			local p0 = Vector3.new(tx, capY - 2.0, tz)
-			local dirXZ = Vector3.new(-sx, 0, -sz).Unit
 			local ringAttach = crownPos + dirXZ * 124.0 + Vector3.new(0, -14.0, 0)
 			local pMid = p0:Lerp(ringAttach, 0.5) + Vector3.new(0, 52.0, 0)
 			for seg = 0, 5 do
