@@ -314,6 +314,15 @@ local function tagAnim(p, tag, speed, amp, axis, pivotCF, phase)
 	CollectionService:AddTag(p, tag)
 end
 
+local function tagPulse(p, speed, amp, mode, altCol, phase)
+	p:SetAttribute("AnimSpeed", speed)
+	p:SetAttribute("AnimAmp", amp)
+	p:SetAttribute("AnimPhase", phase or 0)
+	p:SetAttribute("PulseMode", mode or "trans")
+	if altCol then p:SetAttribute("PulseAltColor", altCol) end
+	CollectionService:AddTag(p, "BaseAnimPulse")
+end
+
 -- Unified rounded dark-slate & brushed-brass pill signage (LightInfluence=0!)
 local function addRoundedPlaque(part, face, text, accentCol)
 	local sg = Instance.new("SurfaceGui", part)
@@ -381,6 +390,8 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 	bf.Name = "Base_" .. b
 	bf:SetAttribute("BaseId", b); bf:SetAttribute("OwnerUserId", 0); bf:SetAttribute("Angle", ang)
 	bf:SetAttribute("TeamColor", plotColors[b])
+	bf:SetAttribute("EvolutionStage", 1)
+	bf:SetAttribute("OwnedPadCount", 0)
 	local built = Instance.new("Folder", bf); built.Name = "BuiltProps"
 
 	-- === 1. SYMMETRIC 200x152 MAIN DECK (X[-100..100], Z[-74..78]) + BELVEDERE + NORTH APRON ===
@@ -389,13 +400,22 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 	makeNoShadowPart(bf, "SubDeck", Vector3.new(194, 4.4, 146), baseCF * CFrame.new(0, -5.8, 2), Color3.fromRGB(50, 58, 74), Enum.Material.Metal, 0, nil, true)
 	makeNoShadowPart(bf, "HullBelt", Vector3.new(201.4, 1.0, 153.4), baseCF * CFrame.new(0, -3.5, 2), BRASS, Enum.Material.Metal, 0)
 
-	-- Rear Belvedere Garden (X[-26..26], Z[78..90])
+	-- Rear Belvedere Garden (X[-26..26], Z[78..90]) + underside gusset brackets
 	makePart(bf, "BelvedereDeck", Vector3.new(52, 3.6, 12), baseCF * CFrame.new(0, -1.8, 84), Color3.fromRGB(210, 200, 180), Enum.Material.Limestone).CastShadow = true
 	makeNoShadowPart(bf, "BelvedereTrim", Vector3.new(53.0, 0.9, 12.8), baseCF * CFrame.new(0, -3.5, 84), BRASS, Enum.Material.Metal, 0)
+	for _, bx in ipairs({ -20, -7, 7, 20 }) do
+		makeNoShadowPart(bf, "BelvBracketGusset", Vector3.new(1.8, 7.6, 10.6), baseCF * CFrame.new(bx, -7.2, 81.2) * CFrame.Angles(math.rad(180), 0, 0), Color3.fromRGB(64, 68, 76), Enum.Material.Basalt, 0, "Wedge")
+		makeNoShadowPart(bf, "BelvBracketStrut", Vector3.new(1.2, 0.9, 11.4), baseCF * CFrame.new(bx, -6.2, 81.6) * CFrame.Angles(math.rad(-32), 0, 0), BRASS, Enum.Material.Metal, 0)
+	end
 
-	-- Flat North Bridge Landing Apron (X[-12..12], Z[-84..-74], top Y=0!)
+	-- Flat North Bridge Landing Apron (X[-12..12], Z[-84..-74], top Y=0!) + underside gusset brackets
 	makePart(bf, "NorthApron", Vector3.new(24, 3.6, 10), baseCF * CFrame.new(0, -1.8, -79), Color3.fromRGB(210, 200, 180), Enum.Material.Limestone).CastShadow = true
 	makeNoShadowPart(bf, "NorthApronTrim", Vector3.new(25.0, 0.9, 10.6), baseCF * CFrame.new(0, -3.5, -79), BRASS, Enum.Material.Metal, 0)
+	for _, nx in ipairs({ -8.5, 8.5 }) do
+		makeNoShadowPart(bf, "ApronBracketGusset", Vector3.new(2.0, 7.2, 8.8), baseCF * CFrame.new(nx, -7.0, -76.2) * CFrame.Angles(math.rad(180), math.rad(180), 0), Color3.fromRGB(64, 68, 76), Enum.Material.Basalt, 0, "Wedge")
+		makeNoShadowPart(bf, "ApronBracketStrut", Vector3.new(1.2, 0.9, 9.6), baseCF * CFrame.new(nx, -6.0, -76.8) * CFrame.Angles(math.rad(34), 0, 0), BRASS, Enum.Material.Metal, 0)
+	end
+	makeNoShadowPart(bf, "ApronCrossTie", Vector3.new(19.0, 1.0, 1.4), baseCF * CFrame.new(0, -5.8, -78.2), BRASS, Enum.Material.Metal, 0)
 
 	-- === 2. SCULPTED FLOATING ISLAND UNDERBELLY (~38 parts, CastShadow=false, CanCollide=false!) ===
 	for li, layer in ipairs({
@@ -421,15 +441,23 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 	}) do
 		makeNoShadowPart(bf, "MossLedge_" .. mi, Vector3.new(ml[4], ml[5], ml[6]), baseCF * CFrame.new(ml[1], ml[2], ml[3]), Color3.fromRGB(58, 118, 68), Enum.Material.Grass, 0)
 	end
-	-- 2 Underside Spinning Brass Buoyancy Turbines
+	-- 2 Underside Spinning Brass Buoyancy Turbines + radial Basalt/Brass gusset brackets
 	for _, tx in ipairs({ -68, 68 }) do
 		makeNoShadowPart(bf, "TurbineShroud", Vector3.new(6.0, 26.0, 26.0), baseCF * CFrame.new(tx, -22, 0) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(48, 56, 70), Enum.Material.Metal, 0, "Cylinder")
 		makeNoShadowPart(bf, "TurbineRim", Vector3.new(1.4, 27.6, 27.6), baseCF * CFrame.new(tx, -24.5, 0) * CFrame.Angles(0, 0, math.rad(90)), BRASS, Enum.Material.Metal, 0, "Cylinder")
+		for gi = 0, 3 do
+			local ga = gi * math.pi * 0.5 + math.pi * 0.25
+			local bCF = baseCF * CFrame.new(tx + math.cos(ga) * 11.2, -13.4, math.sin(ga) * 11.2) * CFrame.Angles(0, -ga, 0)
+			makeNoShadowPart(bf, "TurbineBracket", Vector3.new(4.8, 12.2, 2.2), bCF * CFrame.Angles(0, 0, math.rad(-22)), Color3.fromRGB(64, 68, 76), Enum.Material.Basalt, 0)
+			makeNoShadowPart(bf, "TurbineBracketTrim", Vector3.new(1.0, 12.6, 2.6), bCF * CFrame.new(2.0, 0, 0) * CFrame.Angles(0, 0, math.rad(-22)), BRASS, Enum.Material.Metal, 0)
+		end
 		local hub = makeNoShadowPart(bf, "TurbineBlade", Vector3.new(22.0, 0.9, 3.6), baseCF * CFrame.new(tx, -25.2, 0), BRASS, Enum.Material.Metal, 0)
 		tagAnim(hub, "BaseAnimSpin", 3.6, 0, "Y", hub.CFrame)
 	end
-	-- 2 Dual-Layer Cascading Waterfalls dropping 120 studs into ocean mist!
+	-- 2 Dual-Layer Cascading Waterfalls dropping 120 studs into ocean mist, grounded at Z=-70 spillway!
 	for _, wx in ipairs({ -84, 84 }) do
+		makeNoShadowPart(bf, "WaterfallSpillway", Vector3.new(10.8, 3.2, 6.2), baseCF * CFrame.new(wx, -1.6, -69.4), Color3.fromRGB(54, 62, 74), Enum.Material.Slate, 0)
+		makeNoShadowPart(bf, "WaterfallLip", Vector3.new(11.4, 0.75, 1.4), baseCF * CFrame.new(wx, -2.0, -70.6), BRASS, Enum.Material.Metal, 0)
 		local wf1 = makeNoShadowPart(bf, "WaterfallMain", Vector3.new(7.5, 120.0, 1.0), baseCF * CFrame.new(wx, -62, -70), Color3.fromRGB(118, 212, 240), Enum.Material.SmoothPlastic, 0.44)
 		makeNoShadowPart(bf, "WaterfallFoam", Vector3.new(4.2, 120.0, 1.4), baseCF * CFrame.new(wx, -62, -70.6), Color3.fromRGB(224, 248, 255), Enum.Material.SmoothPlastic, 0.62)
 		local mistPt = makeNoShadowPart(bf, "WaterfallMist", Vector3.new(6, 1, 6), baseCF * CFrame.new(wx, -hubY + killY + 2, -70), Color3.fromRGB(224, 248, 255), Enum.Material.SmoothPlastic, 1.0)
@@ -453,10 +481,44 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 		makeNoShadowPart(bf, "RunnerTrim", Vector3.new(0.6, 0.20, 134.0), baseCF * CFrame.new(rx, 0.14, -10), BRASS, Enum.Material.Metal, 0.0)
 	end
 	-- Compass rays from Spawn(0, 62) toward gem_crown_aura(0, 10)
+	-- Y hierarchy (zero Z-fighting, every layer separated by >= 0.03 studs):
+	--   Floor top = 0.00 | Carpet* = 0.05 (top 0.10) | CentralRunner = 0.12 (top 0.19)
+	--   Conduit_* = 0.16..0.22 (h=0.08) | GuideChevron* = 0.24 (h=0.12)
+	--   LaunchChevron* = 0.29 (h=0.08, +0.05 over GuideChevron & +0.10 over CentralRunner top)
+	--   VatChevron* = 0.30 (h=0.08, +0.08 over max Conduit center & +0.20 over CarpetWest top)
 	for ci = 0, 3 do
 		local gz = 34 - ci * 5.0
 		makeNoShadowPart(bf, "GuideChevronL_" .. ci, Vector3.new(3.6, 0.12, 0.7), baseCF * CFrame.new(-1.9, 0.24, gz) * CFrame.Angles(0, math.rad(28), 0), BRASS, Enum.Material.Metal, 0)
 		makeNoShadowPart(bf, "GuideChevronR_" .. ci, Vector3.new(3.6, 0.12, 0.7), baseCF * CFrame.new( 1.9, 0.24, gz) * CFrame.Angles(0, math.rad(-28), 0), BRASS, Enum.Material.Metal, 0)
+	end
+	-- Launch chevrons leading from CloneJumpPad (0, -24) toward curved North Cannon Battery (Z=-52..-62)
+	for li = 0, 2 do
+		local lz = -34 - li * 6.0
+		local cL = makeNoShadowPart(bf, "LaunchChevronL_" .. li, Vector3.new(3.0, 0.08, 0.62), baseCF * CFrame.new(-1.6, 0.29, lz) * CFrame.Angles(0, math.rad(28), 0), ZONE_COLORS.launch, Enum.Material.Neon, 0.38)
+		local cR = makeNoShadowPart(bf, "LaunchChevronR_" .. li, Vector3.new(3.0, 0.08, 0.62), baseCF * CFrame.new( 1.6, 0.29, lz) * CFrame.Angles(0, math.rad(-28), 0), ZONE_COLORS.launch, Enum.Material.Neon, 0.38)
+		tagPulse(cL, 2.2, 0.22, "trans", nil, li * 0.65)
+		tagPulse(cR, 2.2, 0.22, "trans", nil, li * 0.65)
+	end
+	for _, side in ipairs({ -1, 1 }) do
+		local forkCF = baseCF * CFrame.new(side * 12.0, 0.29, -51.0) * CFrame.Angles(0, math.rad(side * -62), 0)
+		local fL = makeNoShadowPart(bf, "LaunchForkL_" .. (side > 0 and "E" or "W"), Vector3.new(2.4, 0.08, 0.56), forkCF * CFrame.new(-1.1, 0, 0) * CFrame.Angles(0, math.rad(28), 0), ZONE_COLORS.launch, Enum.Material.Neon, 0.42)
+		local fR = makeNoShadowPart(bf, "LaunchForkR_" .. (side > 0 and "E" or "W"), Vector3.new(2.4, 0.08, 0.56), forkCF * CFrame.new( 1.1, 0, 0) * CFrame.Angles(0, math.rad(-28), 0), ZONE_COLORS.launch, Enum.Material.Neon, 0.42)
+		tagPulse(fL, 2.2, 0.22, "trans", nil, 2.0)
+		tagPulse(fR, 2.2, 0.22, "trans", nil, 2.0)
+	end
+	-- Chamber-to-Vat chevrons leading from chamber_unlock (-26, 20) toward Grand Clone Vat (-56, -24)
+	do
+		local pFrom = Vector3.new(-26, 0.30, 20)
+		local pTo = Vector3.new(-56, 0.30, -24)
+		for vi = 0, 3 do
+			local frac = 0.22 + vi * 0.18
+			local vp = pFrom:Lerp(pTo, frac)
+			local vCF = baseCF * CFrame.lookAt(vp, pTo)
+			local vL = makeNoShadowPart(bf, "VatChevronL_" .. vi, Vector3.new(2.4, 0.08, 0.52), vCF * CFrame.new(-1.1, 0, 0) * CFrame.Angles(0, math.rad(28), 0), ZONE_COLORS.chamber, Enum.Material.Neon, 0.40)
+			local vR = makeNoShadowPart(bf, "VatChevronR_" .. vi, Vector3.new(2.4, 0.08, 0.52), vCF * CFrame.new( 1.1, 0, 0) * CFrame.Angles(0, math.rad(-28), 0), ZONE_COLORS.chamber, Enum.Material.Neon, 0.40)
+			tagPulse(vL, 2.0, 0.20, "trans", nil, vi * 0.55)
+			tagPulse(vR, 2.0, 0.20, "trans", nil, vi * 0.55)
+		end
 	end
 	-- Astrolabe Spawn Compass at (0, 0, 62)
 	makeNoShadowPart(bf, "SpawnMedallionOuter", Vector3.new(0.14, 24.0, 24.0), baseCF * CFrame.new(0, 0.26, 62) * CFrame.Angles(0, 0, math.rad(90)), BRASS, Enum.Material.Metal, 0, "Cylinder")
@@ -486,7 +548,9 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 		{ Vector3.new(1.1, 3.2, 149.4), CFrame.new( 99.2, 1.6, 2) },
 	}) do
 		makeNoShadowPart(bf, "Rail", Vector3.new(rspec[1].X, 0.5, rspec[1].Z), baseCF * (rspec[2] * CFrame.new(0, 1.2, 0)), Color3.fromRGB(58, 66, 80), Enum.Material.Metal, 0, nil, true)
-		makeNoShadowPart(bf, "RailCap", Vector3.new(rspec[1].X, 0.35, rspec[1].Z), baseCF * (rspec[2] * CFrame.new(0, 1.62, 0)), BRASS, Enum.Material.Metal, 0)
+		local capW = (rspec[1].X > 2) and rspec[1].X or 1.48
+		local capD = (rspec[1].Z > 2) and rspec[1].Z or 1.48
+		makeNoShadowPart(bf, "RailCap", Vector3.new(capW, 0.52, capD), baseCF * (rspec[2] * CFrame.new(0, 1.68, 0)), BRASS, Enum.Material.Metal, 0)
 		local gSize = Vector3.new(rspec[1].X > 2 and rspec[1].X or 0.3, 2.2, rspec[1].Z > 2 and rspec[1].Z or 0.3)
 		makeNoShadowPart(bf, "RailGlass", gSize, baseCF * (rspec[2] * CFrame.new(0, -0.2, 0)), Color3.fromRGB(162, 206, 224), Enum.Material.SmoothPlastic, 0.72)
 	end
@@ -689,8 +753,13 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 		tagAnim(pt, "BaseAnimBob", 1.15, 1.1, "Y", skPiv, 0.4)
 	end
 	local bollard = makeNoShadowPart(bf, "DockBollard", Vector3.new(1.8, 3.2, 1.8), baseCF * CFrame.new(98, 1.6, 28), BRASS, Enum.Material.Metal, 0)
+	makeNoShadowPart(bf, "BollardFerruleTop", Vector3.new(0.42, 2.35, 2.35), baseCF * CFrame.new(98, 2.75, 28) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(246, 206, 98), Enum.Material.Metal, 0, "Cylinder")
+	makeNoShadowPart(bf, "BollardFerruleBot", Vector3.new(0.48, 2.45, 2.45), baseCF * CFrame.new(98, 0.35, 28) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(48, 56, 70), Enum.Material.Metal, 0, "Cylinder")
+	local dockCleat = makeNoShadowPart(bf, "DockCleat", Vector3.new(1.3, 2.2, 1.3), baseCF * CFrame.new(98, 1.1, 21.5), BRASS, Enum.Material.Metal, 0)
+	makeNoShadowPart(bf, "DockCleatFerrule", Vector3.new(0.36, 1.75, 1.75), baseCF * CFrame.new(98, 1.95, 21.5) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(246, 206, 98), Enum.Material.Metal, 0, "Cylinder")
 	makeRopeBeam(bf, bollard, Vector3.new(0, 1.0, -0.8), skHull, Vector3.new(-3.2, 1.6, -7.2))
 	makeRopeBeam(bf, bollard, Vector3.new(0, 1.0,  0.8), skHull, Vector3.new(-3.2, 1.6,  7.2))
+	makeRopeBeam(bf, bollard, Vector3.new(0, 0.9, -0.7), dockCleat, Vector3.new(0, 0.7, 0.5))
 
 	-- === 12. CENTRAL LAUNCH PAD -> T1 (0, 0, -24) ===
 	makeNoShadowPart(bf, "CloneJumpCollar", Vector3.new(11.0, 0.7, 11.0), baseCF * CFrame.new(0, 0.35, -24), Color3.fromRGB(48, 56, 70), Enum.Material.Metal, 0)
@@ -756,7 +825,7 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 	makeNoShadowPart(bf, "BridgeRunner", Vector3.new(7.0, 0.14, bLen - 4), brCF * CFrame.new(0, 0.08, 0), Color3.fromRGB(58, 66, 80), Enum.Material.Slate, 0)
 	for _, rxOff in ipairs({ -10.4, 10.4 }) do
 		makeNoShadowPart(bf, "BridgeRail", Vector3.new(1.1, 2.2, bLen), brCF * CFrame.new(rxOff, 1.1, 0), Color3.fromRGB(54, 62, 76), Enum.Material.Metal, 0)
-		makeNoShadowPart(bf, "BridgeRailCap", Vector3.new(1.35, 0.4, bLen), brCF * CFrame.new(rxOff, 2.3, 0), BRASS, Enum.Material.Metal, 0)
+		makeNoShadowPart(bf, "BridgeRailCap", Vector3.new(1.62, 0.54, bLen), brCF * CFrame.new(rxOff, 2.36, 0), BRASS, Enum.Material.Metal, 0)
 	end
 	local numSpans = 4
 	for si = 1, numSpans - 1 do
@@ -775,11 +844,60 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 		makeNoShadowPart(bf, "ViaductFoam", Vector3.new(0.35, 24, 24), CFrame.new(pt.X, killY + 0.08, pt.Z) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(224, 246, 255), Enum.Material.SmoothPlastic, 0.65, "Cylinder")
 	end
 	local gateCF = CFrame.lookAt(bEnd, Vector3.new(0, t1Y, 0))
+	local gatePilL, gatePilR
 	for _, gx in ipairs({ -10.5, 10.5 }) do
-		makeNoShadowPart(bf, "T1GatePillar", Vector3.new(3.2, 16.0, 3.2), gateCF * CFrame.new(gx, 8.0, 0), Color3.fromRGB(186, 178, 162), Enum.Material.Limestone, 0)
+		local gp = makeNoShadowPart(bf, "T1GatePillar", Vector3.new(3.2, 16.0, 3.2), gateCF * CFrame.new(gx, 8.0, 0), Color3.fromRGB(186, 178, 162), Enum.Material.Limestone, 0)
+		makeNoShadowPart(bf, "T1GateFerrule", Vector3.new(3.7, 0.65, 3.7), gateCF * CFrame.new(gx, 13.8, 0), BRASS, Enum.Material.Metal, 0)
+		makeNoShadowPart(bf, "T1GateFinial", Vector3.new(1.5, 1.8, 1.5), gateCF * CFrame.new(gx, 19.3, 0), BRASS, Enum.Material.Metal, 0)
+		if gx < 0 then gatePilL = gp else gatePilR = gp end
 	end
 	makeNoShadowPart(bf, "T1GateLintel", Vector3.new(25.0, 3.2, 4.0), gateCF * CFrame.new(0, 16.5, 0), Color3.fromRGB(214, 204, 186), Enum.Material.Limestone, 0)
 	makeNoShadowPart(bf, "T1GateTrim", Vector3.new(25.8, 0.7, 4.4), gateCF * CFrame.new(0, 18.2, 0), BRASS, Enum.Material.Metal, 0)
+	if gatePilL and gatePilR then
+		makeRopeBeam(bf, gatePilL, Vector3.new(1.4, 5.8, 1.8), gatePilR, Vector3.new(-1.4, 5.8, 1.8))
+		makeRopeBeam(bf, gatePilL, Vector3.new(1.4, 5.8, -1.8), gatePilR, Vector3.new(-1.4, 5.8, -1.8))
+	end
+
+	-- === 14b. 4-STAGE BASE EVOLUTION FIXTURES (dormant in Stage 1, ZERO extra PointLights!) ===
+	local evoFolder = Instance.new("Folder", bf); evoFolder.Name = "BaseEvolutionStages"
+	local GOLD_SOV = Color3.fromRGB(255, 214, 86)
+	local GEM_VIOLET = Color3.fromRGB(190, 128, 255)
+	-- Stage 2 (3-14 owned pads): Wing-entry brass lantern finials & foundry marker pennants
+	for _, wl in ipairs({
+		{ name = "Stage2_Lantern_West",  pos = Vector3.new(-10.2, 3.2,  20), col = ZONE_COLORS.chamber },
+		{ name = "Stage2_Lantern_East",  pos = Vector3.new( 10.2, 3.2,  10), col = ZONE_COLORS.armory },
+		{ name = "Stage2_Lantern_North", pos = Vector3.new( -8.8, 3.2, -36), col = ZONE_COLORS.launch },
+		{ name = "Stage2_Lantern_SE",    pos = Vector3.new( 10.2, 3.2,  42), col = ZONE_COLORS.utility },
+	}) do
+		makeNoShadowPart(evoFolder, wl.name .. "_Post", Vector3.new(0.85, 5.2, 0.85), baseCF * CFrame.new(wl.pos.X, 2.6, wl.pos.Z), Color3.fromRGB(52, 58, 70), Enum.Material.Metal, 1.0)
+		makeNoShadowPart(evoFolder, wl.name .. "_Cap", Vector3.new(1.5, 0.45, 1.5), baseCF * CFrame.new(wl.pos.X, 5.3, wl.pos.Z), BRASS, Enum.Material.Metal, 1.0)
+		makeNoShadowPart(evoFolder, wl.name .. "_Lens", Vector3.new(1.05, 1.25, 1.05), baseCF * CFrame.new(wl.pos.X, 4.4, wl.pos.Z), wl.col, Enum.Material.Neon, 1.0)
+	end
+	for _, cx in ipairs({ -94, 94 }) do
+		makeNoShadowPart(evoFolder, "Stage2_Pennant_" .. (cx < 0 and "W" or "E"), Vector3.new(0.28, 4.8, 2.2), baseCF * CFrame.new(cx, 13.8, -68 + 3.2), ZONE_COLORS.chamber, Enum.Material.Fabric, 1.0)
+	end
+	-- Stage 3 (15-28 owned pads): Industrial cornice accents, turbine brass energy rings & secondary banner trim
+	for _, sx in ipairs({ -1, 1 }) do
+		makeNoShadowPart(evoFolder, "Stage3_Cornice_" .. (sx < 0 and "W" or "E"), Vector3.new(1.4, 0.85, 146.0), baseCF * CFrame.new(sx * 100.6, -1.6, 2), Color3.fromRGB(196, 122, 68), Enum.Material.Metal, 1.0)
+		makeNoShadowPart(evoFolder, "Stage3_TurbineRing_" .. (sx < 0 and "W" or "E"), Vector3.new(0.85, 29.2, 29.2), baseCF * CFrame.new(sx * 68, -22.6, 0) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(72, 224, 196), Enum.Material.Neon, 1.0, "Cylinder")
+	end
+	for _, cx in ipairs({ -94, 94 }) do
+		for _, cz in ipairs({ -68, 72 }) do
+			makeNoShadowPart(evoFolder, "Stage3_BannerTrim", Vector3.new(0.32, 0.65, 3.2), baseCF * CFrame.new(cx, 8.2, cz + ((cz > 0) and 2.4 or -2.4)), GOLD_SOV, Enum.Material.Neon, 1.0)
+		end
+	end
+	-- Stage 4 (29-34 owned pads): Ascended citadel crown crest spires, royal violet/gold perimeter trim & vat halo ring
+	for _, sx in ipairs({ -1, 1 }) do
+		local tagSide = (sx < 0) and "W" or "E"
+		makeNoShadowPart(evoFolder, "Stage4_CrownSpire_" .. tagSide, Vector3.new(1.4, 10.5, 1.4), baseCF * CFrame.new(sx * 16.5, 31.2, 10), GOLD_SOV, Enum.Material.Neon, 1.0)
+		makeNoShadowPart(evoFolder, "Stage4_CrownFinial_" .. tagSide, Vector3.new(2.2, 2.2, 2.2), baseCF * CFrame.new(sx * 16.5, 37.2, 10), GEM_VIOLET, Enum.Material.Neon, 1.0, "Sphere")
+		makeNoShadowPart(evoFolder, "Stage4_RoyalTrimSide_" .. tagSide, Vector3.new(0.65, 0.48, 152.6), baseCF * CFrame.new(sx * 100.8, 0.14, 2), GEM_VIOLET, Enum.Material.Neon, 1.0)
+	end
+	for _, sz in ipairs({ -74.6, 78.6 }) do
+		makeNoShadowPart(evoFolder, "Stage4_RoyalTrimEnd", Vector3.new(202.2, 0.48, 0.65), baseCF * CFrame.new(0, 0.14, sz), GOLD_SOV, Enum.Material.Neon, 1.0)
+	end
+	makeNoShadowPart(evoFolder, "Stage4_VatAuraRing", Vector3.new(0.65, 14.8, 14.8), vatPos * CFrame.new(0, 1.8, 0) * CFrame.Angles(0, 0, math.rad(90)), GEM_VIOLET, Enum.Material.Neon, 1.0, "Cylinder")
+	makeNoShadowPart(evoFolder, "Stage4_VatCrownRing", Vector3.new(0.65, 14.2, 14.2), vatPos * CFrame.new(0, 17.8, 0) * CFrame.Angles(0, 0, math.rad(90)), GOLD_SOV, Enum.Material.Neon, 1.0, "Cylinder")
 
 	-- Express Pad on bridge + ReturnPad flush at (0, 0.25, -79) inside flat 24x10 North Apron!
 	local exprPad = makeNoShadowPart(bf, "ExpressPad", Vector3.new(7.4, 0.5, 7.4), brCF * CFrame.new(0, 0.25, bLen * 0.43), Color3.fromRGB(82, 224, 212), Enum.Material.Neon, 0.30)

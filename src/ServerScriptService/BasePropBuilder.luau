@@ -655,6 +655,71 @@ function BasePropBuilder.applyReactiveLandmarks(baseFolder: Instance, st: any)
 			end
 		end
 	end
+
+	-- 5. 4-Stage Base Evolution (Stage 1: 0-2, Stage 2: 3-14, Stage 3: 15-28, Stage 4: 29-34)
+	local ownedCount = 0
+	for _, isOwned in pairs(owned) do
+		if isOwned == true then ownedCount += 1 end
+	end
+	local stage = 1
+	if ownedCount >= 29 then
+		stage = 4
+	elseif ownedCount >= 15 then
+		stage = 3
+	elseif ownedCount >= 3 then
+		stage = 2
+	end
+	baseFolder:SetAttribute("OwnedPadCount", ownedCount)
+	baseFolder:SetAttribute("EvolutionStage", stage)
+
+	local evoFolder = baseFolder:FindFirstChild("BaseEvolutionStages")
+	if evoFolder then
+		for _, part in ipairs(evoFolder:GetChildren()) do
+			if part:IsA("BasePart") then
+				local pName = part.Name
+				if pName:match("^Stage2_") then
+					local on = (stage >= 2)
+					if pName:match("_Lens$") then
+						part.Transparency = on and 0.08 or 1.0
+					else
+						part.Transparency = on and 0.0 or 1.0
+					end
+				elseif pName:match("^Stage3_") then
+					local on = (stage >= 3)
+					if pName:match("^Stage3_TurbineRing_") then
+						part.Transparency = on and 0.14 or 1.0
+					elseif pName == "Stage3_BannerTrim" then
+						part.Transparency = on and 0.10 or 1.0
+					else
+						part.Transparency = on and 0.0 or 1.0
+					end
+				elseif pName:match("^Stage4_") then
+					local on = (stage >= 4)
+					if pName:match("^Stage4_RoyalTrim") then
+						part.Transparency = on and 0.12 or 1.0
+					else
+						part.Transparency = on and 0.06 or 1.0
+					end
+				end
+			end
+		end
+	end
+
+	-- Harmonize Grand Clone Vat brass rings at Stage 4 Ascended Sky-Citadel (violet/gold -> brass below Stage 4)
+	local GEM_VIOLET = Color3.fromRGB(190, 128, 255)
+	local vatIdx = 0
+	for _, ch in ipairs(baseFolder:GetChildren()) do
+		if ch.Name == "VatRing" and ch:IsA("BasePart") then
+			vatIdx += 1
+			if stage >= 4 then
+				ch.Material = Enum.Material.Neon
+				ch.Color = (vatIdx % 2 == 1) and GOLD or GEM_VIOLET
+			else
+				ch.Material = Enum.Material.Metal
+				ch.Color = BRASS
+			end
+		end
+	end
 end
 
 function BasePropBuilder.resetReactiveLandmarks(baseFolder: Instance)
