@@ -1,53 +1,69 @@
-# Apex Clone Tycoon — Central 5-Tier Sky-Tower Director Decision Brief (Round 8)
+# World Tower — Architectural Concept Guide (Round 5 Polish)
 
-All three concept directions share identical canonical gameplay footprints (`SCALE = 0.01`, `SEA_Z = 0.02`, Harbor Ring `R = 2.38, Z = 0.24`, Tiers `T1–T5`, Summit Crown `Z = 7.76`). Round 8 removes flat geometry foam collars in favor of a subtle procedural shore-foam band in the ocean shader, tunes lighting exposure and Filmic saturation across all three options, replaces diagonal sky-bridge ramps in Option B with level railed bridges, adds docking railings/bollards/gangways to Option C, and upgrades `options_comparison_sheet.jpg` to a `1×3` side-by-side Hero strip.
+Three genuinely distinct, open-air, outward-expanding Blender Python concept massing scripts (no shared massing rig across A/B/C), compatible with both Blender 3.4.1 and 5.x, verified headlessly with Cycles CPU + OpenCV NL-means denoising.
 
-## 1. Director Decision Matrix
-
-| Criterion | **Option A — Sunlit Solarpunk Citadel** (`option_a.py`) | **Option B — Twilight Verdigris Art-Deco Spire** (`option_b.py`) | **Option C — Sunset Terracotta Sky-Pagoda** (`option_c.py`) |
-| :--- | :--- | :--- | :--- |
-| **Architectural Fantasy** | Bright Mediterranean marble amphitheater, conservatory glass core, hanging gardens & brass armillary dome | Monumental charcoal-basalt & verdigris Art-Deco ziggurat with glowing deep-amber vertical light ribs | Imperial crimson-lacquer & jade-eave sky-pagoda harbouring cantilevered airship docks at sunset |
-| **5-Tier Readability & Sightlines** | **High** — Open colonnades and irregular dark-emerald shrubs separate T1–T5; deep terracotta awnings accent T2–T4 ledges | **Very High** — Crisp stepped octagonal decks and flush vermilion-amber ribs create clear floor-by-floor cadence | **High** — Upturned jade eaves frame each tier cleanly; T4 airship piers give immediate mid-tower landmarking |
-| **Signature Landmark / Hook** | Golden-domed T5 rotunda crowned by thickened brass armillary & solar orb | Sunburst tiara crown atop a stepped T5 skyscraper pyramid with dark-glass mullioned slits | **Twin tethered stylized airships** moored on East/West cantilevered timber-and-copper piers at T4 |
-| **Traversal Feel** | Sunlit harbour promenade + arched viaducts; welcoming resort-city flow | Level, horizontal railed bronze sky-bridges with stepped brackets linking T2 & T4 to corner skyscrapers | Adventure-hub energy with curved Torii arrival, railed airship piers with bollards & braced gangways, and warm paper lanterns |
-| **Asset Weight (Blender)** | `662` objs / `33,955` verts / `35,442` faces | **Lightest**: `726` objs / `16,228` verts / `14,699` faces | **Heaviest**: `888` objs / `35,454` verts / `31,587` faces |
-| **Best Fit / Use Case** | Bright, family-friendly daylight tycoon/builder tone where greenery & marble clarity drive retention | Sleek, high-contrast prestige/progression tone with the lowest vertex count for mobile LOD scaling | **High-hook adventure/social hub** where players immediately remember the airships and lantern-lit skyline |
-| **Key Trade-offs** | Lower emissive drama in daylight; irregular faceted shrubs still require instancing work for mobile | Dark basalt surfaces can lose shadow separation on dim displays; sky-bridge decks are straight/utilitarian | Highest object count (`888` parts) requires static mesh merging/batching (lanterns, columns, pier rails) for Roblox/mobile perf |
-
-## 2. Stage 2 Selection Callout
-
-- **Choose Option C (`option_c.py`) for maximum store-page hook and memorability.** The twin T4 airships with nearly horizontal nose tethers (`dz = 0.02–0.06`), railed docking piers, dressed corner pagodas, Torii arrival, and warm orange paper lanterns (`emission = 1.25`) give the strongest silhouette identity. Budget a Stage 2 mesh-merge pass to combine the `88` lanterns and `32` corner columns into shared static chunks.
-- **Choose Option B (`option_b.py`) if runtime vertex budget and modular kitbashing are top priorities.** At `16,228` verts (`~54%` fewer than A/C) with repeatable Art-Deco vertical ribs, chamfered verdigris pilasters, T3/T4 rooftop skylights/vents, and level railed sky-bridges, it adapts cleanly across tycoon upgrade tiers and day/dusk lighting swaps.
-- **Choose Option A (`option_a.py`) if a bright, optimistic daylight palette best fits your audience.** Lowered sun/fill exposure (`2.65` / `0.52`), deeper terracotta awnings `(0.62, 0.20, 0.10)`, and irregular dark-emerald shrub clusters eliminate prior blowout and pastel golf-ball silhouettes.
-
-## 3. Honest Limitations & Technical Notes
-
-- **Web-preview JPEG cap (`<= 35,840 B`)**: All deliverables are compressed as progressive `4:2:0` JPEGs for MCP transport. Single-view renders retain `q = 85–92`, whereas the `1×3` comparison strip packs three detailed hero panels into the same `35 KB` cap and lands at `q = 69` (still much cleaner than Round 7's `3×3` matrix at `q = 56`, though softer than full `896×504` PNG renders).
-- **Cycles CPU denoising**: `OPENIMAGEDENOISE` is unavailable in this VM's Blender 3.4.1 build. Renders use OpenCV `fastNlMeansDenoisingColored(h=5.2, hColor=4.8, 7, 21)`, leaving slight residual grain in shadowed recesses and soft blurring on thin mullions.
-- **Overview glare**: A soft upper-left ocean sun reflection remains visible from the elevated overview angle across all three options.
-- **Mobile/Roblox batching**: Option C (`888` objects) and Option B (`726` objects) are unmerged concept-art assemblies and must be batched/instanced before production import.
+- **Comparison Sheet:** `options_comparison_sheet.jpg` (`2944×1850`, `3×3` labeled grid: `HERO`, `OVERVIEW`, `PLAYER EYE` across Options A/B/C, JPEG `q=90`, `subsampling=0`)
+- **Per-Option Renders (`960×540`, `16:9`):**
+  - `option_a_hero.jpg` (76 spp), `option_a_player_eye.jpg` (76 spp), `option_a_overview.jpg` (76 spp)
+  - `option_b_hero.jpg` (76 spp), `option_b_player_eye.jpg` (76 spp), `option_b_overview.jpg` (76 spp)
+  - `option_c_hero.jpg` (76 spp), `option_c_player_eye.jpg` (76 spp), `option_c_overview.jpg` (76 spp)
 
 ---
 
-## Appendix: Verified Round 8 QA Stats & Deliverables
+## Grounded World Specs Preserved (`GameConfig.luau` / `WorldGenerator.server.luau`, `SCALE = 0.01`)
 
-| Option | Objects | Verts | Faces | `min_z` | `max_z` | `bad_z` | Obs Z | Crown Anchored | Gap | Foam Collars | Wave Nodes |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | :---: |
-| **A** | 662 | 33,955 | 35,442 | 0.020 | 9.16 | `0` | 5.45 | `True` | `0.000` | `0` | `False` |
-| **B** | 726 | 16,228 | 14,699 | 0.020 | 9.18 | `0` | 6.05 | `True` | `0.000` | `0` | `False` |
-| **C** | 888 | 35,454 | 31,587 | 0.020 | 8.51 | `0` | 5.30 | `True` | `0.000` | `0` | `False` |
+| Element | Height / Center | Footprint / Size | Palette Token |
+| :--- | :--- | :--- | :--- |
+| Ocean / Kill floor | `Z = 0.02` | Circular disc `R = 140 m` (64 radial segments) | Procedural multi-scale noise + radial harbor foam + soft sky horizon fade |
+| Harbor Promenade Ring | `Z = 0.24` | `R = 2.38`, width `0.18` | Option-specific stone / steel / cedar + West (`-X`) causeway + 4 radial corner tower spokes + `0.055 m` scale figure |
+| **T1 — Sunlit Basin** | `Z = 0.24` | `6×6` (`2.88 m`, half `1.44`) | `RGB(224, 194, 146)` |
+| **T2 — Azure Aqueducts** | `Z = 0.84` | `7×7` (`3.36 m`, half `1.68`) | `RGB(82, 198, 224)` |
+| **T3 — Clockwork Belfry** | `Z = 1.52` | `8×8` (`3.84 m`, half `1.92`) | `RGB(172, 168, 214)` |
+| **T4 — Aether Shipyard** | `Z = 2.56` | `9×9` (`4.32 m`, half `2.16`) | `RGB(242, 142, 72)` |
+| **T5 — Sun-Astrolabe** | `Z = 4.04` | `9×9` (`4.32 m`, half `2.16`) | `RGB(255, 216, 78)` |
+| **Sun-Astrolabe Crown** | `(0, 0, 7.76)` | `AstroCradle R=1.24`, `AstroOuter R=1.28`, `AstroMeridian R=1.02`, `AstroInner R=0.76` (Option C scaled `1.12×` to fill apex) | Unique cradle per option |
 
-*Option C checks: `0` open eave boundary edges; `88/88` corded barrel lanterns; mooring mast top `Z = 4.140`, West nose `Z = 4.160` (`dz = 0.020`), East nose `Z = 4.200` (`dz = 0.060`).*
+---
 
-| Deliverable | Dimensions | Bytes | JPEG Quality | View |
-| :--- | :---: | ---: | ---: | :--- |
-| `option_a_hero.jpg` | 800×450 | 34,178 | 92 | Elevated establishing (`32mm`) |
-| `option_a_player_eye.jpg` | 800×450 | 34,266 | 90 | Grounded West-dock (`24mm`) |
-| `option_a_overview.jpg` | 800×450 | 35,789 | 92 | Opposite 3/4 overview (`30mm`) |
-| `option_b_hero.jpg` | 800×450 | 35,640 | 90 | Elevated establishing (`32mm`) |
-| `option_b_player_eye.jpg` | 800×450 | 34,561 | 85 | Grounded West-dock (`24mm`) |
-| `option_b_overview.jpg` | 800×450 | 35,710 | 90 | Opposite 3/4 overview (`30mm`) |
-| `option_c_hero.jpg` | 800×450 | 33,771 | 89 | Elevated establishing (`32mm`) |
-| `option_c_player_eye.jpg` | 800×450 | 35,365 | 85 | Grounded West-dock (`24mm`) |
-| `option_c_overview.jpg` | 800×450 | 33,846 | 89 | Opposite 3/4 overview (`30mm`) |
-| `options_comparison_sheet.jpg` | 800×450 | 35,359 | 69 | `1×3` side-by-side Hero strip (`A \| B \| C`) |
+## Side-by-Side Comparison
+
+| Attribute | Option A — Sunlit Aqueduct Sky-Citadel | Option B — Brass Orrery Lattice | Option C — Aether Shipyard & Shoji Sanctum |
+| :--- | :--- | :--- | :--- |
+| **Script** | `option_a.py` | `option_b.py` | `option_c.py` |
+| **Macro Typology** | Flared curved Roman/Mediterranean limestone viaducts seated on stepped stone corbels | Slate-indigo & brushed-brass cantilever trusses with chamfered gusset collars | Stepped cedar & vermilion-lacquer pagoda sky-dock wings on footed angled timber piers |
+| **Vertical Circulation** | Curved stone aqueduct staircases with step risers, baluster posts, marble coping rails & T4→T5 landing cap | Smooth **112-segment** twin external double-helix spiral ramp ribbons with brass mounting collars | Sweeping arched **vermilion torii sky-bridges** connecting exact tier edges |
+| **Corner Observatories** | 4 stepped travertine & turquoise-domed rotundas (`3.55, 3.85, 4.10, 4.65 m`) on `0.34 m` radial stone spokes | 4 faceted octagonal brass-and-glass turrets (`3.40, 3.95, 4.55, 4.85 m`) on `0.30 m` railed radial spokes | 4 varied-height stacked pagoda beacon lanterns (`3.50, 3.80, 4.25, 4.90 m`) on `0.34 m` radial spokes |
+| **Crown Cradle (`Z = 7.76`)** | 3-rib tripartite arch cradle (`62°+120°k`) with enriched mid-collar (gold fillets, arched struts, 6 pearl-orb finials) | Thickened dual-gimbal A-frame truss with X-braces & brass gusset hubs | Twin-crescent vermilion-and-gold cradle with **6 gold clamping collars**, stepped vermilion rafter brackets & **hanging warm lanterns** + `1.12×` astrolabe |
+| **Hero Signature Props** | Cyan water channels, vertical cascades, draped sails, cleared West gateway arch | Chamfered **brass anchor clevis brackets** on all guy-cables, beveled strut collars, toothed open gear rings | **2 sculpted sky-airships** clearly flanking open sky (`114°, r=3.92 m` & `-68°, r=3.76 m`) + raised Moon-Gate lintel on stone pilasters |
+
+---
+
+## Headless Blender Verification Metrics (Round 5)
+
+| Option | Objects | Vertices | Faces | Bounding Box Min (m) | Bounding Box Max (m) | Outward Expanding | Sky-Well Intruders (`R<0.45, Z∈[0.60,6.20]`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Option A** | 437 | 31,032 | 27,738 | `[-4.16, -2.888, -0.01]` | `[2.888, 2.888, 8.793]` | `true` (`2.88→3.36→3.84→4.32→4.32`) | `0` (`[]`) |
+| **Option B** | 277 | 41,364 | 38,290 | `[-4.16, -2.852, -0.117]` | `[2.888, 2.854, 8.772]` | `true` (`2.88→3.36→3.84→4.32→4.32`) | `0` (`[]`) |
+| **Option C** | 280 | 26,636 | 23,069 | `[-4.16, -4.608, -0.068]` | `[2.92, 4.778, 8.903]` | `true` (`2.88→3.36→3.84→4.32→4.32`) | `0` (`[]`) |
+
+---
+
+## Rendering & Post-Processing Pipeline
+
+- **Engine:** Cycles CPU (`use_denoising = False` for Blender 3.4.1 compatibility), `use_adaptive_sampling = True`, `adaptive_threshold = 0.025`, `sample_clamp_direct = 8.0`, `sample_clamp_indirect = 3.5`, `max_bounces = 6`.
+- **Samples & Post-Denoise:**
+  - `hero` / `overview`: `76 spp` + `cv2.fastNlMeansDenoisingColored(img, None, h=5.5, hColor=5.5, templateWindowSize=7, searchWindowSize=21)` + unsharp mask (`0.25`).
+  - `player_eye`: `76 spp` + `cv2.fastNlMeansDenoisingColored(img, None, h=7.5, hColor=7.5, templateWindowSize=7, searchWindowSize=21)` + unsharp mask (`0.25`).
+- **Player-Eye Cameras (pulled back along West causeway for open sky & clean framing):**
+  - Option A: `(-4.00, 0.02, 0.55)` → `(0.4, 0.0, 2.95)` (`18 mm`)
+  - Option B: `(-4.02, -0.02, 0.54)` → `(0.4, 0.0, 2.95)` (`18 mm`)
+  - Option C: `(-4.02, 0.0, 0.54)` → `(0.4, 0.0, 2.95)` (`18 mm`)
+
+---
+
+## Round 5 Polish Fixes Completed
+
+1. **Option C (Sole Blocking Defect Eliminated):** Replaced dangling outer vertical timber piers (`idx > 0`) with paired angled timber struts solidly seated at **both** ends — bottom tips embedded inside lower ring beams on square granite footing pads (`Timber_Footing_Pads`), top tips flush inside upper deck beams (**zero floating/dangling struts**); anchored `SkyDockBrace_*` struts solidly onto T3 & T4 ring beams; raised `MoonGate_Lintel` onto two flanking stone side pilasters & corbel brackets for a crisp keystone shadow reveal; repositioned both docked airships (`114°, r=3.92 m` & `-68°, r=3.76 m`) into clear open sky flanking the hero view and clear of the West arch sightline.
+2. **Option A:** Rotated the 3 crown ribs from `30°+120°k` to `62°+120°k` so none creates a vertical spine behind the glowing astrolabe sun core in `hero`; added `Landing_T4_T5_Platform` + `Landing_T4_T5_ParapetCap` where `Ramp_T4_T5` meets T5's parapet; cleared the upper-left arch intrados terracotta sail patch in `player_eye`.
+3. **Option B:** Pulled `Cam_PlayerEye` back to `(-4.02, -0.02, 0.54)` so foreground brass-edged brackets frame cleanly instead of slicing across frame edges; neutralized `FillBounce` to crisp cool-white `(0.88, 0.91, 0.98)` (`135 W`) and tuned `brass_brushed` to reduce olive/green bounce under the spiral ramp.
+4. **Shared (All 3 Options):** Bumped `hero` & `overview` to `76 spp`, switched to gentler NL-means (`h=5.5` hero/overview, `h=7.5` player_eye) + `0.25` unsharp mask, pulled all `player_eye` cameras back along the West causeway deck, added a subtle `0.055 m` minimalist Roblox player-scale figure (`Scale_Figure`) on the West causeway deck, and rebuilt `options_comparison_sheet.jpg`.
