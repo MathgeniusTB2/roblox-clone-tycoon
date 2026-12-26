@@ -12,6 +12,7 @@ __pycache__/
 *.next.rbxlx
 *.rbxl.lock
 *.rbxlx.lock
+sourcemap.json
 
 # Compiled local tool binaries
 tools/maze_agent_eval

@@ -5,7 +5,9 @@ Read `HANDOFF.md` before starting work. Keep coordinator context small: delegate
 ## Source of Truth & Build
 - **Edit only under `src/` and `tools/`** (plus `assets/` scripts when regenerating meshes). Never edit scripts directly inside Roblox Studio.
 - **Rojo version:** `7.8.1` (`default.project.json`).
-- **Build command:**
+- **Fast local Studio loop (preferred):** Run `rojo serve` and connect the Rojo Studio plugin once so edits under `src/` hot-sync in <1s without closing/reopening Studio.
+- **Offline fast check (milliseconds):** Run `bash tools/check_luau.sh` (runs `rojo sourcemap`, `luau-lsp analyze`, `lune run tools/lune_tests.luau`, `validate_blocks.py`, and `rojo build`).
+- **Build command (snapshots / CI / commits):**
   ```bash
   timeout 30 rojo build -o ApexCloneTycoon.next.rbxl
   ```
