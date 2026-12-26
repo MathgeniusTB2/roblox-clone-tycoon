@@ -1,17 +1,9 @@
 #!/usr/bin/env python3
-"""
-Deterministic economy & progression simulator for Apex Clone Tycoon.
+"""Deterministic economy & progression simulator for Apex Clone Tycoon.
 
-Compares:
-  1. `current`    - verbatim baseline from GameConfig audit (34 pads)
-  2. `redesigned` - balanced Gem curve, smoothed Ascension shard curve,
-                    cleaned 32-pad tech tree (no dead magnet nodes; Apex gated
-                    on launcher_t5), and kinetic-gated passive income caps.
-
-Pure Python 3 stdlib only. Zero external dependencies.
-Usage:
-    python3 tools/design/economy_sim.py
-    python3 tools/design/economy_sim.py --json
+Compares CURRENT (live GameConfig.luau baseline) vs PROPOSED redesigned economy
+across 4 active archetypes plus an AFK interest probe over 3 Ascensions.
+Pure Python 3 stdlib only.
 """
 
 from __future__ import annotations
@@ -19,8 +11,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import random
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 
@@ -32,12 +24,13 @@ from typing import Dict, List, Optional, Tuple
 class PadDef:
     pad_id: str
     branch: str
-    currency: str  # "cash" or "gems"
-    cost: float
-    req_all: Tuple[str, ...] = ()
+    cash_cost: float
+    gem_cost: float = 0.0
     req_any: Tuple[str, ...] = ()
-    tier_hint: int = 1
-    note: str = ""
+    effect: str = ""
+    # Archetype preference weights (higher = bought earlier when affordable)
+    tags: Tuple[str, ...] = ()
+    req: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -45,408 +38,348 @@ class EconomyConfig:
     name: str
     room_clear_cash: Tuple[float, ...]
     room_clear_gems: Tuple[float, ...]
-    first_clear_cash_mult: float
-    first_clear_gem_mult: float
+    first_clear_mult: float
     clone_clear_mult: float
     clone_gem_mult: float
     room_clear_cd_player: float
     room_clear_cd_clone: float
     combo_step: float
     combo_cap: float
-    combo_window: float
     streak_per_grab: float
-    streak_tier_bonus: float
-    streak_boss_drop_heat_per_tier: float
+    streak_tier_bonus: Tuple[float, ...]
     streak_cap: float
-    streak_bank_factor: float
-    streak_early_bank_factor: float  # applied when max_tier() <= 2
-    streak_min_gem_heat: float
+    bank_efficiency: float
+    death_streak_loss: float
     tier_mastery_cash_mult: float
     tier_mastery_gem_mult: float
     ascend_min_lifetime: float
-    ascend_min_player_clears: int
-    ascend_min_tier_first: int
-    shard_exponent: float
     shard_mult: float
-    vault_tube_rates: Dict[str, float]
-    vault_interest_rate_per_min: float
-    vault_interest_cap_min: float
-    vault_interest_cap_mult: float
-    kinetic_window_sec: float  # 0.0 disables kinetic decay (baseline)
-    idle_passive_mult: float   # passive rate multiplier when idle beyond window
-    core_surge_interval: float
-    storm_interval: float
-    storm_duration: float
+    interest_rate_per_min: float
+    interest_cap_per_min: Optional[float]  # None = uncapped (used when tier_mult is None)
+    interest_requires_kinetic: bool
+    kinetic_window_sec: float
     pads: Tuple[PadDef, ...]
+    interest_cap_tier_mult: Optional[float] = None  # Fraction of ROOM_CLEAR_CASH[tier] * shard_mult per min
+    ascend_shard_exp: float = 0.5  # Exponent for shard curve: floor((lifetime / min_life) ** exp)
+    rooms_per_tier: Tuple[int, ...] = (6, 7, 7, 7, 6)
+    shift_interval_sec: float = 600.0
+    storm_interval_sec: float = 135.0
+    storm_duration_sec: float = 70.0
+    surge_interval_sec: float = 150.0
+    player_clear_cd_floor: float = 6.0
 
 
 @dataclass(frozen=True)
-class PlaystyleProfile:
+class ArchetypeProfile:
     name: str
     description: str
+    # Base player clear speed multiplier (higher = faster clear)
+    player_skill: float
+    # Target heat before banking (0.0 .. 4.0)
+    target_heat: float
+    # Probability of Abyss fall per player clear attempt when pushing heat
+    base_fall_prob: float
+    # Relative priority weights for branch tags
     branch_weights: Dict[str, float]
-    preferred_spec: str
-    # Base player manual clear frequency multiplier (1.0 = normal active play)
-    manual_clear_rate: float
-    # Base average combo multiplier fraction of cap reached
-    combo_utilization: float
-    # Heat threshold at which player banks streak vs pushing higher
-    bank_heat_threshold: float
-    # Probability per minute of an abyss death while carrying unbanked heat
-    abyss_death_prob_per_min: float
-    # Quest completion rate multiplier
-    quest_rate: float
-    # Core Surge participation share (damage %)
-    surge_participation: float
-    # Whether the playstyle actively chases Storm bonuses
-    storm_opportunism: float
-    # Passive-only flag (determines manual actions / branch purchase behavior only;
-    # Ascension eligibility is enforced purely by EconomyConfig mechanics)
-    is_passive_only: bool = False
+    # How often player actively runs (1.0 = active, 0.0 = AFK at Hub)
+    active_ratio: float = 1.0
+    # Whether this is a passive AFK interest exploit probe
+    is_afk_probe: bool = False
+    # If True and is_afk_probe is True, clone swarm keeps running while parked AFK
+    afk_keep_clones: bool = False
 
 
 # ---------------------------------------------------------------------------
-# Baseline (Current) Economy — verbatim audit constants (34 pads)
+# CURRENT vs PROPOSED configurations
 # ---------------------------------------------------------------------------
 
-CURRENT_PADS: Tuple[PadDef, ...] = (
-    # Branch 1: Clones (14 pads)
-    PadDef("chamber_unlock", "clones", "cash", 0, (), (), 1),
-    PadDef("chamber_cap_1", "clones", "cash", 180, ("chamber_unlock",), (), 1),
-    PadDef("chamber_rate_1", "clones", "cash", 650, ("chamber_cap_1",), (), 1),
-    PadDef("chamber_tier_dash", "clones", "cash", 950, ("chamber_cap_1",), (), 2),
-    PadDef("chamber_echo_link", "clones", "cash", 2400, ("chamber_rate_1",), (), 2),
-    PadDef("chamber_life_1", "clones", "cash", 2100, ("chamber_rate_1",), (), 2),
-    PadDef("chamber_magnet_1", "clones", "cash", 3200, ("chamber_life_1",), (), 2, "dead magnet node"),
-    PadDef("chamber_tier_leap", "clones", "cash", 7800, ("chamber_tier_dash",), (), 3),
-    PadDef("chamber_cap_2", "clones", "cash", 11500, ("chamber_tier_leap",), (), 3),
-    PadDef("chamber_speed_1", "clones", "cash", 16500, ("chamber_cap_2",), (), 3),
-    PadDef("chamber_tier_grap", "clones", "cash", 36000, ("chamber_tier_leap",), (), 4),
-    PadDef("chamber_tier_apex", "clones", "gems", 85, ("chamber_tier_grap",), (), 5),
-    PadDef("chamber_cap_3", "clones", "gems", 135, ("chamber_tier_apex",), (), 5),
-    PadDef("chamber_overclock", "clones", "gems", 185, ("chamber_cap_3",), (), 5),
-    # Branch 2: Acrobat (9 pads)
-    PadDef("self_dash", "acrobat", "cash", 220, (), (), 1),
-    PadDef("self_speed", "acrobat", "cash", 460, ("self_dash",), (), 1),
-    PadDef("self_dash_cd", "acrobat", "cash", 1350, ("self_speed",), (), 2),
-    PadDef("self_magnet", "acrobat", "cash", 2600, ("self_speed",), (), 2, "dead magnet node"),
-    PadDef("self_leap", "acrobat", "cash", 3900, ("self_dash_cd",), (), 3),
-    PadDef("self_combo", "acrobat", "cash", 7800, ("self_leap",), (), 3),
-    PadDef("self_air_boost", "acrobat", "cash", 13500, ("self_combo",), (), 3),
-    PadDef("self_grapple", "acrobat", "cash", 21500, ("self_leap",), (), 4),
-    PadDef("self_tether", "acrobat", "cash", 72000, ("self_grapple",), (), 4),
-    # Branch 3: Launchers (4 pads, reqAny)
-    PadDef("launcher_t2", "launchers", "cash", 1400, (), ("chamber_tier_dash", "self_dash"), 2),
-    PadDef("launcher_t3", "launchers", "cash", 12500, ("launcher_t2",), ("chamber_tier_leap", "self_leap"), 3),
-    PadDef("launcher_t4", "launchers", "cash", 52000, ("launcher_t3",), ("chamber_tier_grap", "self_grapple"), 4),
-    PadDef("launcher_t5", "launchers", "gems", 115, ("launcher_t4",), (), 5),
-    # Branch 4: Industry & Vault (7 pads)
-    PadDef("vault_tube_1", "vault", "cash", 35, (), (), 1),
-    PadDef("vault_scout", "vault", "cash", 420, ("vault_tube_1",), (), 1),
-    PadDef("vault_tube_2", "vault", "cash", 4200, ("vault_scout",), (), 2),
-    PadDef("vault_interest", "vault", "cash", 14000, ("vault_tube_2",), (), 3),
-    PadDef("vault_tube_3", "vault", "cash", 44000, ("vault_interest",), (), 4),
-    PadDef("gem_refiner", "vault", "cash", 46000, ("vault_interest",), (), 4),
-    PadDef("gem_crown_aura", "vault", "gems", 240, ("gem_refiner",), (), 5),
-)
-
-CURRENT_ECONOMY = EconomyConfig(
-    name="current",
-    room_clear_cash=(60, 240, 960, 3800, 14000),
-    room_clear_gems=(0, 1, 3, 7, 16),
-    first_clear_cash_mult=2.2,
-    first_clear_gem_mult=1.5,
-    clone_clear_mult=0.25,
-    clone_gem_mult=0.20,
-    room_clear_cd_player=20.0,
-    room_clear_cd_clone=28.0,
-    combo_step=0.125,
-    combo_cap=0.75,
-    combo_window=22.0,
-    streak_per_grab=0.25,
-    streak_tier_bonus=0.25,
-    streak_boss_drop_heat_per_tier=0.01,
-    streak_cap=4.0,
-    streak_bank_factor=0.65,
-    streak_early_bank_factor=0.65,
-    streak_min_gem_heat=0.9,
-    tier_mastery_cash_mult=3.0,
-    tier_mastery_gem_mult=2.0,
-    ascend_min_lifetime=100000.0,
-    ascend_min_player_clears=0,
-    ascend_min_tier_first=1,
-    shard_exponent=0.50,
-    shard_mult=0.50,
-    vault_tube_rates={"vault_tube_1": 4.0, "vault_tube_2": 32.0, "vault_tube_3": 160.0},
-    vault_interest_rate_per_min=0.05,
-    vault_interest_cap_min=2500.0,
-    vault_interest_cap_mult=1.5,
-    kinetic_window_sec=0.0,
-    idle_passive_mult=1.0,
-    core_surge_interval=150.0,
-    storm_interval=135.0,
-    storm_duration=70.0,
-    pads=CURRENT_PADS,
-)
+def build_current_config() -> EconomyConfig:
+    pads = (
+        # Clones (West, 14 pads)
+        PadDef("chamber_unlock", "clones", 0, 0, (), "unlock 2 jumper clones, 5.5s", ("clones", "core")),
+        PadDef("chamber_cap_1", "clones", 180, 0, (), "max 3 clones", ("clones",)),
+        PadDef("chamber_rate_1", "clones", 650, 0, (), "spawn rate 4.2s", ("clones",)),
+        PadDef("chamber_tier_dash", "clones", 950, 0, (), "clone tier T2", ("clones", "tier")),
+        PadDef("chamber_life_1", "clones", 2100, 0, (), "clone life 1.45x", ("clones",)),
+        PadDef("chamber_echo_link", "clones", 2400, 0, (), "echo link synergy", ("clones", "core")),
+        PadDef("chamber_magnet_1", "clones", 3200, 0, (), "clone magnet 1.4x (weak post-clutter)", ("clones", "filler")),
+        PadDef("chamber_tier_leap", "clones", 7800, 0, (), "clone tier T3", ("clones", "tier")),
+        PadDef("chamber_cap_2", "clones", 11500, 0, (), "max 5 clones", ("clones",)),
+        PadDef("chamber_speed_1", "clones", 16500, 0, (), "clone speed 1.25x", ("clones",)),
+        PadDef("chamber_tier_grap", "clones", 36000, 0, (), "clone tier T4", ("clones", "tier")),
+        PadDef("chamber_tier_apex", "clones", 0, 85, (), "clone tier T5", ("clones", "tier", "gem")),
+        PadDef("chamber_cap_3", "clones", 0, 135, (), "max 8 clones", ("clones", "gem")),
+        PadDef("chamber_overclock", "clones", 0, 185, (), "3.2s, 1.75x life, 1.25x spd", ("clones", "gem")),
+        # Acrobat (East, 9 pads)
+        PadDef("self_dash", "acrobat", 220, 0, (), "dash unlock", ("acrobat", "core")),
+        PadDef("self_speed", "acrobat", 460, 0, (), "speed 1.3x", ("acrobat",)),
+        PadDef("self_dash_cd", "acrobat", 1350, 0, (), "dash CD 0.65x", ("acrobat",)),
+        PadDef("self_magnet", "acrobat", 2600, 0, (), "magnet 1.55x drop / +24% pad (weak)", ("acrobat", "filler")),
+        PadDef("self_leap", "acrobat", 3900, 0, (), "leap unlock", ("acrobat", "core")),
+        PadDef("self_combo", "acrobat", 7800, 0, (), "combo +0.30 mult / +6s win", ("acrobat", "streak")),
+        PadDef("self_air_boost", "acrobat", 13500, 0, (), "air boost 1.2x", ("acrobat",)),
+        PadDef("self_grapple", "acrobat", 21500, 0, (), "grapple unlock", ("acrobat", "core")),
+        PadDef("self_tether", "acrobat", 72000, 0, (), "tether unlock (T5)", ("acrobat", "tier")),
+        # Launchers (North, 4 pads)
+        PadDef("launcher_t2", "launchers", 1400, 0, ("chamber_tier_dash", "self_dash"), "unlock T2 rooms", ("launchers", "tier")),
+        PadDef("launcher_t3", "launchers", 12500, 0, ("chamber_tier_leap", "self_leap"), "unlock T3 rooms", ("launchers", "tier")),
+        PadDef("launcher_t4", "launchers", 52000, 0, ("chamber_tier_grap", "self_grapple"), "unlock T4 rooms", ("launchers", "tier")),
+        PadDef("launcher_t5", "launchers", 0, 115, ("chamber_tier_apex", "self_tether"), "unlock T5 rooms", ("launchers", "tier", "gem")),
+        # Vault & Industry (SE, 7 pads)
+        PadDef("vault_tube_1", "vault", 35, 0, (), "+$4/s flat drip", ("vault", "drip")),
+        PadDef("vault_scout", "vault", 420, 0, (), "+50% 1st/Shift", ("vault", "core")),
+        PadDef("vault_tube_2", "vault", 4200, 0, (), "+$32/s flat drip", ("vault", "drip")),
+        PadDef("vault_interest", "vault", 14000, 0, (), "+5%/min uncapped compound interest", ("vault", "interest")),
+        PadDef("vault_tube_3", "vault", 44000, 0, (), "+$160/s flat drip", ("vault", "drip")),
+        PadDef("gem_refiner", "vault", 46000, 0, (), "+30% gems", ("vault", "gem_boost")),
+        PadDef("gem_crown_aura", "vault", 0, 240, ("chamber_tier_apex", "self_tether"), "+45% all", ("vault", "gem")),
+    )
+    return EconomyConfig(
+        name="CURRENT",
+        room_clear_cash=(60.0, 240.0, 960.0, 3800.0, 14000.0),
+        room_clear_gems=(0.0, 1.0, 3.0, 7.0, 16.0),
+        first_clear_mult=2.2,
+        clone_clear_mult=0.25,
+        clone_gem_mult=0.20,
+        room_clear_cd_player=20.0,
+        room_clear_cd_clone=28.0,
+        combo_step=0.125,
+        combo_cap=0.75,
+        streak_per_grab=0.25,
+        streak_tier_bonus=(0.25, 0.50, 0.75, 1.00, 1.25),
+        streak_cap=4.0,
+        bank_efficiency=0.65,
+        death_streak_loss=0.50,
+        tier_mastery_cash_mult=3.0,
+        tier_mastery_gem_mult=2.0,
+        ascend_min_lifetime=100000.0,
+        shard_mult=0.50,
+        interest_rate_per_min=0.05,
+        interest_cap_per_min=None,
+        interest_requires_kinetic=False,
+        kinetic_window_sec=0.0,
+        pads=pads,
+    )
 
 
-# ---------------------------------------------------------------------------
-# Redesigned Economy — 32 purposeful pads (13+8+4+7), spaced T4->T5,
-# Apex gated on launcher_t5, smoothed Ascensions, kinetic-gated passive caps
-# ---------------------------------------------------------------------------
-
-REDESIGNED_PADS: Tuple[PadDef, ...] = (
-    # Branch 1: Clones (13 pads — repurposed chamber_magnet_1, merged echo_link into chamber_sync, cut chamber_speed_1)
-    PadDef("chamber_unlock", "clones", "cash", 0, (), (), 1),
-    PadDef("chamber_cap_1", "clones", "cash", 150, ("chamber_unlock",), (), 1),
-    PadDef("chamber_rate_1", "clones", "cash", 560, ("chamber_cap_1",), (), 1),
-    PadDef("chamber_tier_dash", "clones", "cash", 880, ("chamber_cap_1",), (), 2),
-    PadDef("chamber_life_1", "clones", "cash", 1850, ("chamber_rate_1",), (), 2),
-    PadDef("chamber_sync", "clones", "cash", 2700, ("chamber_rate_1",), (), 2, "merged echo_link + cd"),
-    PadDef("chamber_scavenger", "clones", "cash", 3200, ("chamber_life_1",), (), 2, "repurposed chamber_magnet_1"),
-    PadDef("chamber_tier_leap", "clones", "cash", 6800, ("chamber_tier_dash",), (), 3),
-    PadDef("chamber_cap_2", "clones", "cash", 10200, ("chamber_tier_leap",), (), 3),
-    PadDef("chamber_tier_grap", "clones", "cash", 32000, ("chamber_tier_leap",), (), 4),
-    PadDef("chamber_tier_apex", "clones", "gems", 80, ("chamber_tier_grap", "launcher_t5"), (), 5, "gated on launcher_t5"),
-    PadDef("chamber_cap_3", "clones", "gems", 85, ("chamber_tier_apex",), (), 5),
-    PadDef("chamber_overclock", "clones", "gems", 95, ("chamber_cap_3",), (), 5),
-    # Branch 2: Acrobat (8 pads — repurposed self_magnet into self_flow, cut self_air_boost)
-    PadDef("self_dash", "acrobat", "cash", 180, (), (), 1),
-    PadDef("self_speed", "acrobat", "cash", 420, ("self_dash",), (), 1),
-    PadDef("self_dash_cd", "acrobat", "cash", 1200, ("self_speed",), (), 2),
-    PadDef("self_flow", "acrobat", "cash", 2400, ("self_speed",), (), 2, "repurposed self_magnet"),
-    PadDef("self_leap", "acrobat", "cash", 3600, ("self_dash_cd",), (), 3),
-    PadDef("self_combo", "acrobat", "cash", 7200, ("self_leap",), (), 3),
-    PadDef("self_grapple", "acrobat", "cash", 19500, ("self_leap",), (), 4),
-    PadDef("self_tether", "acrobat", "cash", 58000, ("self_grapple",), (), 4),
-    # Branch 3: Launchers (4 pads, reqAny preserved)
-    PadDef("launcher_t2", "launchers", "cash", 1250, (), ("chamber_tier_dash", "self_dash"), 2),
-    PadDef("launcher_t3", "launchers", "cash", 10500, ("launcher_t2",), ("chamber_tier_leap", "self_leap"), 3),
-    PadDef("launcher_t4", "launchers", "cash", 24000, ("launcher_t3",), ("chamber_tier_grap", "self_grapple"), 4),
-    PadDef("launcher_t5", "launchers", "gems", 180, ("launcher_t4",), (), 5),
-    # Branch 4: Industry & Vault (7 pads — compact, kinetic-gated passive caps)
-    PadDef("vault_tube_1", "vault", "cash", 35, (), (), 1),
-    PadDef("vault_scout", "vault", "cash", 380, ("vault_tube_1",), (), 1),
-    PadDef("vault_tube_2", "vault", "cash", 3600, ("vault_scout",), (), 2),
-    PadDef("vault_interest", "vault", "cash", 12500, ("vault_tube_2",), (), 3),
-    PadDef("vault_tube_3", "vault", "cash", 38000, ("vault_interest",), (), 4),
-    PadDef("gem_refiner", "vault", "cash", 38000, ("vault_interest",), (), 4),
-    PadDef("gem_crown_aura", "vault", "gems", 115, ("gem_refiner",), (), 5),
-)
-
-REDESIGNED_ECONOMY = EconomyConfig(
-    name="redesigned",
-    room_clear_cash=(75, 280, 1050, 4100, 15000),
-    room_clear_gems=(0, 1, 2, 4, 14),
-    first_clear_cash_mult=2.2,
-    first_clear_gem_mult=1.25,
-    clone_clear_mult=0.68,
-    clone_gem_mult=0.25,
-    room_clear_cd_player=20.0,
-    room_clear_cd_clone=22.0,
-    combo_step=0.125,
-    combo_cap=0.75,
-    combo_window=22.0,
-    streak_per_grab=0.25,
-    streak_tier_bonus=0.25,
-    streak_boss_drop_heat_per_tier=0.01,
-    streak_cap=4.0,
-    streak_bank_factor=0.45,
-    streak_early_bank_factor=0.32,
-    streak_min_gem_heat=0.80,
-    tier_mastery_cash_mult=3.0,
-    tier_mastery_gem_mult=2.0,
-    ascend_min_lifetime=500000.0,
-    ascend_min_player_clears=12,
-    ascend_min_tier_first=5,
-    shard_exponent=0.85,
-    shard_mult=0.45,
-    vault_tube_rates={"vault_tube_1": 4.0, "vault_tube_2": 26.0, "vault_tube_3": 115.0},
-    vault_interest_rate_per_min=0.04,
-    vault_interest_cap_min=2000.0,
-    vault_interest_cap_mult=1.25,
-    kinetic_window_sec=90.0,
-    idle_passive_mult=0.20,
-    core_surge_interval=150.0,
-    storm_interval=135.0,
-    storm_duration=70.0,
-    pads=REDESIGNED_PADS,
-)
+def build_proposed_config() -> EconomyConfig:
+    pads = (
+        # Clones (West, 14 pads -> reworked magnet)
+        PadDef("chamber_unlock", "clones", 0, 0, (), "unlock 2 jumper clones, 5.5s", ("clones", "core")),
+        PadDef("chamber_cap_1", "clones", 180, 0, (), "max 3 clones", ("clones",)),
+        PadDef("chamber_rate_1", "clones", 600, 0, (), "spawn rate 4.2s", ("clones",)),
+        PadDef("chamber_tier_dash", "clones", 900, 0, (), "clone tier T2", ("clones", "tier")),
+        PadDef("chamber_life_1", "clones", 1900, 0, (), "clone life 1.45x", ("clones",)),
+        PadDef("chamber_echo_link", "clones", 2200, 0, (), "echo link synergy (+15% clone)", ("clones", "core")),
+        PadDef("chamber_pickup_aura", "clones", 2800, 0, (), "reworked magnet: +15% clone cash", ("clones",)),
+        PadDef("chamber_tier_leap", "clones", 7200, 0, (), "clone tier T3", ("clones", "tier")),
+        PadDef("chamber_cap_2", "clones", 10500, 0, (), "max 5 clones", ("clones",)),
+        PadDef("chamber_speed_1", "clones", 15000, 0, (), "clone speed 1.25x", ("clones",)),
+        PadDef("chamber_tier_grap", "clones", 32000, 0, (), "clone tier T4", ("clones", "tier")),
+        PadDef("chamber_tier_apex", "clones", 0, 360, (), "clone tier T5", ("clones", "tier", "gem")),
+        PadDef("chamber_cap_3", "clones", 0, 120, (), "max 8 clones", ("clones", "gem")),
+        PadDef("chamber_overclock", "clones", 0, 160, (), "3.2s, 1.75x life, 1.25x spd", ("clones", "gem")),
+        # Acrobat (East, 9 pads -> reworked magnet)
+        PadDef("self_dash", "acrobat", 220, 0, (), "dash unlock", ("acrobat", "core")),
+        PadDef("self_speed", "acrobat", 440, 0, (), "speed 1.3x", ("acrobat",)),
+        PadDef("self_dash_cd", "acrobat", 1250, 0, (), "dash CD 0.65x", ("acrobat",)),
+        PadDef("self_momentum_aura", "acrobat", 2800, 0, (), "reworked magnet: +15% bank eff", ("acrobat", "streak")),
+        PadDef("self_leap", "acrobat", 3600, 0, (), "leap unlock", ("acrobat", "core")),
+        PadDef("self_combo", "acrobat", 7200, 0, (), "combo +0.30 mult / +6s win", ("acrobat", "streak")),
+        PadDef("self_air_boost", "acrobat", 12500, 0, (), "air boost 1.2x", ("acrobat",)),
+        PadDef("self_grapple", "acrobat", 20000, 0, (), "grapple unlock", ("acrobat", "core")),
+        PadDef("self_tether", "acrobat", 75000, 0, (), "tether unlock (T5)", ("acrobat", "tier")),
+        # Launchers (North, 4 pads)
+        PadDef("launcher_t2", "launchers", 1700, 0, ("chamber_tier_dash", "self_dash"), "unlock T2 rooms", ("launchers", "tier")),
+        PadDef("launcher_t3", "launchers", 11500, 0, ("chamber_tier_leap", "self_leap"), "unlock T3 rooms", ("launchers", "tier")),
+        PadDef("launcher_t4", "launchers", 46000, 0, ("chamber_tier_grap", "self_grapple"), "unlock T4 rooms", ("launchers", "tier")),
+        PadDef("launcher_t5", "launchers", 0, 480, ("chamber_tier_apex", "self_tether"), "unlock T5 rooms", ("launchers", "tier", "gem")),
+        # Vault & Industry (SE, 6 pads -> cut 3 flat drip tubes, merged into 2 active relays)
+        PadDef("vault_scout", "vault", 420, 0, (), "+50% 1st/Shift", ("vault", "core")),
+        PadDef("vault_relay_1", "vault", 600, 0, (), "+8% active room-clear cash", ("vault", "relay")),
+        PadDef("vault_dividend", "vault", 14000, 0, (), "+3.0%/min capped 2.15*T_cash*shard_mult/min, kinetic-only", ("vault", "interest")),
+        PadDef("vault_relay_2", "vault", 18000, 0, (), "+15% active room-clear cash", ("vault", "relay")),
+        PadDef("gem_refiner", "vault", 40000, 0, (), "+30% gems", ("vault", "gem_boost")),
+        PadDef("gem_crown_aura", "vault", 0, 220, (), "+45% all", ("vault", "gem"), req="launcher_t5"),
+    )
+    return EconomyConfig(
+        name="PROPOSED",
+        room_clear_cash=(85.0, 290.0, 1080.0, 4400.0, 17500.0),
+        room_clear_gems=(1.0, 2.0, 5.0, 10.0, 22.0),
+        first_clear_mult=2.2,
+        clone_clear_mult=0.28,
+        clone_gem_mult=0.30,
+        room_clear_cd_player=20.0,
+        room_clear_cd_clone=28.0,
+        combo_step=0.125,
+        combo_cap=0.75,
+        streak_per_grab=0.25,
+        streak_tier_bonus=(0.25, 0.50, 0.75, 1.00, 1.25),
+        streak_cap=4.0,
+        bank_efficiency=0.65,
+        death_streak_loss=0.50,
+        tier_mastery_cash_mult=3.0,
+        tier_mastery_gem_mult=2.0,
+        ascend_min_lifetime=6500000.0,
+        shard_mult=0.95,
+        ascend_shard_exp=0.75,
+        interest_rate_per_min=0.03,
+        interest_cap_per_min=None,
+        interest_cap_tier_mult=2.15,
+        interest_requires_kinetic=True,
+        kinetic_window_sec=60.0,
+        pads=pads,
+    )
 
 
-PLAYSTYLES: Tuple[PlaystyleProfile, ...] = (
-    PlaystyleProfile(
+ARCHETYPES: Tuple[ArchetypeProfile, ...] = (
+    ArchetypeProfile(
         name="active_parkour",
-        description="Prioritizes Acrobat movement, manual room clears, high combo, fewer clones.",
-        branch_weights={"acrobat": 1.65, "launchers": 1.45, "clones": 0.70, "vault": 0.85},
-        preferred_spec="sprinter",
-        manual_clear_rate=1.28,
-        combo_utilization=0.92,
-        bank_heat_threshold=1.35,
-        abyss_death_prob_per_min=0.04,
-        quest_rate=1.05,
-        surge_participation=0.35,
-        storm_opportunism=0.60,
+        description="Prioritizes Acrobat movement & fast manual clears, moderate banking",
+        player_skill=1.25,
+        target_heat=1.5,
+        base_fall_prob=0.04,
+        branch_weights={"acrobat": 1.6, "launchers": 1.5, "vault": 1.0, "clones": 0.9},
     ),
-    PlaystyleProfile(
-        name="swarm_investor",
-        description="Prioritizes Clones, harvester spec, vault/tube support, moderate manual clears.",
-        branch_weights={"clones": 1.70, "vault": 1.50, "launchers": 1.35, "acrobat": 0.65},
-        preferred_spec="harvester",
-        manual_clear_rate=0.82,
-        combo_utilization=0.62,
-        bank_heat_threshold=1.00,
-        abyss_death_prob_per_min=0.02,
-        quest_rate=0.95,
-        surge_participation=0.30,
-        storm_opportunism=0.50,
+    ArchetypeProfile(
+        name="swarm_builder",
+        description="Prioritizes Clone Foundry & echo_link, steady low-risk clears",
+        player_skill=0.85,
+        target_heat=1.0,
+        base_fall_prob=0.02,
+        branch_weights={"clones": 1.7, "launchers": 1.4, "vault": 1.1, "acrobat": 0.8},
     ),
-    PlaystyleProfile(
-        name="streak_risk",
-        description="Pushes high-heat unbanked runs, hunter spec, Core Surge/Storm opportunism, occasional abyss loss.",
-        branch_weights={"acrobat": 1.30, "launchers": 1.45, "clones": 1.05, "vault": 1.15},
-        preferred_spec="hunter",
-        manual_clear_rate=1.08,
-        combo_utilization=0.85,
-        bank_heat_threshold=2.60,
-        abyss_death_prob_per_min=0.085,
-        quest_rate=1.10,
-        surge_participation=0.45,
-        storm_opportunism=0.95,
+    ArchetypeProfile(
+        name="risk_streak",
+        description="Pushes high heat 3.0x-5.0x with occasional Abyss fall (50% unbanked loss)",
+        player_skill=1.05,
+        target_heat=3.5,
+        base_fall_prob=0.11,
+        branch_weights={"acrobat": 1.3, "launchers": 1.5, "vault": 1.2, "clones": 1.1},
     ),
-    PlaystyleProfile(
-        name="hybrid",
-        description="Balanced Acrobat + Clones + Events/Quests + strategic streak banking.",
-        branch_weights={"acrobat": 1.25, "clones": 1.25, "launchers": 1.50, "vault": 1.15},
-        preferred_spec="balanced",
-        manual_clear_rate=1.08,
-        combo_utilization=0.82,
-        bank_heat_threshold=1.65,
-        abyss_death_prob_per_min=0.035,
-        quest_rate=1.20,
-        surge_participation=0.40,
-        storm_opportunism=0.75,
+    ArchetypeProfile(
+        name="hybrid_optimal",
+        description="Balances Acrobat + Swarm + Launchers + Vault strategically",
+        player_skill=1.15,
+        target_heat=2.25,
+        base_fall_prob=0.05,
+        branch_weights={"launchers": 1.8, "vault": 1.4, "clones": 1.3, "acrobat": 1.3},
     ),
-)
-
-PASSIVE_ONLY_PROFILE = PlaystyleProfile(
-    name="passive_afk",
-    description="AFK control case: buys only vault tubes/interest and basic clones, zero manual room clears.",
-    branch_weights={"vault": 2.0, "clones": 0.4, "launchers": 0.0, "acrobat": 0.0},
-    preferred_spec="harvester",
-    manual_clear_rate=0.0,
-    combo_utilization=0.0,
-    bank_heat_threshold=0.0,
-    abyss_death_prob_per_min=0.0,
-    quest_rate=0.0,
-    surge_participation=0.0,
-    storm_opportunism=0.0,
-    is_passive_only=True,
+    ArchetypeProfile(
+        name="afk_interest_probe",
+        description="Grinds for vault_interest/dividend, then parks at Hub AFK (clones off; isolates kinetic gate)",
+        player_skill=1.0,
+        target_heat=1.0,
+        base_fall_prob=0.03,
+        branch_weights={"vault": 5.0, "launchers": 1.5, "clones": 1.0, "acrobat": 1.0},
+        active_ratio=0.0,
+        is_afk_probe=True,
+        afk_keep_clones=False,
+    ),
+    ArchetypeProfile(
+        name="afk_clones_on_probe",
+        description="Grinds for vault_interest/dividend, then parks at Hub AFK (clones stay active)",
+        player_skill=1.0,
+        target_heat=1.0,
+        base_fall_prob=0.03,
+        branch_weights={"vault": 5.0, "launchers": 1.5, "clones": 1.0, "acrobat": 1.0},
+        active_ratio=0.0,
+        is_afk_probe=True,
+        afk_keep_clones=True,
+    ),
 )
 
 
 # ---------------------------------------------------------------------------
-# Simulation State & Logic
+# Simulation engine
 # ---------------------------------------------------------------------------
 
-def total_shards_for_lifetime(cfg: EconomyConfig, lifetime_cash: float) -> int:
-    if lifetime_cash < cfg.ascend_min_lifetime:
-        return 0
-    return int(math.floor((lifetime_cash / cfg.ascend_min_lifetime) ** cfg.shard_exponent))
+def deterministic_rand(seed: int) -> float:
+    """Simple deterministic LCG uniform [0, 1)."""
+    x = (seed * 1664525 + 1013904223) & 0xFFFFFFFF
+    return x / 4294967296.0
 
 
-def compute_shard_thresholds(cfg: EconomyConfig, max_shards: int = 8) -> List[Dict[str, int]]:
-    """Compute exact minimum lifetimeCash thresholds for total shards 1..max_shards."""
-    rows: List[Dict[str, int]] = []
-    for n in range(1, max_shards + 1):
-        threshold = int(round(cfg.ascend_min_lifetime * (n ** (1.0 / cfg.shard_exponent))))
-        rows.append({"shards": n, "lifetime_cash": threshold})
-    return rows
+PERK_ORDER: Tuple[Tuple[str, int], ...] = (
+    ("perk_dash", 1),
+    ("perk_shift", 2),
+    ("perk_relic_slot", 2),
+    ("perk_golden", 3),
+)
 
 
-def compute_base_stage(owned: set) -> int:
-    """Multi-Stage Base Evolution Stages 0..5."""
-    n = len(owned)
-    if "launcher_t5" in owned and "chamber_tier_apex" in owned:
-        return 5
-    if "launcher_t4" in owned and n >= 18:
-        return 4
-    if "launcher_t3" in owned and n >= 12:
-        return 3
-    if "launcher_t2" in owned and n >= 7:
-        return 2
-    if "chamber_unlock" in owned and ("vault_tube_1" in owned or "self_dash" in owned) and n >= 3:
-        return 1
-    return 0
-
-
-def simulate_run(
+def simulate(
     cfg: EconomyConfig,
-    profile: PlaystyleProfile,
-    seed: int = 42,
-    max_minutes: int = 240,
-    dt_sec: float = 15.0,
-    enable_ascensions: bool = True,
+    arch: ArchetypeProfile,
+    minutes: int = 120,
+    dt: float = 1.0,
+    max_ascensions: int = 3,
 ) -> Dict:
-    rng = random.Random(seed)
+    if dt <= 0:
+        raise ValueError(f"dt must be > 0, got {dt}")
+    total_seconds = int(round(minutes * 60))
+    steps = int(round(total_seconds / dt))
 
     cash = 0.0
     gems = 0.0
     lifetime_cash = 0.0
-    total_shards_earned = 0
     astral_shards = 0
+    total_shards_earned = 0
     ascension_count = 0
-    player_clears_this_run = 0
-    last_manual_clear_sec = -9999.0
-    perks: set = set()
-    owned: set = set()
-    first_clears_used: Dict[int, int] = {t: 0 for t in range(1, 6)}
-    mastered_tiers: set = set()
-    room_counts = {1: 6, 2: 7, 3: 7, 4: 7, 5: 6}
+    perks: List[str] = []
 
+    owned: set[str] = set()
+    cleared_first_tier: Dict[int, int] = {t: 0 for t in range(1, 6)}
+    mastered_tiers: set[int] = set()
+
+    # Streak/heat banking state
     unbanked_heat = 0.0
     unbanked_raw_cash = 0.0
-    gem_frac = 0.0
-    clone_gem_frac = 0.0
+    flow_stacks = 0
 
-    # Income breakdown (lifetime)
-    inc_active_clears = 0.0
-    inc_clone_clears = 0.0
-    inc_streak = 0.0
-    inc_events_quests = 0.0
-    inc_passive = 0.0
+    # Income breakdown trackers (total across run)
+    income_room_cash = 0.0
+    income_clone_cash = 0.0
+    income_bank_bonus = 0.0
+    income_drip_cash = 0.0
+    income_interest_cash = 0.0
 
+    # Post-interest probe trackers
+    interest_acquired_at: Optional[float] = None
+    post_interest_room_cash = 0.0
+    post_interest_afk_cash = 0.0
+    # Active T4/T5 dividend effectiveness trackers
+    dividend_t4_t5_cash = 0.0
+    room_cash_t4_t5 = 0.0
+
+    # Timers
+    player_cd_timer = 0.0
+    clone_cd_timer = 0.0
+    last_kinetic_time = -9999.0
+
+    # Milestones (in minutes)
     milestones: Dict[str, Optional[float]] = {
-        "launcher_t2": None,
-        "launcher_t3": None,
-        "launcher_t4": None,
-        "launcher_t5": None,
-        "chamber_tier_apex": None,
-        "gem_crown_aura": None,
-        "ascension_1": None,
-        "ascension_2": None,
-        "ascension_3": None,
-        "t5_mastery": None,
-        "stage_1": None,
-        "stage_2": None,
-        "stage_3": None,
-        "stage_4": None,
-        "stage_5": None,
+        "t2_unlock": None,
+        "t3_unlock": None,
+        "t4_unlock": None,
+        "t5_unlock": None,
+        "asc_1": None,
+        "asc_2": None,
+        "asc_3": None,
+        "perk_golden": None,
+        "monument_6star": None,
+        "monument_10star": None,
+        "all_cash_pads": None,
+        "all_gem_pads": None,
     }
-    unlock_times: List[float] = [0.0]
-    gem_wait_minutes = 0.0
-    abyss_deaths = 0
-    current_stage = 0
-    last_surge_t = 0.0
-    last_storm_t = 0.0
-    storm_active_until = 0.0
-    storm_type = "none"
-    quest_timer = 0.0
-    relics: set = set()
-    relic_pool = ["wind_feather", "sun_lens", "clock_gear", "magnet_core", "gilded_compass", "phoenix_coil"]
-    last_phoenix_save_t = -999.0
+    tier_unlock_ascension: Dict[str, Optional[int]] = {
+        "t2_unlock": None,
+        "t3_unlock": None,
+        "t4_unlock": None,
+        "t5_unlock": None,
+    }
 
-    def max_tier() -> int:
+    def highest_unlocked_tier() -> int:
         if "launcher_t5" in owned:
             return 5
         if "launcher_t4" in owned:
@@ -457,18 +390,7 @@ def simulate_run(
             return 2
         return 1
 
-    def clone_cap() -> int:
-        if "chamber_unlock" not in owned:
-            return 0
-        if "chamber_cap_3" in owned:
-            return 8
-        if "chamber_cap_2" in owned:
-            return 5
-        if "chamber_cap_1" in owned:
-            return 3
-        return 1
-
-    def clone_tier() -> int:
+    def highest_clone_tier() -> int:
         if "chamber_tier_apex" in owned:
             return 5
         if "chamber_tier_grap" in owned:
@@ -479,512 +401,564 @@ def simulate_run(
             return 2
         return 1
 
-    def is_eligible(p: PadDef) -> bool:
-        if p.pad_id in owned:
-            return False
-        if not all(r in owned for r in p.req_all):
-            return False
-        if p.req_any and not any(r in owned for r in p.req_any):
-            return False
-        return True
+    def clone_count() -> int:
+        if "chamber_unlock" not in owned:
+            return 0
+        if "chamber_cap_3" in owned:
+            return 8
+        if "chamber_cap_2" in owned:
+            return 5
+        if "chamber_cap_1" in owned:
+            return 3
+        return 2
 
-    def add_gems(raw: float) -> float:
-        nonlocal gems, gem_frac
-        mult = 1.0
-        if "gem_refiner" in owned:
-            mult += 0.30
-        if "sun_lens" in relics:
-            mult += 0.25
-        if "perk_golden" in perks:
-            mult += 0.50
+    def shard_mult_val() -> float:
+        return 1.0 + total_shards_earned * cfg.shard_mult
+
+    def cash_mult_global() -> float:
+        m = shard_mult_val()
         if "gem_crown_aura" in owned:
-            mult *= 1.45
-        val = raw * mult + gem_frac
-        whole = math.floor(val)
-        gem_frac = val - whole
-        gems += whole
-        return whole
+            m *= 1.45
+        return m
 
-    def add_cash(raw: float, bucket: str) -> float:
-        nonlocal cash, lifetime_cash
-        nonlocal inc_active_clears, inc_clone_clears, inc_streak, inc_events_quests, inc_passive
-        crown = 1.45 if "gem_crown_aura" in owned else 1.0
-        shard_m = 1.0 + total_shards_earned * cfg.shard_mult
-        gain = raw * crown * shard_m
-        cash += gain
-        lifetime_cash += gain
-        if bucket == "active":
-            inc_active_clears += gain
-        elif bucket == "clone":
-            inc_clone_clears += gain
-        elif bucket == "streak":
-            inc_streak += gain
-        elif bucket == "events":
-            inc_events_quests += gain
-        elif bucket == "passive":
-            inc_passive += gain
-        return gain
+    def relay_mult() -> float:
+        # Strictly applies to active room-clear Cash (not clone clears, bank bonus, or tier mastery)
+        m = 1.0
+        if "vault_relay_1" in owned:
+            m *= 1.08
+        if "vault_relay_2" in owned:
+            m *= 1.15
+        return m
 
-    def try_buy_pads(t_min: float) -> None:
-        nonlocal cash, gems, current_stage
-        bought = True
-        while bought:
-            bought = False
-            elig = [p for p in cfg.pads if is_eligible(p)]
-            if profile.is_passive_only:
-                elig = [p for p in elig if p.branch in ("vault", "clones") and p.cost <= 15000]
-            affordable = [
-                p for p in elig
-                if (p.currency == "cash" and cash >= p.cost) or (p.currency == "gems" and gems >= p.cost)
-            ]
+    def gem_mult_global() -> float:
+        m = 1.0
+        if "gem_refiner" in owned:
+            m *= 1.30
+        if "gem_crown_aura" in owned:
+            m *= 1.45
+        if "perk_golden" in perks:
+            m *= 1.50
+        return m
+
+    def drip_rate_per_sec() -> float:
+        r = 0.0
+        if "vault_tube_1" in owned:
+            r += 4.0
+        if "vault_tube_2" in owned:
+            r += 32.0
+        if "vault_tube_3" in owned:
+            r += 160.0
+        return r
+
+    def player_speed_factor() -> float:
+        f = arch.player_skill
+        if "self_speed" in owned:
+            f *= 1.30
+        if "self_dash" in owned:
+            f *= 1.15
+        if "self_dash_cd" in owned:
+            f *= 1.10
+        if "self_leap" in owned:
+            f *= 1.15
+        if "self_air_boost" in owned:
+            f *= 1.20
+        if "self_grapple" in owned:
+            f *= 1.20
+        if "self_tether" in owned:
+            f *= 1.25
+        return f
+
+    def bank_eff_val() -> float:
+        eff = cfg.bank_efficiency
+        if "self_momentum_aura" in owned:
+            eff += 0.15
+        return eff
+
+    def can_buy(pad: PadDef) -> bool:
+        if pad.pad_id in owned:
+            return False
+        if pad.req is not None and pad.req not in owned:
+            return False
+        if pad.req_any and not any(r in owned for r in pad.req_any):
+            return False
+        # Prevent skipping intermediate launcher tiers in simulation
+        if pad.pad_id == "launcher_t3" and "launcher_t2" not in owned:
+            return False
+        if pad.pad_id == "launcher_t4" and "launcher_t3" not in owned:
+            return False
+        if pad.pad_id == "launcher_t5" and "launcher_t4" not in owned:
+            return False
+        return cash >= pad.cash_cost and gems >= pad.gem_cost
+
+    def buy_score(pad: PadDef) -> float:
+        w = arch.branch_weights.get(pad.branch, 1.0)
+        if "tier" in pad.tags:
+            w *= 1.8
+        if "interest" in pad.tags and arch.is_afk_probe:
+            w *= 10.0
+        if "gem_boost" in pad.tags:
+            w *= 1.5
+        if "filler" in pad.tags:
+            w *= 0.6
+        # Slight bias toward cheaper pads early
+        eff_cost = pad.cash_cost + pad.gem_cost * 250.0 + 1.0
+        return w / (eff_cost ** 0.15)
+
+    def try_buy_pads(t_sec: float) -> None:
+        nonlocal cash, gems, interest_acquired_at
+        # Always grab free chamber_unlock first
+        for _ in range(len(cfg.pads)):
+            affordable = [p for p in cfg.pads if can_buy(p)]
             if not affordable:
                 break
-
-            def score(p: PadDef) -> float:
-                w = profile.branch_weights.get(p.branch, 1.0)
-                if p.pad_id.startswith("launcher_"):
-                    w *= 1.65
-                if p.pad_id in ("chamber_unlock", "vault_tube_1", "self_dash"):
-                    w *= 2.0
-                return w / max(1.0, p.cost if p.currency == "cash" else p.cost * 150.0)
-
-            pick = max(affordable, key=score)
-            if pick.currency == "cash":
-                cash -= pick.cost
-            else:
-                gems -= pick.cost
-            owned.add(pick.pad_id)
-            unlock_times.append(t_min)
-            if pick.pad_id in milestones and milestones[pick.pad_id] is None:
-                milestones[pick.pad_id] = round(t_min, 2)
-            st = compute_base_stage(owned)
-            if st > current_stage:
-                for s in range(current_stage + 1, st + 1):
-                    key = f"stage_{s}"
-                    if milestones[key] is None:
-                        milestones[key] = round(t_min, 2)
-                current_stage = st
-            bought = True
+            if arch.is_afk_probe and ("vault_interest" in owned or "vault_dividend" in owned):
+                # Once probe owns interest/dividend, stop buying and stay AFK
+                break
+            affordable.sort(key=buy_score, reverse=True)
+            chosen = affordable[0]
+            cash -= chosen.cash_cost
+            gems -= chosen.gem_cost
+            owned.add(chosen.pad_id)
+            if chosen.pad_id in ("vault_interest", "vault_dividend") and interest_acquired_at is None:
+                interest_acquired_at = t_sec
 
     def try_ascend(t_min: float) -> None:
-        nonlocal ascension_count, total_shards_earned, astral_shards, cash, gems
-        nonlocal owned, first_clears_used, mastered_tiers, unbanked_heat, unbanked_raw_cash
-        nonlocal current_stage, player_clears_this_run
-        # Anti-exploit check is enforced purely by config mechanics (NOT by profile flags)
-        if player_clears_this_run < cfg.ascend_min_player_clears:
+        nonlocal cash, gems, astral_shards, total_shards_earned, ascension_count
+        nonlocal unbanked_heat, unbanked_raw_cash, flow_stacks
+        nonlocal player_cd_timer, clone_cd_timer, last_kinetic_time
+        if arch.is_afk_probe:
             return
-        possible = total_shards_for_lifetime(cfg, lifetime_cash)
-        pending = possible - total_shards_earned
-        if pending <= 0 or ascension_count >= 3:
+        if lifetime_cash < cfg.ascend_min_lifetime:
             return
-        should = False
-        if ascension_count == 0 and pending >= 1 and max_tier() >= cfg.ascend_min_tier_first:
-            should = True
-        elif ascension_count == 1 and pending >= 2:
-            should = True
-        elif ascension_count == 2 and pending >= 2:
-            should = True
-        if not should:
-            return
-        ascension_count += 1
-        total_shards_earned += pending
-        astral_shards += pending
-        perk_order = [("perk_dash", 1), ("perk_relic_slot", 2), ("perk_shift", 2), ("perk_golden", 3)]
-        for pid, pcost in perk_order:
-            if pid not in perks and astral_shards >= pcost:
-                astral_shards -= pcost
-                perks.add(pid)
-        key = f"ascension_{ascension_count}"
-        if milestones[key] is None:
-            milestones[key] = round(t_min, 2)
-        cash = 0.0
-        gems = 0.0
-        owned = {"self_dash"} if "perk_dash" in perks else set()
-        first_clears_used = {t: 0 for t in range(1, 6)}
-        mastered_tiers = set()
-        unbanked_heat = 0.0
-        unbanked_raw_cash = 0.0
-        player_clears_this_run = 0
-        current_stage = compute_base_stage(owned)
-        unlock_times.append(t_min)
+        earned_total = int(math.floor((lifetime_cash / cfg.ascend_min_lifetime) ** cfg.ascend_shard_exp))
+        gain = earned_total - total_shards_earned
+        # Ascend as soon as at least 1 new shard is available (up to max_ascensions)
+        if gain >= 1 and ascension_count < max_ascensions:
+            astral_shards += gain
+            total_shards_earned += gain
+            ascension_count += 1
+            for perk_id, cost in PERK_ORDER:
+                if perk_id not in perks and astral_shards >= cost:
+                    astral_shards -= cost
+                    perks.append(perk_id)
+                    if perk_id == "perk_golden" and milestones["perk_golden"] is None:
+                        milestones["perk_golden"] = round(t_min, 2)
+            if total_shards_earned >= 6 and milestones["monument_6star"] is None:
+                milestones["monument_6star"] = round(t_min, 2)
+            if total_shards_earned >= 10 and milestones["monument_10star"] is None:
+                milestones["monument_10star"] = round(t_min, 2)
+            cash = 0.0
+            gems = 0.0
+            owned.clear()
+            owned.add("chamber_unlock")
+            if "perk_dash" in perks:
+                owned.add("self_dash")
+            cleared_first_tier.clear()
+            for t in range(1, 6):
+                cleared_first_tier[t] = 0
+            mastered_tiers.clear()
+            unbanked_heat = 0.0
+            unbanked_raw_cash = 0.0
+            flow_stacks = 0
+            player_cd_timer = 0.0
+            clone_cd_timer = 0.0
+            last_kinetic_time = -9999.0
+            key = f"asc_{ascension_count}"
+            if ascension_count <= 3 and milestones.get(key) is None:
+                milestones[key] = round(t_min, 2)
 
-    steps = int((max_minutes * 60.0) / dt_sec)
-    for step in range(1, steps + 1):
-        t_sec = step * dt_sec
+    all_cash_pad_ids = {p.pad_id for p in cfg.pads if p.cash_cost > 0 and p.gem_cost == 0}
+    all_gem_pad_ids = {p.pad_id for p in cfg.pads if p.gem_cost > 0}
+    ever_owned_cash: set[str] = set()
+    ever_owned_gem: set[str] = set()
+
+    for step in range(steps):
+        t_sec = step * dt
         t_min = t_sec / 60.0
-        tier = max_tier()
-        t_idx = tier - 1
 
-        # Storm schedule
-        if t_sec - last_storm_t >= cfg.storm_interval:
-            last_storm_t = t_sec
-            storm_active_until = t_sec + cfg.storm_duration
-            storm_type = rng.choice(["cash_low", "gem_high", "low_grav", "tailwind"])
-        storm_on = t_sec <= storm_active_until
-        storm_cash_m = 1.0
-        storm_gem_m = 1.0
-        if storm_on and profile.storm_opportunism > 0:
-            if storm_type == "cash_low" and tier <= 3:
-                storm_cash_m = 1.0 + (1.0 * profile.storm_opportunism)
-            elif storm_type == "gem_high" and tier >= 3:
-                storm_gem_m = 1.0 + (1.0 * profile.storm_opportunism)
-            elif storm_type == "low_grav":
-                storm_cash_m = 1.0 + (0.25 * profile.storm_opportunism)
-                storm_gem_m = 1.0 + (0.25 * profile.storm_opportunism)
-            elif storm_type == "tailwind":
-                storm_cash_m = 1.0 + (0.20 * profile.storm_opportunism)
+        has_interest_pad = ("vault_interest" in owned) or ("vault_dividend" in owned)
+        is_parked_afk = arch.is_afk_probe and has_interest_pad
 
-        # Spec modifiers
-        spec = profile.preferred_spec
-        spec_payout = 1.25 if spec == "harvester" else (1.05 if spec == "hunter" else 1.0)
-        spec_gem = 1.45 if spec == "hunter" else 1.0
-        spec_speed = 1.25 if spec == "sprinter" else (1.10 if spec == "hunter" else (0.90 if spec == "harvester" else 1.0))
+        # 1. Flat drip tubes (CURRENT only)
+        if drip_rate_per_sec() > 0:
+            drip_gain = drip_rate_per_sec() * dt * shard_mult_val()
+            cash += drip_gain
+            lifetime_cash += drip_gain
+            income_drip_cash += drip_gain
+            if is_parked_afk:
+                post_interest_afk_cash += drip_gain
 
-        # 1) Manual player room clears (ClearPad_)
-        if profile.manual_clear_rate > 0:
-            speed_m = 1.0
-            if "self_speed" in owned:
-                speed_m *= 1.22
-            if "self_dash" in owned:
-                speed_m *= 1.15
-            if "self_dash_cd" in owned:
-                speed_m *= 1.12
-            if "self_leap" in owned:
-                speed_m *= 1.12
-            if "self_grapple" in owned:
-                speed_m *= 1.15
-            if "self_tether" in owned:
-                speed_m *= 1.10
-            if "wind_feather" in relics:
-                speed_m *= 1.15  # matches GameConfig.RELICS.wind_feather (+15% speed)
-            if "self_air_boost" in owned:  # legacy current-only
-                speed_m *= 1.06
+        # 2. Compound interest / Kinetic dividend
+        if has_interest_pad:
+            kinetic_ok = (not cfg.interest_requires_kinetic) or ((t_sec - last_kinetic_time) <= cfg.kinetic_window_sec)
+            if kinetic_ok:
+                # Per-tick compounding matching per-minute rate
+                rate_dt = (1.0 + cfg.interest_rate_per_min) ** (dt / 60.0) - 1.0
+                raw_int = cash * rate_dt
+                if cfg.interest_cap_tier_mult is not None:
+                    cur_ti = highest_unlocked_tier() - 1
+                    cap_per_min = cfg.room_clear_cash[cur_ti] * shard_mult_val() * cfg.interest_cap_tier_mult
+                    cap_dt = cap_per_min * (dt / 60.0)
+                    raw_int = min(raw_int, cap_dt)
+                elif cfg.interest_cap_per_min is not None:
+                    cap_dt = cfg.interest_cap_per_min * (dt / 60.0)
+                    raw_int = min(raw_int, cap_dt)
+                cash += raw_int
+                lifetime_cash += raw_int
+                income_interest_cash += raw_int
+                if not is_parked_afk and highest_unlocked_tier() >= 4:
+                    dividend_t4_t5_cash += raw_int
+                if is_parked_afk:
+                    post_interest_afk_cash += raw_int
 
-            eff_clears_per_min = min(3.0, 1.35 * profile.manual_clear_rate * math.sqrt(speed_m * spec_speed))
-            expected_clears = eff_clears_per_min * (dt_sec / 60.0)
-            n_clears = int(expected_clears) + (1 if rng.random() < (expected_clears % 1.0) else 0)
+        # 3. World Shift reset (every 600s) grants fresh first clears
+        if step > 0 and (t_sec % cfg.shift_interval_sec) < 1e-6:
+            for t in range(1, 6):
+                cleared_first_tier[t] = 0
+            if "perk_shift" in perks:
+                tier = highest_unlocked_tier()
+                shift_bounty = cfg.room_clear_cash[tier - 1] * 1.50 * cash_mult_global()
+                cash += shift_bounty
+                lifetime_cash += shift_bounty
+                income_room_cash += shift_bounty
+                if interest_acquired_at is not None:
+                    post_interest_room_cash += shift_bounty
 
-            combo_bonus = cfg.combo_cap + (0.30 if "self_combo" in owned else 0.0)
-            combo_mult = 1.0 + combo_bonus * profile.combo_utilization
+        # 4. Storm / Surge average multipliers
+        in_storm = (t_sec % cfg.storm_interval_sec) < cfg.storm_duration_sec
+        in_surge = (t_sec % cfg.surge_interval_sec) < 30.0
+        storm_cash_mult = 1.35 if in_storm else 1.0
+        storm_gem_mult = 1.35 if in_storm else 1.0
+        surge_cash_mult = 1.50 if in_surge else 1.0
+        surge_gem_mult = 1.40 if in_surge else 1.0
 
-            for _ in range(n_clears):
-                player_clears_this_run += 1
-                last_manual_clear_sec = t_sec
-                is_first = first_clears_used[tier] < room_counts[tier]
-                base_c = cfg.room_clear_cash[t_idx]
-                base_g = cfg.room_clear_gems[t_idx]
-                if is_first:
-                    first_clears_used[tier] += 1
-                    c_pay = base_c * cfg.first_clear_cash_mult
-                    g_pay = base_g * cfg.first_clear_gem_mult + (1.0 if "perk_golden" in perks else 0.0)
+        # 5. Active player clears (unless parked AFK) — remainder carryover avoids dt quantization
+        if not is_parked_afk:
+            player_cd_timer -= dt
+            p_loop_guard = 0
+            while player_cd_timer <= 0.0 and p_loop_guard < 100:
+                p_loop_guard += 1
+                tier = highest_unlocked_tier()
+                ti = tier - 1
+                raw_cash = cfg.room_clear_cash[ti]
+                raw_gems = cfg.room_clear_gems[ti]
+
+                # First clear bonus
+                first_mult = 1.0
+                if cleared_first_tier[tier] < cfg.rooms_per_tier[ti]:
+                    cleared_first_tier[tier] += 1
+                    first_mult = cfg.first_clear_mult
                     if "vault_scout" in owned:
-                        c_pay *= 1.35
-                    if "gilded_compass" in relics:
-                        c_pay *= 1.35
-                    if first_clears_used[tier] >= room_counts[tier] and tier not in mastered_tiers:
+                        first_mult *= 1.50
+                    if cleared_first_tier[tier] == cfg.rooms_per_tier[ti] and tier not in mastered_tiers:
                         mastered_tiers.add(tier)
-                        c_pay += base_c * cfg.tier_mastery_cash_mult
-                        g_pay += max(2.0, base_g * cfg.tier_mastery_gem_mult)
-                        if tier == 5 and milestones["t5_mastery"] is None:
-                            milestones["t5_mastery"] = round(t_min, 2)
-                else:
-                    c_pay = base_c
-                    g_pay = base_g
+                        cash_m = raw_cash * cfg.tier_mastery_cash_mult * cash_mult_global()
+                        gem_m = max(2.0, raw_gems * cfg.tier_mastery_gem_mult) * gem_mult_global()
+                        cash += cash_m
+                        lifetime_cash += cash_m
+                        gems += gem_m
+                        income_room_cash += cash_m
+                        if interest_acquired_at is not None:
+                            post_interest_room_cash += cash_m
 
-                c_pay *= combo_mult * storm_cash_m
-                g_pay *= spec_gem * storm_gem_m
-                add_cash(c_pay, "active")
-                add_gems(g_pay)
-                heat_gain = cfg.streak_per_grab + (tier - 1) * 0.08
-                if "chamber_sync" in owned and clone_cap() > 0:
-                    heat_gain += 0.10
-                elif "chamber_echo_link" in owned and clone_cap() > 0:  # legacy current-only
-                    heat_gain += 0.05
-                unbanked_heat = min(cfg.streak_cap, unbanked_heat + heat_gain)
-                unbanked_raw_cash += c_pay
+                # Combo
+                c_cap = cfg.combo_cap + (0.30 if "self_combo" in owned else 0.0)
+                combo_mult = 1.0 + min(c_cap, flow_stacks * cfg.combo_step)
+                flow_stacks = min(int(round(c_cap / cfg.combo_step)), flow_stacks + 1)
 
-            # Abyss death check while holding heat
-            if unbanked_heat > 0.25 and rng.random() < profile.abyss_death_prob_per_min * (dt_sec / 60.0):
-                if "phoenix_coil" in relics and (t_sec - last_phoenix_save_t >= 75.0):
-                    last_phoenix_save_t = t_sec
-                else:
-                    unbanked_heat *= 0.5
-                    unbanked_raw_cash *= 0.5
-                    abyss_deaths += 1
+                explore_mult = first_mult * storm_cash_mult * surge_cash_mult
+                payout_cash = raw_cash * combo_mult * explore_mult * cash_mult_global() * relay_mult()
+                payout_gems = raw_gems * storm_gem_mult * surge_gem_mult * gem_mult_global()
 
-            # Streak banking check
-            if unbanked_heat >= profile.bank_heat_threshold:
-                bonus_mult = 1.0 + min(cfg.streak_cap, unbanked_heat)
-                base_bank = cfg.streak_early_bank_factor if tier <= 2 else cfg.streak_bank_factor
-                bank_eff = base_bank + (0.10 if "self_flow" in owned else 0.0)
-                if "gilded_compass" in relics:
-                    bank_eff *= 1.25
-                bank_cash = unbanked_raw_cash * (bonus_mult - 1.0) * bank_eff
-                add_cash(bank_cash, "streak")
-                if unbanked_heat >= cfg.streak_min_gem_heat:
-                    add_gems(unbanked_heat * 0.75)
-                unbanked_heat = 0.0
-                unbanked_raw_cash = 0.0
+                cash += payout_cash
+                lifetime_cash += payout_cash
+                gems += payout_gems
+                income_room_cash += payout_cash
+                if tier >= 4:
+                    room_cash_t4_t5 += payout_cash
+                last_kinetic_time = t_sec
+                if interest_acquired_at is not None:
+                    post_interest_room_cash += payout_cash
 
-        # 2) Clone room clears
-        cc = clone_cap()
-        if cc > 0:
-            ct = min(tier, clone_tier())
-            ct_idx = ct - 1
-            cd_m = 1.0
-            if "chamber_sync" in owned:
-                cd_m *= 0.85
-            if "chamber_overclock" in owned:
-                cd_m *= 0.75
-            if "clock_gear" in relics:
-                cd_m *= 0.82  # matches GameConfig.RELICS.clock_gear (-18% clone spawn CD)
-            clones_per_min = cc * (60.0 / max(10.0, cfg.room_clear_cd_clone * cd_m)) * 0.65
-            c_raw = cfg.room_clear_cash[ct_idx] * cfg.clone_clear_mult * spec_payout * clones_per_min * (dt_sec / 60.0)
-            if "chamber_scavenger" in owned:
-                c_raw *= 1.25
-            add_cash(c_raw, "clone")
-            g_raw = cfg.room_clear_gems[ct_idx] * cfg.clone_gem_mult * spec_gem * clones_per_min * (dt_sec / 60.0)
-            clone_gem_frac += g_raw
-            if clone_gem_frac >= 1.0:
-                w = math.floor(clone_gem_frac)
-                clone_gem_frac -= w
-                add_gems(w)
+                # Streak / Heat accumulation
+                unbanked_heat = min(cfg.streak_cap, unbanked_heat + cfg.streak_tier_bonus[ti])
+                unbanked_raw_cash += raw_cash
 
-        # 3) Passive vault tubes & interest (kinetic-gated in redesigned)
-        if cfg.kinetic_window_sec > 0.0:
-            is_kinetically_active = (t_sec - last_manual_clear_sec) <= cfg.kinetic_window_sec
-            passive_mult = 1.0 if is_kinetically_active else cfg.idle_passive_mult
-        else:
-            passive_mult = 1.0
-        tube_rate = sum(rate for pid, rate in cfg.vault_tube_rates.items() if pid in owned)
-        if tube_rate > 0:
-            add_cash(tube_rate * dt_sec * passive_mult, "passive")
-        if "vault_interest" in owned:
-            cap = max(cfg.vault_interest_cap_min, cfg.vault_interest_cap_mult * cfg.room_clear_cash[t_idx])
-            interest_base = min(cash, cap)
-            add_cash(interest_base * cfg.vault_interest_rate_per_min * (dt_sec / 60.0) * passive_mult, "passive")
+                # Abyss death check (deterministic pseudo-random)
+                fall_p = arch.base_fall_prob * (0.85 if "self_grapple" in owned else 1.0)
+                if deterministic_rand(step * 31 + p_loop_guard * 3 + tier * 7 + ascension_count * 13) < fall_p:
+                    unbanked_heat *= (1.0 - cfg.death_streak_loss)
+                    unbanked_raw_cash *= (1.0 - cfg.death_streak_loss)
+                    flow_stacks = 0
 
-        # 4) Events (Core Surge) & Rolling Quests
-        if profile.surge_participation > 0 or profile.quest_rate > 0:
-            if profile.surge_participation > 0 and t_sec - last_surge_t >= cfg.core_surge_interval:
-                last_surge_t = t_sec
-                cash_pool = 3.0 * cfg.room_clear_cash[t_idx]
-                gem_pool = max(3.0, 2.0 * cfg.room_clear_gems[t_idx])
-                share = profile.surge_participation
-                add_cash(cash_pool * share, "events")
-                add_gems(gem_pool * share)
-                if share >= 0.25 and len(relics) < len(relic_pool) and rng.random() < 0.45:
-                    relics.add(rng.choice(relic_pool))
-                elif share >= 0.25:
-                    add_gems(3.0)
-            if profile.quest_rate > 0:
-                quest_timer += dt_sec
-                if quest_timer >= (165.0 / max(0.25, profile.quest_rate)):
-                    quest_timer = 0.0
-                    q_cash = cfg.room_clear_cash[t_idx] * rng.uniform(1.8, 3.2)
-                    if "perk_shift" in perks:
-                        q_cash *= 1.15
-                    q_gem = max(1.0, cfg.room_clear_gems[t_idx] * rng.uniform(1.0, 1.8))
-                    add_cash(q_cash, "events")
-                    add_gems(q_gem)
+                # Banking when heat hits archetype target
+                if unbanked_heat >= arch.target_heat:
+                    bonus_mult = 1.0 + unbanked_heat
+                    bank_cash = (bonus_mult - 1.0) * bank_eff_val() * unbanked_raw_cash * cash_mult_global()
+                    cash += bank_cash
+                    lifetime_cash += bank_cash
+                    income_bank_bonus += bank_cash
+                    if unbanked_heat >= 0.9:
+                        gems += max(1.0, raw_gems * 0.25) * gem_mult_global()
+                    unbanked_heat = 0.0
+                    unbanked_raw_cash = 0.0
 
-        # Gem-wall diagnostic
-        elig_now = [p for p in cfg.pads if is_eligible(p)]
-        if elig_now and not profile.is_passive_only:
-            cash_elig = [p for p in elig_now if p.currency == "cash"]
-            gem_elig = [p for p in elig_now if p.currency == "gems"]
-            if gem_elig and all(gems < p.cost for p in gem_elig):
-                if not cash_elig or all(cash >= p.cost for p in cash_elig):
-                    gem_wait_minutes += dt_sec / 60.0
+                # Next player clear interval scaled by speed factor (physical min traversal floor)
+                player_cd = max(cfg.player_clear_cd_floor, cfg.room_clear_cd_player / player_speed_factor())
+                player_cd_timer += player_cd
 
-        try_buy_pads(t_min)
-        if enable_ascensions:
-            try_ascend(t_min)
+        # 6. Clone swarm clears (run passively when chamber is unlocked; disabled only on interest-only AFK probe)
+        if (not is_parked_afk or arch.afk_keep_clones) and clone_count() > 0:
+            clone_cd_timer -= dt
+            c_loop_guard = 0
+            while clone_cd_timer <= 0.0 and c_loop_guard < 100:
+                c_loop_guard += 1
+                ctier = min(highest_clone_tier(), highest_unlocked_tier())
+                cti = ctier - 1
+                cc = clone_count()
+                c_mult = cfg.clone_clear_mult
+                if "chamber_echo_link" in owned:
+                    c_mult *= 1.15
+                if "chamber_pickup_aura" in owned:
+                    c_mult *= 1.15
+                if "chamber_speed_1" in owned:
+                    c_mult *= 1.10
+                if "chamber_overclock" in owned:
+                    c_mult *= 1.25
 
-    gaps = [unlock_times[i] - unlock_times[i - 1] for i in range(1, len(unlock_times))]
-    longest_gap = max(gaps) if gaps else float(max_minutes)
+                clone_cash = cc * cfg.room_clear_cash[cti] * c_mult * cash_mult_global() * 0.45
+                clone_gems = cc * cfg.room_clear_gems[cti] * cfg.clone_gem_mult * gem_mult_global() * 0.35
 
-    total_inc = inc_active_clears + inc_clone_clears + inc_streak + inc_events_quests + inc_passive
-    active_derived_share = (
-        (inc_active_clears + inc_streak + inc_events_quests) / total_inc if total_inc > 0 else 0.0
-    )
-    passive_share = inc_passive / total_inc if total_inc > 0 else 0.0
+                cash += clone_cash
+                lifetime_cash += clone_cash
+                gems += clone_gems
+                income_clone_cash += clone_cash
+                if interest_acquired_at is not None:
+                    post_interest_room_cash += clone_cash
+
+                cd_base = cfg.room_clear_cd_clone
+                if "chamber_rate_1" in owned:
+                    cd_base *= 0.85
+                if "chamber_overclock" in owned:
+                    cd_base *= 0.78
+                clone_cd = max(12.0, cd_base)
+                clone_cd_timer += clone_cd
+
+        # 7. Spend on pads
+        try_buy_pads(t_sec)
+
+        ever_owned_cash.update(owned & all_cash_pad_ids)
+        ever_owned_gem.update(owned & all_gem_pad_ids)
+
+        # 8. Track milestones
+        if milestones["t2_unlock"] is None and "launcher_t2" in owned:
+            milestones["t2_unlock"] = round(t_min, 2)
+            tier_unlock_ascension["t2_unlock"] = ascension_count
+        if milestones["t3_unlock"] is None and "launcher_t3" in owned:
+            milestones["t3_unlock"] = round(t_min, 2)
+            tier_unlock_ascension["t3_unlock"] = ascension_count
+        if milestones["t4_unlock"] is None and "launcher_t4" in owned:
+            milestones["t4_unlock"] = round(t_min, 2)
+            tier_unlock_ascension["t4_unlock"] = ascension_count
+        if milestones["t5_unlock"] is None and "launcher_t5" in owned:
+            milestones["t5_unlock"] = round(t_min, 2)
+            tier_unlock_ascension["t5_unlock"] = ascension_count
+        if milestones["all_cash_pads"] is None and ever_owned_cash == all_cash_pad_ids:
+            milestones["all_cash_pads"] = round(t_min, 2)
+        if milestones["all_gem_pads"] is None and ever_owned_gem == all_gem_pad_ids:
+            milestones["all_gem_pads"] = round(t_min, 2)
+
+        # 9. Ascension check
+        try_ascend(t_min)
+
+    total_income = income_room_cash + income_clone_cash + income_bank_bonus + income_drip_cash + income_interest_cash
+    total_income_safe = max(1.0, total_income)
+    kinetic_share = (income_room_cash + income_bank_bonus) / total_income_safe
+    clone_share = income_clone_cash / total_income_safe
+    interest_share = (income_drip_cash + income_interest_cash) / total_income_safe
+    active_share = kinetic_share + clone_share
+    afk_share = interest_share
+
+    post_total = post_interest_room_cash + post_interest_afk_cash
+    post_afk_share = (post_interest_afk_cash / post_total) if post_total > 0 else 0.0
+
+    # Sanity checks
+    assert math.isfinite(cash) and math.isfinite(gems) and math.isfinite(lifetime_cash)
+    assert cash >= 0 and gems >= 0 and lifetime_cash >= 0
 
     return {
-        "economy": cfg.name,
-        "playstyle": profile.name,
-        "enable_ascensions": enable_ascensions,
-        "milestones": milestones,
-        "lifetime_cash": round(lifetime_cash),
-        "total_shards_earned": total_shards_earned,
+        "mode": cfg.name,
+        "archetype": arch.name,
+        "minutes": minutes,
+        "dt": dt,
+        "max_ascensions": max_ascensions,
+        "final_cash": round(cash, 2),
+        "final_gems": round(gems, 2),
+        "lifetime_cash": round(lifetime_cash, 2),
         "ascension_count": ascension_count,
-        "pads_owned_end": len(owned),
-        "longest_unlock_gap_min": round(longest_gap, 1),
-        "gem_wait_min": round(gem_wait_minutes, 1),
-        "abyss_deaths": abyss_deaths,
-        "income_shares": {
-            "active_clears_pct": round(100.0 * inc_active_clears / max(1.0, total_inc), 1),
-            "clone_clears_pct": round(100.0 * inc_clone_clears / max(1.0, total_inc), 1),
-            "streak_pct": round(100.0 * inc_streak / max(1.0, total_inc), 1),
-            "events_quests_pct": round(100.0 * inc_events_quests / max(1.0, total_inc), 1),
-            "passive_pct": round(100.0 * passive_share, 1),
-            "active_derived_total_pct": round(100.0 * active_derived_share, 1),
+        "astral_shards": astral_shards,
+        "total_shards_earned": total_shards_earned,
+        "perks": list(perks),
+        "perk_count": len(perks),
+        "highest_tier": highest_unlocked_tier(),
+        "milestones": milestones,
+        "tier_unlock_ascension": tier_unlock_ascension,
+        "income_breakdown": {
+            "room_cash": round(income_room_cash, 2),
+            "clone_cash": round(income_clone_cash, 2),
+            "bank_bonus": round(income_bank_bonus, 2),
+            "drip_cash": round(income_drip_cash, 2),
+            "interest_cash": round(income_interest_cash, 2),
+        },
+        "kinetic_share_pct": round(kinetic_share * 100.0, 2),
+        "clone_share_pct": round(clone_share * 100.0, 2),
+        "interest_share_pct": round(interest_share * 100.0, 2),
+        "active_share_pct": round(active_share * 100.0, 2),
+        "afk_share_pct": round(afk_share * 100.0, 2),
+        "post_interest_afk_share_pct": round(post_afk_share * 100.0, 2),
+        "interest_acquired_min": round(interest_acquired_at / 60.0, 2) if interest_acquired_at is not None else None,
+        "t4_t5_dividend_vs_room_pct": round((dividend_t4_t5_cash / room_cash_t4_t5) * 100.0, 2) if room_cash_t4_t5 > 0 else 0.0,
+        "pad_totals": {
+            "count": len(cfg.pads),
+            "total_cash_cost": sum(p.cash_cost for p in cfg.pads),
+            "total_gem_cost": sum(p.gem_cost for p in cfg.pads),
         },
     }
 
 
-def summarize_economy(cfg: EconomyConfig, seed: int = 42, max_minutes: int = 240) -> Dict:
-    single_runs = [
-        simulate_run(cfg, p, seed=seed, max_minutes=max_minutes, enable_ascensions=False)
-        for p in PLAYSTYLES
-    ]
-    asc_runs = [
-        simulate_run(cfg, p, seed=seed, max_minutes=max_minutes, enable_ascensions=True)
-        for p in PLAYSTYLES
-    ]
-    passive_run = simulate_run(cfg, PASSIVE_ONLY_PROFILE, seed=seed, max_minutes=max_minutes, enable_ascensions=True)
-
-    a1_times = [r["milestones"]["ascension_1"] for r in asc_runs if r["milestones"]["ascension_1"] is not None]
-    t5_single_times = [r["milestones"]["launcher_t5"] for r in single_runs if r["milestones"]["launcher_t5"] is not None]
-    t5_asc_times = [r["milestones"]["launcher_t5"] for r in asc_runs if r["milestones"]["launcher_t5"] is not None]
-
-    a1_spread = round(max(a1_times) / min(a1_times), 2) if len(a1_times) >= 2 else None
-    t5_single_spread = round(max(t5_single_times) / min(t5_single_times), 2) if len(t5_single_times) >= 2 else None
-    t5_asc_spread = round(max(t5_asc_times) / min(t5_asc_times), 2) if len(t5_asc_times) >= 2 else None
-
-    shard_thresholds = compute_shard_thresholds(cfg, max_shards=8)
-
-    return {
-        "economy": cfg.name,
-        "pad_count": len(cfg.pads),
-        "branch_counts": {
-            b: sum(1 for p in cfg.pads if p.branch == b)
-            for b in ("clones", "acrobat", "launchers", "vault")
-        },
-        "t5_gem_wall_total": int(sum(p.cost for p in cfg.pads if p.currency == "gems")),
-        "shard_thresholds": shard_thresholds,
-        "shard_8_lifetime_cash": shard_thresholds[-1]["lifetime_cash"],
-        "a1_playstyle_spread": a1_spread,
-        "t5_single_playstyle_spread": t5_single_spread,
-        "t5_playstyle_spread": t5_asc_spread,
-        "single_runs": single_runs,
-        "runs": asc_runs,
-        "passive_afk_control": passive_run,
-    }
+def fmt_m(val: Optional[float], decimals: int = 2) -> str:
+    """Format an optional minute value safely without raising TypeError on None."""
+    if val is None:
+        return "-"
+    return f"{val:.{decimals}f}m"
 
 
-def fmt_min(val: Optional[float]) -> str:
-    return f"{val:.1f}m" if val is not None else ">240m"
+def format_table(results: List[Dict]) -> str:
+    lines = []
+    header = (
+        f"{'Mode':<9} {'Archetype':<19} {'T2 (Asc)':>10} {'T3 (Asc)':>10} {'T4 (Asc)':>10} {'T5 (Asc)':>10} "
+        f"{'Asc1':>6} {'Asc2':>6} {'Asc3':>6} {'Gems':>6} {'Prks':>4} "
+        f"{'Kin%':>6} {'Cln%':>6} {'Int%':>6} {'Lifetime$':>14}"
+    )
+    lines.append(header)
+    lines.append("-" * len(header))
+    for r in results:
+        m = r["milestones"]
+        ta = r["tier_unlock_ascension"]
 
+        def fmt_tier(key: str) -> str:
+            v = m[key]
+            a = ta[key]
+            if v is None:
+                return "-"
+            return f"{v:.1f}m(A{a})"
 
-def fmt_spread(val: Optional[float]) -> str:
-    return f"{val:.2f}x" if val is not None else "n/a"
-
-
-def fmt_delta(a: Optional[float], b: Optional[float]) -> str:
-    if a is None or b is None:
-        return "n/a"
-    return f"{(b - a):.1f}m"
-
-
-def print_report(cur: Dict, red: Dict) -> None:
-    print("=" * 102)
-    print("APEX CLONE TYCOON — ECONOMY & PROGRESSION SIMULATION (seed=42, horizon=240m)")
-    print("=" * 102)
-    for summary in (cur, red):
-        bc = summary["branch_counts"]
-        print(
-            f"\n--- {summary['economy'].upper()} ECONOMY "
-            f"(pads={summary['pad_count']} [clones={bc['clones']}, acrobat={bc['acrobat']}, "
-            f"launchers={bc['launchers']}, vault={bc['vault']}], "
-            f"T5 gem wall={summary['t5_gem_wall_total']} Gems, "
-            f"8th shard=${summary['shard_8_lifetime_cash']:,}) ---"
+        lines.append(
+            f"{r['mode']:<9} {r['archetype']:<19} "
+            f"{fmt_tier('t2_unlock'):>10} {fmt_tier('t3_unlock'):>10} {fmt_tier('t4_unlock'):>10} {fmt_tier('t5_unlock'):>10} "
+            f"{fmt_m(m['asc_1'], 1):>6} {fmt_m(m['asc_2'], 1):>6} {fmt_m(m['asc_3'], 1):>6} {fmt_m(m['all_gem_pads'], 1):>6} "
+            f"{r['perk_count']:>4} "
+            f"{r['kinetic_share_pct']:>5.1f}% {r['clone_share_pct']:>5.1f}% {r['interest_share_pct']:>5.1f}% "
+            f"{r['lifetime_cash']:>14,.0f}"
         )
-
-        # Table A: Clean Single-Run Pacing (no Ascension resets)
-        print("\n  [A] Single-Run Progression (enable_ascensions=False)")
-        header_a = (
-            f"  {'Playstyle':<16} {'T2':>6} {'T3':>6} {'T4':>6} {'T5':>6} "
-            f"{'T4->T5':>6} {'Apex':>6} {'Crown':>6} {'GemW':>6} {'Gap':>6}"
-        )
-        print(header_a)
-        print("  " + "-" * (len(header_a) - 2))
-        for r in summary["single_runs"]:
-            m = r["milestones"]
-            print(
-                f"  {r['playstyle']:<16} "
-                f"{fmt_min(m['launcher_t2']):>6} {fmt_min(m['launcher_t3']):>6} "
-                f"{fmt_min(m['launcher_t4']):>6} {fmt_min(m['launcher_t5']):>6} "
-                f"{fmt_delta(m['launcher_t4'], m['launcher_t5']):>6} "
-                f"{fmt_min(m['chamber_tier_apex']):>6} {fmt_min(m['gem_crown_aura']):>6} "
-                f"{r['gem_wait_min']:>5.1f}m {r['longest_unlock_gap_min']:>5.1f}m"
-            )
-        hyb_s = next(r for r in summary["single_runs"] if r["playstyle"] == "hybrid")
-        hsm = hyb_s["milestones"]
-        print(
-            f"  Single-run T5 Launcher spread: {fmt_spread(summary['t5_single_playstyle_spread'])} | "
-            f"Base Evolution (hybrid): "
-            f"S1={fmt_min(hsm['stage_1'])} -> S2={fmt_min(hsm['stage_2'])} -> "
-            f"S3={fmt_min(hsm['stage_3'])} -> S4={fmt_min(hsm['stage_4'])} -> "
-            f"S5={fmt_min(hsm['stage_5'])}"
-        )
-
-        # Table B: With Ascensions
-        print("\n  [B] Full Loop With Ascensions (enable_ascensions=True)")
-        header_b = (
-            f"  {'Playstyle':<16} {'T2':>6} {'T3':>6} {'T4':>6} {'T5':>6} "
-            f"{'T4->T5':>6} {'Apex':>6} {'Asc1':>6} {'Asc2':>6} {'Asc3':>6} "
-            f"{'A1->A2':>6} {'A2->A3':>6} {'Act%':>5} {'Pas%':>5}"
-        )
-        print(header_b)
-        print("  " + "-" * (len(header_b) - 2))
-        for r in summary["runs"]:
-            m = r["milestones"]
-            inc = r["income_shares"]
-            print(
-                f"  {r['playstyle']:<16} "
-                f"{fmt_min(m['launcher_t2']):>6} {fmt_min(m['launcher_t3']):>6} "
-                f"{fmt_min(m['launcher_t4']):>6} {fmt_min(m['launcher_t5']):>6} "
-                f"{fmt_delta(m['launcher_t4'], m['launcher_t5']):>6} "
-                f"{fmt_min(m['chamber_tier_apex']):>6} "
-                f"{fmt_min(m['ascension_1']):>6} {fmt_min(m['ascension_2']):>6} {fmt_min(m['ascension_3']):>6} "
-                f"{fmt_delta(m['ascension_1'], m['ascension_2']):>6} "
-                f"{fmt_delta(m['ascension_2'], m['ascension_3']):>6} "
-                f"{inc['active_derived_total_pct']:>4.1f}% {inc['passive_pct']:>4.1f}%"
-            )
-        p = summary["passive_afk_control"]
-        print(
-            f"  {'passive_afk':<16} (control, same try_ascend: lifetime=${p['lifetime_cash']:,}, "
-            f"ascensions={p['ascension_count']}, shards={p['total_shards_earned']}, "
-            f"pads={p['pads_owned_end']}, passive_share={p['income_shares']['passive_pct']}%)"
-        )
-        print(
-            f"  Playstyle spread (with ascensions): "
-            f"Ascension 1 = {fmt_spread(summary['a1_playstyle_spread'])} | "
-            f"T5 Launcher = {fmt_spread(summary['t5_playstyle_spread'])}"
-        )
-
-        # Shard thresholds
-        st_str = " | ".join(f"S{row['shards']}=${row['lifetime_cash']:,}" for row in summary["shard_thresholds"])
-        print(f"  Shard thresholds: {st_str}")
+    return "\n".join(lines)
 
 
-def main() -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Apex Clone Tycoon Economy Simulator")
-    parser.add_argument("--json", action="store_true", help="Print JSON summary instead of tables")
-    parser.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed")
-    parser.add_argument("--minutes", type=int, default=240, help="Simulation horizon in minutes")
-    args = parser.parse_args()
+    parser.add_argument("--mode", choices=("current", "proposed", "both"), default="both")
+    parser.add_argument("--minutes", type=int, default=120)
+    parser.add_argument("--dt", type=float, default=1.0, help="Simulation step in seconds (default: 1.0)")
+    parser.add_argument("--max-ascensions", type=int, default=3, help="Max ascensions for main table (default: 3)")
+    parser.add_argument("--json", action="store_true", help="Output JSON instead of tables")
+    args = parser.parse_args(argv)
 
-    cur = summarize_economy(CURRENT_ECONOMY, seed=args.seed, max_minutes=args.minutes)
-    red = summarize_economy(REDESIGNED_ECONOMY, seed=args.seed, max_minutes=args.minutes)
+    configs: List[EconomyConfig] = []
+    if args.mode in ("current", "both"):
+        configs.append(build_current_config())
+    if args.mode in ("proposed", "both"):
+        configs.append(build_proposed_config())
+
+    results: List[Dict] = []
+    for cfg in configs:
+        for arch in ARCHETYPES:
+            results.append(simulate(cfg, arch, minutes=args.minutes, dt=args.dt, max_ascensions=args.max_ascensions))
+
+    # Extended late-perk & Stage 4 Monument check (max_ascensions=10) for PROPOSED active archetypes
+    extended_results: List[Dict] = []
+    if args.mode in ("proposed", "both"):
+        pro_cfg = build_proposed_config()
+        for arch in ARCHETYPES:
+            if not arch.is_afk_probe:
+                extended_results.append(simulate(pro_cfg, arch, minutes=args.minutes, dt=args.dt, max_ascensions=10))
 
     if args.json:
-        print(json.dumps({"current": cur, "redesigned": red}, indent=2))
-    else:
-        print_report(cur, red)
+        payload = {
+            "minutes": args.minutes,
+            "dt": args.dt,
+            "max_ascensions": args.max_ascensions,
+            "mode": args.mode,
+            "results": results,
+            "extended_monument_check": extended_results,
+        }
+        print(json.dumps(payload, indent=2))
+        return 0
+
+    print(f"=== Apex Clone Tycoon Economy Simulation ({args.minutes} min, dt={args.dt:g}s) ===")
+    for cfg in configs:
+        total_cash = sum(p.cash_cost for p in cfg.pads)
+        total_gems = sum(p.gem_cost for p in cfg.pads)
+        print(f"  [{cfg.name}] {len(cfg.pads)} pads | Total Cash: ${total_cash:,.0f} | Total Gems: {total_gems:,.0f}◆ | Ascend Min: ${cfg.ascend_min_lifetime:,.0f}")
+    print()
+    print(format_table(results))
+    print()
+    print("Dual AFK Probe Detail:")
+    for r in results:
+        if r["archetype"] in ("afk_interest_probe", "afk_clones_on_probe"):
+            print(
+                f"  [{r['mode']}] {r['archetype']:<20} | acquired at {fmt_m(r['interest_acquired_min'])} | "
+                f"Kin={r['kinetic_share_pct']:.2f}% Cln={r['clone_share_pct']:.2f}% Int={r['interest_share_pct']:.2f}% | "
+                f"interest earned: ${r['income_breakdown']['interest_cash']:,.0f} | "
+                f"clone cash: ${r['income_breakdown']['clone_cash']:,.0f} | "
+                f"lifetime: ${r['lifetime_cash']:,.0f}"
+            )
+    pro_active = [
+        r for r in results
+        if r["mode"] == "PROPOSED" and r["archetype"] not in ("afk_interest_probe", "afk_clones_on_probe")
+    ]
+    if pro_active:
+        print()
+        print("PROPOSED Pacing & Spread Summary (exact ratios):")
+        t5_vals = [r["milestones"]["t5_unlock"] for r in pro_active if r["milestones"]["t5_unlock"] is not None]
+        asc3_vals = [r["milestones"]["asc_3"] for r in pro_active if r["milestones"]["asc_3"] is not None]
+        if t5_vals:
+            print(f"  T5 unlock spread:   {max(t5_vals):.2f}m / {min(t5_vals):.2f}m = {max(t5_vals)/min(t5_vals):.2f}x")
+        if asc3_vals:
+            print(f"  Asc3 spread:        {max(asc3_vals):.2f}m / {min(asc3_vals):.2f}m = {max(asc3_vals)/min(asc3_vals):.2f}x")
+        print("  Ascension deltas & T4/T5 kinetic dividend vs room-clear Cash:")
+        for r in pro_active:
+            m = r["milestones"]
+            d1 = m["asc_1"]
+            d2 = (m["asc_2"] - m["asc_1"]) if (m["asc_2"] is not None and m["asc_1"] is not None) else None
+            d3 = (m["asc_3"] - m["asc_2"]) if (m["asc_3"] is not None and m["asc_2"] is not None) else None
+            t4t5 = (m["t5_unlock"] - m["t4_unlock"]) if (m["t5_unlock"] is not None and m["t4_unlock"] is not None) else None
+            print(
+                f"    {r['archetype']:<16} | T4->T5={fmt_m(t4t5)} | "
+                f"Asc0->1={fmt_m(d1)} | Asc1->2={fmt_m(d2)} | Asc2->3={fmt_m(d3)} | "
+                f"T4/T5 div={r['t4_t5_dividend_vs_room_pct']:.2f}%"
+            )
+    if extended_results:
+        print()
+        print(f"PROPOSED Extended Late-Perk & Monument Check ({args.minutes} min, dt={args.dt:g}s, max_ascensions=10):")
+        for r in extended_results:
+            m = r["milestones"]
+            print(
+                f"    {r['archetype']:<16} | Asc={r['ascension_count']:>2} | Stars={r['total_shards_earned']:>2}★ | "
+                f"perk_golden={fmt_m(m['perk_golden'])} | 6★={fmt_m(m['monument_6star'])} | 10★+={fmt_m(m['monument_10star'])} | "
+                f"Perks={len(r['perks'])} ({','.join(r['perks']) or '-'})"
+            )
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
