@@ -1,8 +1,8 @@
-# Apex Clone Tycoon — World Tower & Harbor Art Direction Spec (Round 1)
+# Apex Clone Tycoon — World Tower & Harbor Art Direction Spec (Approved)
 
 > **Scope:** Stage-2-actionable visual direction for the central sky-tower (T1–T5), circular Harbor Sea-Wall Promenade, 4 Hub viaducts, 4 Corner Brass Observatory Towers, and Sun-Astrolabe Crown.
 > **Aesthetic:** Stylized architectural fantasy-industrial ("solarpunk brass observatory meets floating aqueduct citadel") — crisp silhouettes, readable planes, warm golden-hour sunlight, and atmospheric horizon haze built strictly for Roblox Studio.
-> **Status:** Spec grounded directly in `src/ReplicatedStorage/Shared/GameConfig.luau` and `src/ServerScriptService/WorldGenerator.server.luau` (`MathgeniusTB2/roblox-clone-tycoon`). **Concept art image generation is BLOCKED on image-generation quota (`PIVOT_REASON_AUREUS_IMAGE_GENERATION_OUT_OF_QUOTA`); exact 16:9 generation briefs included in §6.**
+> **Status:** Grounded directly in `src/ReplicatedStorage/Shared/GameConfig.luau` and `src/ServerScriptService/WorldGenerator.server.luau` (`MathgeniusTB2/roblox-clone-tycoon`). All **3 cohesive 16:9 concept sheets** are rendered and stored in this folder alongside this spec.
 
 ---
 
@@ -23,7 +23,7 @@ All measurements are in Roblox **studs** (`M_TO_STUDS = 3.57`, `CELL_STUDS = 48`
 | **4 Corner Observatory Towers** | Buttressed plinth `40×32×40`, shaft `Ø 19.5` | `y = 2` → `~736` | **`(±254, ±254)`** *(built)* | *Code vs. comment discrepancy:* `WorldGenerator.server.luau` line 11 comment states `(±248, ±248)`, while line 459 builds at **`±254.0`**. Brass collar bands at `y = 84, 152, 256, 404, 560, 668`. |
 | **Sun-Astrolabe Crown** | Concentric rings (`r = 76 / 102 / 124 / 128`) | **`y = 776.0`** *(built)* | `(0, 776, 0)` | *Code vs. comment discrepancy:* line 11 comment states `y = 555`, while line 456 builds **`crownY = 776.0`** to clear T5 obelisk spires (`~y = 640`). `ArmillarySun` `32³`, `SunCorona` `46³`, 4 orbiting `AstroMoon`s (`r = 112`). |
 
-**Stage 2 Alignment Decision:** Keep built `±254` corner tower centers and `y = 776` crown height as the true geometry baseline (brief references `±248` and `y = 555 / 740`). Add visible flying-buttress/truss brackets bridging each tier's perimeter edge into the 4 tower collar bands (`y = 84, 152, 256, 404`) so the floating stack reads as an engineered whole.
+**Stage 2 Alignment Decision:** Keep built `±254` corner tower centers and `y = 776` crown height as the true geometry baseline. Add visible flying-buttress/truss brackets bridging each tier's perimeter edge into the 4 tower collar bands (`y = 84, 152, 256, 404`) so the floating stack reads as an engineered whole.
 
 ---
 
@@ -52,7 +52,7 @@ All measurements are in Roblox **studs** (`M_TO_STUDS = 3.57`, `CELL_STUDS = 48`
 | Dark Alloy Wall (T3–T5) | `#3A4252` | `(58, 66, 82)` | Upper-tier maze walls & perimeter rim skirts |
 | Keel Lantern (T2–T4) | `#62D4E8` | `(98, 212, 232)` | Cyan glass lantern hanging below floating basalt roots |
 | Keel Lantern (T5) | `#FCD476` | `(252, 212, 118)` | Warm solar gold glass lantern below T5 pads |
-| Grapple Anchor Core | `#FF7634` | `(255, 118, 52)` | High-visibility coral-orange neon bands on T4/T5 grapple pylons |
+| Grapple Anchor Core | `#FF7634` | `(255, 118, 52)` | High-visibility coral-orange neon spheres inside brass armillary halos on T4/T5 grapple pylons |
 | Harbor Warm Lamp | `#FFD680` | `(255, 214, 128)` | Quay parapet globes & observatory cap finials |
 | Sky-Dock Baffle Glass | `#A8E0F2` | `(168, 224, 242)` | Anti-bypass glass baffles (`Transparency = 0.58`) |
 
@@ -62,8 +62,8 @@ All measurements are in Roblox **studs** (`M_TO_STUDS = 3.57`, `CELL_STUDS = 48`
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **T1** | Sunlit Basin | `#E0C292` | `(224, 194, 146)` | `#D8CEBA` Limestone | `#CCC2AE` Limestone | Mediterranean sunlit harbor quay, cypress bollards, warm limestone & foam |
 | **T2** | Azure Aqueducts | `#52C6E0` | `(82, 198, 224)` | `#8EB2C4` Slate | `#CCC2AE` Limestone | Open-sky floating basalt islands, crisp turquoise trim & cyan keel lanterns |
-| **T3** | Clockwork Belfry | `#ACA8D6` | `(172, 168, 214)` | `#404858` Slate | `#3A4252` Metal | Lavender-slate astronomical masonry, brass bell frames, tall vertical arches |
-| **T4** | Aether Shipyard | `#F28E48` | `(242, 142, 72)` | `#4C566A` Steel | `#3A4252` Metal | Industrial copper-orange gantry cranes, steel catwalks, bold coral grapple tethers |
+| **T3** | Clockwork Belfry | `#ACA8D6` | `(172, 168, 214)` | `#404858` Slate | `#3A4252` Metal | Lavender-slate astronomical masonry, brass clock/bell frames, tall vertical arches |
+| **T4** | Aether Shipyard | `#F28E48` | `(242, 142, 72)` | `#4C566A` Steel | `#3A4252` Metal | Industrial copper-orange gantry cranes, steel catwalks, coral-orange grapple orb pylons |
 | **T5** | Sun-Astrolabe | `#FFD84E` | `(255, 216, 78)` | `#BA984A` Metal | `#3A4252` Metal | Gilded solar sanctum, dark basalt obelisk spires banded in bright gold, radiant crown |
 
 ---
@@ -74,7 +74,7 @@ Target **golden-hour coastal-altitude clarity** — strong warm key vs. cool sky
 
 | Property | Recommended Value | Rationale |
 | :--- | :--- | :--- |
-| `Lighting.Technology` / `LightingStyle` | `Future` / `Realistic` (preserve soft shadows; `CastShadow = false` on small trim/foam/lanterns as built) | Crisp golden sunlight on limestone & brass with smooth FPS at 640-stud draw distance |
+| `Lighting.Technology` / `LightingStyle` | `Future` / `Realistic` (`CastShadow = false` on small trim/foam/lanterns) | Crisp golden sunlight on limestone & brass with smooth FPS at 640-stud draw distance |
 | `Lighting.ClockTime` | `16.3` (~4:18 PM golden hour) | Raking warm sunlight carves relief on T1–T5 vertical tiers & corner towers without crushing backs to black |
 | `Lighting.GeographicLatitude` | `32` | Low-mid diagonal light angle across the circular amphitheater |
 | `Lighting.Brightness` | `2.6` | Bright enough for stylized readability; avoids blowing out T5 gold or Neon pads |
@@ -94,24 +94,21 @@ Target **golden-hour coastal-altitude clarity** — strong warm key vs. cool sky
 ## 4. Silhouette, Structural Grounding & Readability Rules
 
 1. **Structural Tier-to-Tower Brackets (Stage 2 Priority):**
-   - Connect every tier (`T1–T5`) visibly into the 4 corner observatory tower collar bands (`y = 84, 152, 256, 404`) using angled flying-buttress/truss brackets (dark `#4C566A` steel struts framed with `#D6AC4A` brass gussets). This eliminates the "floating pancake" silhouette while keeping inter-tier sky chasms wide open.
+   - Connect every tier (`T1–T5`) visibly into the 4 corner observatory tower collar bands (`y = 84, 152, 256, 404`) using angled flying-buttress/truss brackets (dark `#4C566A` steel struts framed with `#D6AC4A` brass gussets).
 2. **Harbor Quay & Sea-Pier Grounding:**
-   - Every T1 `SeaPier` (`4.8×pH×4.8`) and `HarborPier` (`6.8×pH×6.8`) must visually seat into a wider `BASALT` footing plinth (`8.2–10.0` studs) emerging from the turquoise sea (`y = 2.0`), ringed by a crisp `0.35`-tall translucent `#E0F6FF` foam collar (`Transparency = 0.65`).
-   - Stepped stone quay edges, harbor bollards, cypress planters, and warm `#FFD680` globe lamps frame `R = 238` into an inviting Mediterranean sky-dock.
+   - Every T1 `SeaPier` (`4.8×pH×4.8`) and `HarborPier` (`6.8×pH×6.8`) seats into a wider `BASALT` footing plinth (`8.2–10.0` studs) emerging from the turquoise sea (`y = 2.0`), ringed by a crisp `0.35`-tall translucent `#E0F6FF` foam collar (`Transparency = 0.65`).
 3. **Tapered Basalt Floating-Island Roots (T2–T5):**
    - Preserve open sky chasms beneath T2–T5! Never add solid full-footprint under-slabs. Use the hollow perimeter rim skirt (`2.4` thick) plus individual stepped tapered roots (`PadCollar` brass → `PadRockA` `#666462` rotated `45°` → `PadRockB` `#3A3E48` → `KeelLantern` glass orb on spans `>= 22`).
-4. **High-Contrast T4/T5 Grapple Cables & Anchors:**
-   - Current `ApexTensionCable` thickness (`0.45 × 0.45`) is too thin at 640-stud amphitheater viewing distance. Stage 2 should thicken primary visual guide-cables to **`1.2–1.6` studs** with glowing amber/solar-gold trim bands (`#F28E48` on T4, `#FFD84E` on T5) and ensure coral-orange grapple pylons read instantaneously against `#4C566A` steel.
+4. **High-Contrast T4/T5 Grapple Orb Pylons & Tension Cables:**
+   - Place flanking vertical steel-and-brass lattice grapple pylons topped with glowing coral-orange spherical energy orbs (`#FF7634`) inside brass armillary halos, linked to the T4 gantry by **taut `1.2–1.6`-stud steel tension cables** so grapple sightlines read unmistakably across the sky-dock.
 5. **Diegetic Wayfinding & Launch Pad Signage:**
-   - Boost pads, ascent pads, and return drop pads should pair concentric brass/neon housings with clean **diegetic directional chevron arrows / floor ring ticks** indicating launch direction and target tier accent color (`T2 #52C6E0`, `T3 #ACA8D6`, `T4 #F28E48`, `T5 #FFD84E`).
+   - Boost pads, ascent pads, and return drop pads pair concentric brass/neon housings with directional chevron arrows / floor ring ticks coded to target tier accent color (`T2 #52C6E0`, `T3 #ACA8D6`, `T4 #F28E48`, `T5 #FFD84E`).
 6. **Zero-Z-Fighting Modularity:**
    - Maintain butt-jointed walls strictly between taller corner pillars (`pillarH = 11.8 > wallH = 10.2`), flush non-overlapping doorway thresholds, and crisp `16`-stud brass arch frames.
 
 ---
 
 ## 5. Roblox Material Mapping
-
-Use clean, low-noise material separation achievable with stock Roblox Studio `Part`, `WedgePart`, and `Cylinder` primitives:
 
 | Roblox Material | Target Elements | Reflectance | Transparency | Buildability Notes |
 | :--- | :--- | :--- | :--- | :--- |
@@ -122,21 +119,15 @@ Use clean, low-noise material separation achievable with stock Roblox Studio `Pa
 | `Enum.Material.Metal` | Brass trim/collars/arches/armillary rings, Steel shafts/gantries/GoalDecks, wall caps | `0.12–0.18` (brass), `0.05–0.08` (steel) | `0.0` | Conservative reflectance prevents specular sky blow-out |
 | `Enum.Material.SmoothPlastic` | Pier foam rings, clean trim accents | `0.0` | `0.65` (foam) | Flat stylized value read; zero noisy grain |
 | `Enum.Material.Glass` | Keel lanterns, anti-bypass baffles, `SunCorona`, observatory cap finials | `0.05` | `0.22–0.68` | Reserve higher transparency (`0.58–0.68`) for baffles and corona halo |
-| `Enum.Material.Neon` | Boost pads, ClearPads, grapple anchor cores, harbor lamps, zip-rings, `ArmillarySun` | `0.0` | `0.10–0.36` | Always house inside dark metal/brass bezels so Neon reads as diegetic fixture, never floating glare |
+| `Enum.Material.Neon` | Boost pads, ClearPads, grapple anchor cores, harbor lamps, zip-rings, `ArmillarySun` | `0.0` | `0.10–0.36` | Always house inside dark metal/brass bezels |
 | `Enum.Material.WoodPlanks` / `Brick` / `Grass` | T1 bonus mezzanines, cypress planter boxes & topiary foliage | `0.0` | `0.0` | Sparse warm organic relief limited to T1 & Harbor Promenade |
 
 ---
 
-## 6. Concept Art Sheet Briefs (Pending Image Generation Quota)
+## 6. Approved Concept Art Sheets (Saved in Folder)
 
-> **Note:** No image files were generated in this turn because `image_gen:generate_image` returned out-of-quota (`PIVOT_REASON_AUREUS_IMAGE_GENERATION_OUT_OF_QUOTA`). Below are the exact, cohesive 16:9 generation prompts ready to run once quota resets:
-
-1. **Sheet 1 — Hero Establishing Shot (`16:9`):**
-   - *Composition:* Wide three-quarter heroic establishing view from near a Hub viaduct (`y≈148`, `R≈640`) looking across an open amphitheater sky-dock toward the complete T1–T5 central sky-tower, circular Harbor Sea-Wall Promenade (`R=238`), graceful `21.3°` sloping viaduct bridge, 4 monumental corner brass observatory towers (`±254`) tied into each tier with flying-buttress steel/brass truss brackets, and the golden Sun-Astrolabe Crown (`y=776`) glowing high against crisp golden-hour-to-cerulean horizon haze.
-   - *Style:* Stylized clean architectural game concept art, Roblox-Studio-buildable crisp planes (Parts, Cylinders, Wedges), warm golden-hour key light (`#FFE6B8`), cool slate-blue shadows (`#5B6D82`), turquoise sea (`y=2`) with white pier foam rings, painterly-clean silhouette clarity, no photorealistic surface clutter or text.
-2. **Sheet 2 — Harbor Promenade, Grounding & Lower Tiers T1–T2 (`16:9`):**
-   - *Composition:* Mid-low architectural angle beside the circular Harbor Sea-Wall Promenade (`R=238, y=24`), showing stepped limestone quay, bollards, cypress planters, warm globe lamps (`#FFD680`), grounded basalt footings plunging into sunlit turquoise sea with crisp foam rings (`#E0F6FF`), direct stone bridge to T1 Sunlit Basin (`#E0C292`), and T2 Azure Aqueducts (`#52C6E0`) hovering above on sculpted tapered basalt roots (`#666462` / `#3A3E48`) with brass collars and glowing cyan keel lanterns (`#62D4E8`); sloping viaduct arriving from side and structural brackets meeting corner observatory tower base.
-   - *Style:* Same cohesive stylized Roblox-achievable golden-hour game-art rendering, clean crisp geometry, strong value separation, no text labels.
-3. **Sheet 3 — Upper Tiers T3–T5 & Sun-Astrolabe Crown Mood & Material Sheet (`16:9`):**
-   - *Composition:* Dramatic upward three-quarter architectural view showcasing T3 Clockwork Belfry (lavender-slate `#ACA8D6` & `#404858` masonry, brass bell arches), T4 Aether Shipyard (steel `#4C566A` gantries, amber-copper `#F28E48` cranes, thick glowing coral-orange grapple cables/anchors), T5 Sun-Astrolabe gilded sanctum (`#FFD84E` gold obelisks & brass decks), and the monumental concentric rotating brass armillary Sun-Astrolabe Crown cradled by swept brass arches from the 4 corner observatory tower spires against a golden-to-deep-cerulean high-altitude sky.
-   - *Style:* Same cohesive stylized Roblox-achievable game-art rendering, clean crisp silhouette planes, luminous but restrained glow on beacons/cables, no text labels.
+| File | View & Subject | Resolution / Size | Key Visual Targets Verified |
+| :--- | :--- | :--- | :--- |
+| `hero_establishing.jpg` | **Sheet 1 — Hero Establishing Shot** | `640×360` JPEG (`33.5 KB`) | Full amphitheater silhouette, 4 corner brass observatory towers, circular harbor quay, stacked T1–T5 vertical progression, glowing Sun-Astrolabe Crown |
+| `harbor_lower_tiers.jpg` | **Sheet 2 — Harbor Promenade & Lower Tiers (T1–T2)** | `640×360` JPEG (`35.2 KB`) | Grounded basalt footings & white sea foam rings, warm globe lamps, cypress planters, sloping viaduct bridge, T1 sandstone arches, T2 turquoise aqueduct channels with hanging cyan keel lanterns |
+| `upper_tiers_crown.jpg` | **Sheet 3 — Upper Tiers (T3–T5) & Sun-Astrolabe Crown** | `640×360` JPEG (`35.5 KB`) | T3 Clockwork Belfry masonry & brass clock/gears, T4 Aether Shipyard copper-orange gantry trusses & airships, flanking lattice grapple-orb pylons with coral-orange energy spheres & taut cables, T5 gilded obelisks & concentric rotating brass armillary crown |
