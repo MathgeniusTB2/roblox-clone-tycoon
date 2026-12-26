@@ -548,3 +548,502 @@ def add_arc_tracers(name, start, end, peak_boost, count, mat_bead, col, radius=0
     for i in range(count):
         frac = (i / max(1, count - 1)) if count > 1 else 0.5
         target = start_s + (end_s - start_s) * frac
+        while idx < samples - 1 and cum[idx + 1] < target:
+            idx += 1
+        seg = max(1e-6, cum[idx + 1] - cum[idx])
+        alpha = (target - cum[idx]) / seg
+        p = pts[idx].lerp(pts[idx + 1], alpha)
+        r = radius * (1.0 - 0.30 * max(0.0, (frac - 0.5) / 0.5))
+        add_sphere(f"{name}_{i}", p, (r, r, r), mat_bead, col, segs=8, rings=5)
+
+
+# ---------------------------------------------------------------------------
+# Scene Assembly
+# ---------------------------------------------------------------------------
+
+def build_scene():
+    clear_scene()
+    c_early = get_or_make_col("stage_early")
+    c_mid = get_or_make_col("stage_mid")
+    c_late = get_or_make_col("stage_late")
+    c_asc = get_or_make_col("stage_ascended")
+
+    # Rich cool twilight slate + teal moss + indigo-violet amethyst (crisp mid-tone separation, ZERO white clipping!)
+    m_slate = make_cel_mat("Slate", (118, 142, 192), emit_fill=0.56)
+    m_slate_mid = make_cel_mat("SlateMid", (76, 98, 142), emit_fill=0.49)
+    m_slate_dark = make_cel_mat("SlateDark", (30, 42, 68), emit_fill=0.38)
+    m_moss = make_cel_mat("BioMoss", (62, 182, 182), emit_fill=0.58)
+    m_moss_hi = make_cel_mat("BioMossHi", (94, 218, 212), emit_fill=0.61)
+    m_deck = make_cel_mat("CausewayDeck", (162, 192, 228), emit_fill=0.68)
+    m_cyan = make_emit_mat("RuneCyan", (46, 222, 236), strength=0.98)
+    m_rune_soft = make_cel_mat("RuneTealSoft", (74, 186, 210), emit_fill=0.62)
+    m_cyan_pad = make_cel_mat("PadCyanSoft", (56, 176, 200), emit_fill=0.60)
+    m_water = make_emit_mat("BioWater", (54, 206, 230), strength=0.94)
+    m_foam = make_cel_mat("BioFoam", (176, 228, 240), emit_fill=0.68)
+    m_mist = make_cel_mat("BioMist", (148, 204, 226), emit_fill=0.64)
+    m_teal = make_cel_mat("BioTealDome", (58, 186, 196), emit_fill=0.56)
+    # Richly shaded indigo-violet amethyst (values kept well below 230 so zero white clipping!)
+    m_ame_deep = make_cel_mat("AmethystDeep", (98, 58, 178), emit_fill=0.50)
+    m_ame_mid = make_cel_mat("AmethystMid", (140, 86, 220), emit_fill=0.52)
+    m_ame_hi = make_cel_mat("AmethystLilac", (178, 132, 240), emit_fill=0.54)
+    m_gold = make_cel_mat("ArcaneGold", (218, 178, 72), emit_fill=0.54)
+    m_astro_gold = make_emit_mat("AstroGoldLuminous", (248, 220, 126), strength=1.18)
+    m_gold_emit = make_emit_mat("GoldEmit", (236, 198, 92), strength=1.08)
+    m_tracer = make_emit_mat("TracerCyan", (96, 242, 255), strength=1.18)
+    m_beam = make_fade_beam_mat("BeamGold", (242, 218, 134), strength=1.18)
+
+    # ===== STAGE: EARLY =====
+    # Tall asymmetric split-spire jagged crystalline crag with deep central cleft!
+    # Western lower-mid shard ridge
+    add_jagged_crag_block("CragBase", -0.5, -2.5, -3.2, 1.3, 24.0, 17.5, m_slate_mid, m_moss, c_early, segs=10, tilt_x=0.8, seed=10)
+    add_jagged_crag_block("CragWestLow", -11.5, -2.2, 0.8, 7.6, 12.2, 12.0, m_slate, m_moss_hi, c_early, segs=8, tilt_x=-2.2, top_taper=0.86, seed=21)
+    add_jagged_crag_block("CragWestMid", -12.5, 4.2, 7.2, 13.8, 9.6, 8.8, m_slate_mid, m_moss, c_early, segs=8, tilt_x=-2.8, top_taper=0.80, seed=32)
+
+    # Eastern towering jagged crystalline monolith ridge (tapered facets, NOT boxy tilted slabs!)
+    add_jagged_crag_block("CragEastLow", 10.5, -1.5, 0.8, 9.8, 11.4, 10.6, m_slate, m_moss, c_early, segs=7, tilt_x=1.6, top_taper=0.76, seed=43)
+    add_jagged_crag_block("CragEastMid", 9.8, 4.8, 9.2, 16.6, 9.4, 8.6, m_slate_mid, m_moss_hi, c_early, segs=7, tilt_x=1.8, top_taper=0.68, seed=54)
+    # Continuous tapered dark-slate spire core anchoring CragSummit down to lower crags (zero sky gap in EARLY/MID!)
+    add_jagged_crag_block("CragSummitCoreLow", 0.0, 7.2, -2.5, 9.2, 9.8, 8.6, m_slate_dark, m_slate_mid, c_early, segs=8, tilt_x=0.2, top_taper=0.78, seed=60)
+    add_jagged_crag_block("CragSummitCoreHi", 0.0, 8.6, 8.2, 13.8, 8.2, 7.2, m_slate_dark, m_slate_mid, c_early, segs=8, tilt_x=0.4, top_taper=0.86, seed=62)
+    add_crystal_shard("SummitCoreButtL", (-5.2, 6.4, 2.0), 2.8, 13.5, (0.06, 0.12, 0.4), m_slate_mid, c_early, segs=5)
+    add_crystal_shard("SummitCoreButtR", (5.4, 6.8, 2.2), 2.9, 13.8, (0.05, -0.14, 1.1), m_slate_dark, c_early, segs=5)
+    add_jagged_crag_block("CragSummit", 0.0, 9.6, 12.0, 21.6, 7.8, 6.8, m_slate, m_moss_hi, c_early, segs=7, tilt_x=0.5, top_taper=0.84, seed=65)
+    # Sculpted flanking crystalline buttress shards breaking up eastern monolith silhouettes
+    add_crystal_shard("EastLowFacetL", (5.2, -7.2, -0.4), 2.8, 6.2, (0.08, 0.14, 0.25), m_slate_mid, c_early, segs=5)
+    add_crystal_shard("EastLowFacetR", (15.8, -6.2, 1.2), 3.6, 8.8, (0.06, -0.18, 0.72), m_slate_dark, c_early, segs=5)
+    add_crystal_shard("EastMidFacetL", (5.4, 0.2, 9.0), 2.8, 7.8, (0.10, 0.12, 0.42), m_slate, c_early, segs=5)
+    add_crystal_shard("EastMidFacetR", (14.4, 2.2, 9.2), 3.1, 8.4, (0.05, -0.16, 1.15), m_slate_dark, c_early, segs=5)
+
+    # Deepened sculpted tapered crystalline underside keel (not flat with stubby nubs)
+    for idx, (ox, oy, oz, rad, h, rot, mat) in enumerate([
+        (0.0, -0.4, -14.8, 13.2, 18.2, (math.pi + 0.05, 0.08, 0.3), m_slate_dark),
+        (-10.8, -3.5, -11.6, 7.8, 14.8, (math.pi + 0.14, -0.22, 0.8), m_slate_mid),
+        (11.6, -3.2, -12.0, 8.2, 15.6, (math.pi - 0.12, 0.20, 1.4), m_slate),
+        (-4.5, 4.8, -15.4, 6.4, 13.2, (math.pi + 0.10, -0.12, 2.1), m_ame_deep),
+        (5.8, 4.2, -16.0, 5.8, 13.8, (math.pi - 0.10, 0.15, 0.5), m_ame_deep),
+    ]):
+        add_crystal_shard(f"UnderShard_{idx}", (ox, oy, oz), rad, h, rot, mat, c_early, segs=6)
+
+    # Architectural edge breakup, terrace cornice bands & lit rune trim ribs on right-center cliff faces
+    add_box("EastLowBandA", (11.0, -9.4, 5.2), (10.4, 1.2, 0.55), m_slate_dark, c_early, rot=(0.0, 0.0, -0.14))
+    add_box("EastLowBandB", (11.4, -8.8, 7.6), (8.4, 1.1, 0.48), m_moss, c_early, rot=(0.0, 0.0, -0.12))
+    add_box("EastLowRibL", (7.6, -9.8, 5.4), (0.58, 0.65, 6.2), m_slate_dark, c_early, rot=(0.0, 0.08, -0.12))
+    add_box("EastLowRibR", (13.4, -8.8, 5.6), (0.58, 0.65, 5.8), m_slate_dark, c_early, rot=(0.0, 0.08, -0.12))
+    add_box("EastLowRuneStrip", (7.6, -10.1, 5.4), (0.24, 0.22, 5.4), m_cyan, c_early, rot=(0.0, 0.08, -0.12))
+    add_box("EastMidBandA", (10.4, -1.8, 12.8), (8.8, 1.3, 0.58), m_slate, c_early, rot=(0.0, 0.0, -0.10))
+    add_box("EastMidBandB", (10.6, -1.4, 14.9), (7.0, 1.1, 0.46), m_moss_hi, c_early, rot=(0.0, 0.0, -0.10))
+    add_box("EastMidRibL", (8.0, -2.1, 13.0), (0.55, 0.62, 5.2), m_slate, c_early, rot=(0.0, 0.10, -0.10))
+    add_box("EastMidRuneStrip", (8.0, -2.4, 13.0), (0.22, 0.20, 4.6), m_cyan, c_early, rot=(0.0, 0.10, -0.10))
+
+    # Recessed wall-hugging bioluminescent rock fissures embedded inside the central cleft (NO stilt struts!)
+    add_box("CleftFissureBase", (-0.4, -4.8, 3.2), (1.85, 2.4, 4.2), m_slate_dark, c_early, rot=(0.0, 0.0, 0.12))
+    add_box("CleftFissureGlowA", (-0.6, -5.8, 3.4), (0.48, 0.35, 3.8), m_cyan, c_early, rot=(0.0, -0.14, 0.08))
+    add_box("CleftFissureGlowB", (0.25, -5.1, 6.2), (0.42, 0.32, 3.6), m_cyan, c_early, rot=(0.0, 0.16, -0.06))
+    add_box("CleftFissureGlowC", (-0.35, -3.9, 8.6), (0.36, 0.28, 3.2), m_rune_soft, c_early, rot=(0.0, -0.10, 0.04))
+    add_box("CleftSeamBase", (-0.4, -6.0, 1.6), (2.6, 0.55, 0.42), m_cyan, c_early, rot=(0.0, 0.0, 0.08))
+
+    # CloningBay arcane glass dome at (0, -14.2, 0)
+    add_prism("CloningPlinth", (CLONING_BAY[0], CLONING_BAY[1], CLONING_BAY[2] - 0.5),
+              5.4, 4.8, 1.8, 8, m_slate_dark, c_early, top_scale=0.92)
+    add_dome("CloningDome", (CLONING_BAY[0], CLONING_BAY[1], CLONING_BAY[2] + 1.25),
+             4.4, 3.9, 4.2, m_teal, c_early, segs=14, rings=7)
+    add_torus("CloningRune", (CLONING_BAY[0], CLONING_BAY[1], CLONING_BAY[2] + 1.35),
+              4.75, 0.22, m_cyan, c_early, major_seg=22, minor_seg=6)
+
+    # T1_Green gate + grounded lower starting ramp ONLY (NO floating crane arm!)
+    add_tier_gate(*TIER_GATES[0], m_slate_dark, c_early)
+    for i in range(3):
+        add_rune_causeway_span(f"EarlyCauseway_{i}", SPIRAL_PATH[i], SPIRAL_PATH[i + 1],
+                               2.8, m_deck, m_cyan, m_slate_dark, c_early, truss_drop=0.0)
+
+    # ===== STAGE: MID =====
+    # Curved bioluminescent cyan waterfalls pouring into layered mist clouds
+    add_curved_waterfall("WaterfallL", (-16.2, -12.4, 5.2), 11.4, (-0.55, -0.84), 2.25, m_water, m_foam, m_mist, c_mid)
+    add_curved_waterfall("WaterfallR", (13.8, -12.8, 4.8), 11.0, (0.48, -0.88), 2.15, m_water, m_foam, m_mist, c_mid)
+
+    # AmethystVault (-20, -8, 2) — dramatic richly shaded indigo-violet crystal spires!
+    ax, ay, az = AMETHYST_VAULT
+    add_jagged_crag_block("AmethystBase", ax, ay, az - 1.6, az + 1.5, 5.4, 4.8, m_slate_dark, m_moss, c_mid, segs=7, seed=71)
+    for i, (ox, oy, h, r, tilt, mat) in enumerate([
+        (0.0, 0.0, 7.6, 1.48, (0.05, 0.04, 0.2), m_ame_mid),
+        (-1.8, -0.6, 5.6, 1.12, (0.15, -0.24, 0.6), m_ame_deep),
+        (1.7, -0.5, 5.2, 1.05, (-0.14, 0.26, -0.4), m_ame_hi),
+        (-0.8, 1.3, 6.2, 1.15, (-0.18, -0.10, 0.9), m_ame_hi),
+        (1.0, 1.1, 4.4, 0.96, (0.18, 0.16, 1.2), m_ame_deep),
+    ]):
+        add_crystal_shard(f"AmethystSpire_{i}", (ax + ox, ay + oy, az + 1.0), r, h, tilt, mat, c_mid, segs=6)
+
+    # BioFoundry (19, -8, 1.6) — luminous teal-domed alchemical sanctuary
+    bx, by, bz = BIO_FOUNDRY
+    add_prism("BioBase", (bx, by, bz - 1.2), 5.0, 4.6, 2.8, 8, m_slate_dark, c_mid, top_scale=0.92)
+    add_dome("BioDome", (bx, by, bz + 1.6), 4.1, 3.8, 3.5, m_teal, c_mid, segs=14, rings=7)
+    add_torus("BioRing", (bx, by, bz + 2.8), 4.45, 0.22, m_cyan, c_mid, rot=(0.25, -0.22, 0.0))
+    add_crystal_shard("BioFinial", (bx, by, bz + 4.8), 0.65, 2.2, (0, 0, 0.4), m_cyan, c_mid, 6)
+
+    # RightLandingPad (25.5, -16.2, 1.6)
+    lx, ly, lz = RIGHT_LANDING_PAD
+    add_prism("LandingBase", (lx, ly, lz - 1.4), 4.5, 4.1, 1.8, 6, m_slate_dark, c_mid, top_scale=0.94)
+    add_torus("LandingRune", (lx, ly, lz + 0.52), 3.1, 0.24, m_cyan, c_mid, major_seg=6, minor_seg=6)
+    add_rune_causeway_span("LandingBridge", (18.5, -11.5, 2.0), (lx - 1.5, ly + 1.5, lz + 0.25),
+                           2.5, m_deck, m_rune_soft, m_slate_dark, c_mid, truss_drop=2.6)
+
+    # T2_Cyan & T3_Blue gates + mid spiral rune causeway (widened & brighter cyan strip for instant T1->T5 readability)
+    add_tier_gate(*TIER_GATES[1], m_slate_dark, c_mid)
+    add_tier_gate(*TIER_GATES[2], m_slate_dark, c_mid)
+    for i in range(3, 9):
+        add_rune_causeway_span(f"MidCauseway_{i}", SPIRAL_PATH[i], SPIRAL_PATH[i + 1],
+                               3.1, m_deck, m_cyan, m_slate_dark, c_mid, truss_drop=3.2)
+
+    # Faceted jagged rock shards & crystal-ringed satellite islets
+    for i, (ix, iy, iz, ir) in enumerate(SATELLITE_ISLETS):
+        add_crystal_islet(f"Islet_{i}", (ix, iy, iz), ir, m_slate, m_slate_dark, m_moss,
+                          m_cyan if i % 2 else m_ame_mid, m_ame_hi if i % 2 else m_ame_deep, c_mid, seed=i + 1)
+
+    # ===== STAGE: LATE =====
+    for i in range(9, len(SPIRAL_PATH) - 1):
+        add_rune_causeway_span(f"LateCauseway_{i}", SPIRAL_PATH[i], SPIRAL_PATH[i + 1],
+                               2.9, m_deck, m_cyan, m_slate_dark, c_late, truss_drop=3.4)
+
+    # CentralCrater glowing arcane chasm rings & 4 dark obelisk pylons
+    cx, cy, cz = CENTRAL_CRATER
+    add_prism("CraterPool", (cx, cy, cz + 0.8), CRATER_R * 0.72, CRATER_R * 0.64, 0.42, 12, m_cyan, c_late)
+    for ri, rz in enumerate(CRATER_RING_ZS):
+        add_torus(f"CraterRing_{ri}", (cx, cy, rz), CRATER_R * (0.98 - ri * 0.14), 0.28,
+                  m_cyan if ri == 0 else (m_gold if ri == 1 else m_ame_hi), c_late)
+    for pi, (px, py, pz) in enumerate(CRATER_PYLONS):
+        add_crystal_shard(f"CraterPylon_{pi}", (px, py, pz - 2.6), 0.78, 4.8, (0, 0, 0.3), m_slate_dark, c_late, 6)
+        add_sphere(f"CraterOrb_{pi}", (px, py, pz + 2.4), (0.58, 0.58, 0.58), m_cyan, c_late, 8, 5)
+
+    # WindArmory (-19.2, 3.8, 13.8) — tall angular slate spire + stylized arcane crystal-blade turbine
+    wx, wy, wz = WIND_ARMORY
+    add_jagged_crag_block("WindBase", wx, wy, wz - 3.6, wz + 0.2, 4.6, 4.2, m_slate_dark, m_moss, c_late, segs=7, seed=82)
+    add_prism("WindSpire", (wx, wy, wz), 2.5, 2.5, 8.2, 6, m_slate, c_late, top_scale=0.48)
+    hub = Vector((wx + 0.2, wy - 2.8, wz + 5.9))
+    add_beam_between("WindAxle", (wx, wy - 0.8, wz + 5.9), hub, 0.72, 0.72, m_slate_dark, c_late)
+    add_prism_oriented("WindCoreCollar", (hub.x, hub.y + 0.16, hub.z), 1.45, 1.45, 0.62, 6,
+                       (math.pi * 0.5, 0.0, 0.0), m_gold, c_late, top_scale=0.86)
+    add_sphere("WindCore", hub + Vector((0.0, -0.32, 0.0)), (0.92, 0.62, 0.92), m_cyan, c_late, 10, 6)
+    add_torus("WindHaloInner", hub + Vector((0.0, -0.1, 0.0)), 1.95, 0.18, m_cyan, c_late, rot=(math.pi * 0.5, 0.0, 0.0), major_seg=18)
+    for i in range(4):
+        ang = i * (math.pi * 0.5) + 0.42
+        dir_r = Vector((math.cos(ang), 0.0, math.sin(ang)))
+        spar_end = hub + dir_r * 5.8 + Vector((0.0, -0.16, 0.0))
+        add_beam_between(f"WindBladeSpar_{i}", hub + Vector((0.0, -0.16, 0.0)), spar_end,
+                         0.20, 0.20, m_slate_dark, c_late)
+        blade_mid = hub + dir_r * 3.85 + Vector((0.0, -0.24, 0.0))
+        add_box(f"WindBlade_{i}", blade_mid, (4.3, 0.20, 1.38),
+                m_ame_hi if i % 2 == 0 else m_cyan, c_late, rot=(0.24, -ang, 0.0))
+
+    # ObsidianFortress (13.2, 8.2, 15.8) — jagged dark-obsidian cathedral spire
+    fx, fy, fz = OBSIDIAN_FORTRESS
+    add_prism("FortBase", (fx, fy, fz - 0.4), 4.6, 4.0, 6.2, 6, m_slate_dark, c_late, top_scale=0.80)
+    add_crystal_shard("FortCrown", (fx, fy, fz + 5.6), 2.6, 5.8, (0, 0, 0.5), m_ame_deep, c_late, 6)
+    for ti, (ox, oy) in enumerate([(-3.2, -2.2), (3.2, -2.2), (-2.8, 2.2), (2.8, 2.2)]):
+        add_crystal_shard(f"FortShard_{ti}", (fx + ox, fy + oy, fz + 0.2), 1.15, 7.6, (0, 0, ti * 0.5), m_ame_mid if ti % 2 else m_slate, c_late, 5)
+
+    # VolcanicSpire (18.8, 0.5, 10.6) — crafted stepped arcane crystal pylon with collars & vents
+    vx, vy, vz = VOLCANIC_SPIRE
+    add_prism("SpireBase", (vx, vy, vz - 2.2), 3.7, 3.7, 2.6, 6, m_slate_dark, c_late, top_scale=0.86)
+    add_prism("SpireCollarLow", (vx, vy, vz + 0.2), 3.05, 3.05, 0.58, 6, m_slate_mid, c_late, top_scale=0.92)
+    add_prism("SpireShaft", (vx, vy, vz + 0.72), 2.3, 2.3, 5.95, 6, m_slate, c_late, top_scale=0.54)
+    add_prism("SpireCollarMid", (vx, vy, vz + 3.35), 2.35, 2.35, 0.48, 6, m_ame_mid, c_late, top_scale=0.92)
+    add_prism("SpireCollarHi", (vx, vy, vz + 5.65), 1.92, 1.92, 0.42, 6, m_slate, c_late, top_scale=0.96)
+    for vi in range(4):
+        va = vi * (math.pi * 0.5) + 0.40
+        vox, voy = math.cos(va) * 2.05, math.sin(va) * 2.05
+        add_box(f"SpireVentFin_{vi}", (vx + vox, vy + voy, vz + 3.1), (0.88, 0.34, 4.0), m_slate_dark, c_late, rot=(0.0, 0.0, va))
+        add_box(f"SpireVentGlow_{vi}", (vx + vox * 1.06, vy + voy * 1.06, vz + 4.35), (0.30, 0.22, 1.4), m_cyan, c_late, rot=(0.0, 0.0, va))
+    add_torus("SpireRing", (vx, vy, vz + 6.9), 2.25, 0.30, m_cyan, c_late)
+
+    # Solid cantilevered slate artillery shelf connecting BOTH lower-right cannons into eastern flank!
+    add_box("CannonShelf", (21.6, -2.2, 9.5), (12.4, 7.4, 1.6), m_slate_dark, c_late, rot=(0.0, 0.0, -0.45))
+    add_box("CannonShelfEdge", (21.6, -2.2, 10.38), (12.0, 7.0, 0.36), m_cyan_pad, c_late, rot=(0.0, 0.0, -0.45))
+    add_beam_between("CannonStrut0", (13.6, 0.2, 3.6), (22.6, -1.2, 9.3), 1.6, 1.4, m_slate_mid, c_late)
+    add_beam_between("CannonStrut1", (16.2, -3.5, 3.2), (25.8, -4.6, 9.1), 1.5, 1.3, m_slate_mid, c_late)
+
+    add_cannon("Cannon0", CANNON_POSITIONS[0], 0.32, 0.42, m_slate_dark, m_cyan, c_late)
+    add_cannon("Cannon1", CANNON_POSITIONS[1], 0.28, 0.44, m_slate_dark, m_cyan, c_late)
+    add_cannon("Cannon2", CANNON_POSITIONS[2], 1.15, 0.62, m_slate_dark, m_cyan, c_late)
+    add_cannon("Cannon3", CANNON_POSITIONS[3], 1.24, 0.64, m_slate_dark, m_cyan, c_late)
+
+    add_tier_gate(*TIER_GATES[3], m_slate_dark, c_late)
+    add_tier_gate(*TIER_GATES[4], m_slate_dark, c_late)
+
+    # ===== STAGE: ASCENDED =====
+    sx, sy, sz = SUMMIT_ASTROLABE
+    add_prism("AstroDais", (sx, sy, sz - 0.6), 4.0, 3.8, 1.2, 8, m_slate_dark, c_asc, top_scale=0.88)
+    add_torus("AstroRing0", (sx, sy, sz + 4.4), 3.4, 0.34, m_astro_gold, c_asc, rot=(1.15, 0.25, 0.0))
+    add_torus("AstroRing1", (sx, sy, sz + 4.4), 2.5, 0.26, m_cyan, c_asc, rot=(0.45, 1.18, 0.35))
+    add_sphere("AstroCore", (sx, sy, sz + 4.4), (0.88, 0.88, 0.88), m_gold_emit, c_asc, 10, 6)
+    c_beam = get_or_make_col("Stage_Ascended_Beam")
+    add_prism("SummitBeam", (sx, sy, sz + 4.8), 0.68, 0.68, 8.6, 8, m_beam, c_beam, top_scale=0.08)
+    add_prism("SummitBeamTip", (sx, sy, sz + 4.8), 0.36, 0.36, 10.2, 8, m_beam, c_beam, top_scale=0.04)
+
+    # Grounded SkyPortal + SkyMazeTower + SOLID CONTINUOUS trussed crystal bridge!
+    px, py, pz = SKY_PORTAL
+    add_box("SkyPortalPlinth", (px, py, pz - 3.6), (4.8, 3.6, 1.8), m_slate_dark, c_asc)
+    add_beam_between("SkyPortalLegL", (px - 1.4, py, pz - 3.0), (px - 1.2, py, pz - 1.8), 0.85, 0.85, m_slate, c_asc)
+    add_beam_between("SkyPortalLegR", (px + 1.4, py, pz - 3.0), (px + 1.2, py, pz - 1.8), 0.85, 0.85, m_slate, c_asc)
+    add_torus("SkyPortalFrame", (px, py, pz), 2.95, 0.44, m_slate, c_asc, rot=(math.pi * 0.5, 0.0, -0.35), major_seg=6)
+    add_prism_oriented("SkyPortalDisc", (px, py, pz), 2.45, 2.45, 0.32, 6,
+                       (math.pi * 0.5, 0.0, -0.35), m_cyan, c_asc)
+
+    mx, my, mz = SKY_MAZE_TOWER
+    add_jagged_crag_block("MazeRock", mx, my, mz - 4.2, mz + 0.4, 5.4, 4.8, m_slate_dark, m_moss, c_asc, segs=7, seed=93)
+    add_prism("MazeTowerPlinth", (mx, my, mz + 0.35), 3.15, 3.15, 1.05, 6, m_slate_mid, c_asc, top_scale=0.92)
+    add_prism("MazeTowerBody", (mx, my, mz + 1.1), 2.72, 2.72, 7.2, 6, m_slate_dark, c_asc, top_scale=0.68)
+    add_prism("MazeCollarLow", (mx, my, mz + 1.45), 2.96, 2.96, 0.42, 6, m_slate, c_asc, top_scale=0.96)
+    add_prism("MazeCollarMid", (mx, my, mz + 4.75), 2.58, 2.58, 0.42, 6, m_cyan, c_asc, top_scale=0.96)
+    add_prism("MazeCollarTop", (mx, my, mz + 7.95), 2.48, 2.48, 0.48, 6, m_slate, c_asc, top_scale=1.08)
+    for ri in range(4):
+        ra = ri * (math.pi * 0.5) + 0.35
+        rc, rs = math.cos(ra), math.sin(ra)
+        add_box(f"MazeRib_{ri}", (mx + rc * 2.40, my + rs * 2.40, mz + 4.45),
+                (0.70, 0.52, 6.6), m_slate_mid, c_asc, rot=(0.0, 0.0, ra))
+        wa = ra + math.pi * 0.25
+        wc, ws = math.cos(wa), math.sin(wa)
+        add_box(f"MazeWindow_{ri}", (mx + wc * 2.28, my + ws * 2.28, mz + 5.55),
+                (0.28, 0.48, 2.25), m_cyan, c_asc, rot=(0.0, 0.0, wa))
+    for si in range(9):
+        t0, t1 = si / 9.0, (si + 1) / 9.0
+        a0, a1 = -1.6 + t0 * 5.2, -1.6 + t1 * 5.2
+        r0, r1 = 2.74 - 0.62 * t0, 2.74 - 0.62 * t1
+        p0 = (mx + math.cos(a0) * r0, my + math.sin(a0) * r0, mz + 1.65 + t0 * 6.0)
+        p1 = (mx + math.cos(a1) * r1, my + math.sin(a1) * r1, mz + 1.65 + t1 * 6.0)
+        add_beam_between(f"MazeSpiral_{si}", p0, p1, 0.22, 0.22, m_ame_hi, c_asc)
+    add_crystal_shard("MazeTowerCap", (mx, my, mz + 8.35), 2.4, 3.8, (0, 0, 0.4), m_cyan, c_asc, 6)
+
+    # SOLID continuous thickened & reinforced trussed crystal bridge linking sky_portal plinth -> sky_maze_tower!
+    add_rune_causeway_span("SkyPortalBridge", (px + 1.2, py + 0.5, pz - 3.1), (mx - 2.2, my - 1.4, mz + 0.5),
+                           4.0, m_deck, m_rune_soft, m_slate_dark, c_asc, truss_drop=3.8, thick_scale=1.95)
+
+    # Bold cyan-white glowing cannon arc tracers terminating cleanly in front of SkyPortalDisc face
+    cannon_aims = [(0.32, 0.42), (0.28, 0.44), (1.15, 0.62), (1.24, 0.64)]
+    muzzles = []
+    for (cx_, cy_, cz_), (cyaw, cpitch) in zip(CANNON_POSITIONS, cannon_aims):
+        fwd_c = Vector((math.cos(cyaw) * math.cos(cpitch), math.sin(cyaw) * math.cos(cpitch), math.sin(cpitch)))
+        muzzles.append(Vector((cx_, cy_, cz_ + 0.85)) + fwd_c * 3.05)
+    p_norm = Vector((-0.34, -0.94, 0.0))
+    p_front = Vector((px, py, pz)) + p_norm * 2.15
+    add_arc_tracers("Arc0", muzzles[0], p_front + Vector((-1.35, 0.0, 1.05)), 6.2, 9, m_tracer, c_asc, radius=0.43)
+    add_arc_tracers("Arc1", muzzles[1], p_front + Vector((-0.85, 0.0, 0.35)), 4.6, 8, m_tracer, c_asc, radius=0.42)
+    add_arc_tracers("Arc2", muzzles[2], p_front + Vector((-4.60, -1.20, -4.20)), 4.2, 6, m_tracer, c_asc, radius=0.43, lateral_bow=(0.8, -0.6), end_frac=0.58)
+    add_arc_tracers("Arc3", muzzles[3], p_front + Vector((-3.40, -1.20, -5.60)), 4.6, 6, m_tracer, c_asc, radius=0.42, lateral_bow=(1.4, -1.0), end_frac=0.58)
+
+    return {"early": c_early, "mid": c_mid, "late": c_late, "ascended": c_asc, "beam": c_beam}
+
+
+def set_stage_visibility(cols, stage_name):
+    cutoff = STAGE_ORDER[stage_name]
+    for st, col in cols.items():
+        show = STAGE_ORDER.get(st, STAGE_ORDER["ascended"]) <= cutoff
+        col.hide_render = not show
+        col.hide_viewport = not show
+
+
+def build_sky_twilight():
+    """Deep twilight indigo / cool violet-cobalt sky with subtle cool cyan-teal horizon glow (#1A1946 -> #2B2E6E -> #314C8C -> #2A768A)."""
+    world = bpy.data.worlds.new("SkyTwilight")
+    bpy.context.scene.world = world
+    world.use_nodes = True
+    nt = world.node_tree
+    nt.nodes.clear()
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    mr = nt.nodes.new("ShaderNodeMapRange")
+    mr.clamp = True
+    mr.inputs["From Min"].default_value = -0.34
+    mr.inputs["From Max"].default_value = 0.14
+    mr.inputs["To Min"].default_value = 0.0
+    mr.inputs["To Max"].default_value = 1.0
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    cr = ramp.color_ramp
+    cr.elements[0].position = 0.0
+    cr.elements[0].color = srgb_to_linear((59 / 255, 143 / 255, 168 / 255))   # #3B8FA8 lifted cool cyan-teal horizon glow
+    cr.elements[1].position = 0.34
+    cr.elements[1].color = srgb_to_linear((65 / 255, 98 / 255, 178 / 255))    # #4162B2 lifted cool cobalt-indigo
+    el2 = cr.elements.new(0.68)
+    el2.color = srgb_to_linear((49 / 255, 57 / 255, 132 / 255))               # #313984 deep twilight indigo
+    el3 = cr.elements.new(1.0)
+    el3.color = srgb_to_linear((30 / 255, 30 / 255, 84 / 255))                # #1E1E54 deep violet-indigo zenith
+    bg = nt.nodes.new("ShaderNodeBackground")
+    bg.inputs["Strength"].default_value = 1.0
+    out = nt.nodes.new("ShaderNodeOutputWorld")
+    nt.links.new(tc.outputs["Generated"], sep.inputs["Vector"])
+    nt.links.new(sep.outputs["Z"], mr.inputs["Value"])
+    nt.links.new(mr.outputs["Result"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
+    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+
+
+def setup_lighting_and_render(scene, w, h, samples=48, freestyle_thickness=1.45):
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = samples
+    scene.cycles.use_adaptive_sampling = False
+    scene.cycles.use_denoising = False
+    scene.cycles.max_bounces = 1
+    scene.cycles.diffuse_bounces = 0
+    scene.cycles.glossy_bounces = 0
+    scene.cycles.transmission_bounces = 0
+    scene.cycles.volume_bounces = 0
+    scene.cycles.transparent_max_bounces = 4
+
+    scene.render.resolution_x = w
+    scene.render.resolution_y = h
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.look = "None"
+    scene.view_settings.exposure = 0.0
+
+    sun_data = bpy.data.lights.new("SunDusk", type="SUN")
+    sun_data.energy = 2.5
+    sun_data.color = (0.86, 0.93, 1.0)
+    sun_data.angle = math.radians(2.2)
+    sun_obj = bpy.data.objects.new("SunDusk", sun_data)
+    sun_obj.rotation_euler = (math.radians(58), math.radians(14), math.radians(-38))
+    bpy.context.scene.collection.objects.link(sun_obj)
+
+    scene.render.use_freestyle = True
+    scene.render.line_thickness_mode = "ABSOLUTE"
+    scene.render.line_thickness = freestyle_thickness
+    vl = scene.view_layers[0]
+    vl.use_freestyle = True
+    fs = vl.freestyle_settings
+    ls = fs.linesets[0] if fs.linesets else fs.linesets.new("Ink")
+    ls.select_silhouette = True
+    ls.select_border = True
+    ls.select_crease = True
+    if "Stage_Ascended_Beam" in bpy.data.collections:
+        ls.select_by_collection = True
+        ls.collection = bpy.data.collections["Stage_Ascended_Beam"]
+        ls.collection_negation = "EXCLUSIVE"
+    fs.crease_angle = math.radians(146)
+    if ls.linestyle is None:
+        ls.linestyle = bpy.data.linestyles.new("InkStyle")
+    ls.linestyle.color = (0.18, 0.34, 0.50)
+    ls.linestyle.thickness = freestyle_thickness
+
+
+def add_camera(name, loc, target, lens=38.0, ortho=False, ortho_scale=100.0):
+    cd = bpy.data.cameras.new(name)
+    cd.type = "ORTHO" if ortho else "PERSP"
+    if ortho:
+        cd.ortho_scale = ortho_scale
+    else:
+        cd.lens = lens
+    cd.clip_end = 400.0
+    cam = bpy.data.objects.new(name, cd)
+    bpy.context.scene.collection.objects.link(cam)
+    cam.location = loc
+    cam.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+    return cam
+
+
+def save_jpeg_under_budget(img, out_path, max_bytes=MAX_JPEG_BYTES):
+    img = img.convert("RGB")
+    for q in range(88, 28, -3):
+        img.save(out_path, format="JPEG", quality=q, optimize=True, progressive=True)
+        sz = os.path.getsize(out_path)
+        if sz <= max_bytes:
+            print(f"[SAVED] {out_path} ({img.size[0]}x{img.size[1]}, q={q}, {sz} B)")
+            return sz
+    img.save(out_path, format="JPEG", quality=26, optimize=True, progressive=True)
+    sz = os.path.getsize(out_path)
+    print(f"[SAVED] {out_path} ({img.size[0]}x{img.size[1]}, q=26, {sz} B)")
+    return sz
+
+
+def get_font(size):
+    for fp in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ):
+        if os.path.exists(fp):
+            return ImageFont.truetype(fp, size)
+    return ImageFont.load_default()
+
+
+def render_to_png(scene, cam, w, h, path, samples=48, thickness=1.22):
+    scene.camera = cam
+    scene.render.resolution_x = w
+    scene.render.resolution_y = h
+    scene.cycles.samples = samples
+    scene.render.line_thickness = thickness
+    vl = scene.view_layers[0]
+    if vl.freestyle_settings.linesets:
+        vl.freestyle_settings.linesets[0].linestyle.thickness = thickness
+    scene.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+
+
+def main():
+    os.makedirs(OUT_DIR, exist_ok=True)
+    os.makedirs(TMP_DIR, exist_ok=True)
+
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--stage", default="all", choices=["early", "mid", "late", "ascended", "all"])
+    args = ap.parse_args(argv)
+
+    cols = build_scene()
+    build_sky_twilight()
+    scene = bpy.context.scene
+    setup_lighting_and_render(scene, HERO_RENDER_W, HERO_RENDER_H, samples=48, freestyle_thickness=1.22)
+
+    cam_hero = add_camera("CamHero", (3.5, -114.0, 34.0), (4.5, 2.0, 9.6), lens=36.5)
+    cam_evo = add_camera("CamEvo", (3.6, -114.0, 34.0), (4.2, 2.0, 9.6), lens=42.5)
+    cam_top = add_camera("CamTop", (3.0, 0.2, 100.0), (3.0, 0.2, 8.0), ortho=True, ortho_scale=100.0)
+
+    if args.stage != "all":
+        set_stage_visibility(cols, args.stage)
+        png = os.path.join(TMP_DIR, f"stage_{args.stage}.png")
+        render_to_png(scene, cam_hero, HERO_RENDER_W, HERO_RENDER_H, png, samples=48, thickness=1.22)
+        im = Image.open(png).convert("RGB").resize((FINAL_W, FINAL_H), Image.Resampling.LANCZOS)
+        save_jpeg_under_budget(im, os.path.join(OUT_DIR, f"option_b_{args.stage}.jpg"))
+        return
+
+    set_stage_visibility(cols, "ascended")
+    hero_png = os.path.join(TMP_DIR, "hero.png")
+    render_to_png(scene, cam_hero, HERO_RENDER_W, HERO_RENDER_H, hero_png, samples=48, thickness=1.22)
+
+    top_png = os.path.join(TMP_DIR, "top.png")
+    render_to_png(scene, cam_top, TOP_RENDER_W, TOP_RENDER_H, top_png, samples=24, thickness=0.95)
+
+    hero_im = Image.open(hero_png).convert("RGB").resize((FINAL_W, FINAL_H), Image.Resampling.LANCZOS)
+    in_w, in_h = 152, 86
+    top_im = Image.open(top_png).convert("RGB").resize((in_w, in_h), Image.Resampling.LANCZOS)
+
+    draw_h = ImageDraw.Draw(hero_im)
+    ix, iy = 10, 10
+    draw_h.rectangle([ix - 2, iy - 2, ix + in_w + 1, iy + in_h + 1], fill=(16, 20, 36))
+    hero_im.paste(top_im, (ix, iy))
+    font_sm = get_font(9)
+    draw_h.rectangle([ix + 3, iy + 3, ix + 60, iy + 16], fill=(16, 22, 42))
+    draw_h.text((ix + 6, iy + 4), "TOP VIEW", fill=(236, 246, 255), font=font_sm)
+    save_jpeg_under_budget(hero_im, os.path.join(OUT_DIR, "option_b_hero.jpg"))
+
+    panel_imgs = []
+    for st in STAGES:
+        set_stage_visibility(cols, st)
+        spng = os.path.join(TMP_DIR, f"evo_{st}.png")
+        render_to_png(scene, cam_evo, EVO_RENDER_W, EVO_RENDER_H, spng, samples=24, thickness=0.95)
+        pim = Image.open(spng).convert("RGB").resize((316, 177), Image.Resampling.LANCZOS)
+        pdraw = ImageDraw.Draw(pim)
+        label = st.upper()
+        font_b = get_font(11)
+        tw = int(pdraw.textlength(label, font=font_b))
+        pdraw.rectangle([6, 6, 6 + tw + 12, 24], fill=(22, 28, 52))
+        pdraw.text((12, 8), label, fill=(242, 248, 255), font=font_b)
+        panel_imgs.append(pim)
+
+    sheet = Image.new("RGB", (FINAL_W, FINAL_H), (14, 18, 34))
+    for pim, (px, py) in zip(panel_imgs, [(2, 2), (322, 2), (2, 181), (322, 181)]):
+        sheet.paste(pim, (px, py))
+    save_jpeg_under_budget(sheet, os.path.join(OUT_DIR, "option_b_evolution.jpg"))
+
+
+if __name__ == "__main__":
+    main()
