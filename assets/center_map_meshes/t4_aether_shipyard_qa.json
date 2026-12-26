@@ -1,0 +1,39 @@
+{
+  "objects": 13,
+  "verts": 26030,
+  "faces": 21698,
+  "tris": 42676,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -218.2,
+    -218.2,
+    234.3
+  ],
+  "bbox_blender_max": [
+    226.0,
+    218.2,
+    288.3
+  ],
+  "bbox_roblox_min": [
+    -218.2,
+    234.3,
+    -218.2
+  ],
+  "bbox_roblox_max": [
+    226.0,
+    288.3,
+    218.2
+  ],
+  "doorways_checked": 16,
+  "doorway_clear_apron_min": 12.0,
+  "blocked_doorways": 0,
+  "blocked_doorway_samples": [],
+  "tier": 4,
+  "block_name": "t4_aether_shipyard",
+  "version": "v3",
+  "rooms": 8
+}

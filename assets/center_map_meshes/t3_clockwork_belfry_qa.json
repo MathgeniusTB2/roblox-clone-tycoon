@@ -1,0 +1,207 @@
+{
+  "objects": 12,
+  "verts": 29988,
+  "faces": 23956,
+  "tris": 50220,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -196.43,
+    -196.43,
+    135.27
+  ],
+  "bbox_blender_max": [
+    196.43,
+    196.43,
+    231.3
+  ],
+  "bbox_roblox_min": [
+    -196.43,
+    135.27,
+    -196.43
+  ],
+  "bbox_roblox_max": [
+    196.43,
+    231.3,
+    196.43
+  ],
+  "block": "t3_clockwork_belfry",
+  "version": "v3",
+  "tier": 3,
+  "base_y_roblox": 152.0,
+  "rooms": 8,
+  "r3_dais_radius": 7.4,
+  "r3_west_bypass_studs": 14.15,
+  "r3_east_bypass_studs": 14.15,
+  "doorway_apron_check": [
+    {
+      "room": 0,
+      "door": "door_in",
+      "pos_xz": [
+        -192.0,
+        -168.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 0,
+      "door": "door_out",
+      "pos_xz": [
+        -48.0,
+        -168.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 1,
+      "door": "door_in",
+      "pos_xz": [
+        -48.0,
+        -168.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 1,
+      "door": "door_out",
+      "pos_xz": [
+        -24.0,
+        -144.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 2,
+      "door": "door_in",
+      "pos_xz": [
+        -24.0,
+        -144.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 2,
+      "door": "door_out",
+      "pos_xz": [
+        72.0,
+        -96.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 3,
+      "door": "door_in",
+      "pos_xz": [
+        72.0,
+        -96.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 3,
+      "door": "door_out",
+      "pos_xz": [
+        72.0,
+        96.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 4,
+      "door": "door_in",
+      "pos_xz": [
+        72.0,
+        96.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 4,
+      "door": "door_out",
+      "pos_xz": [
+        72.0,
+        144.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 5,
+      "door": "door_in",
+      "pos_xz": [
+        72.0,
+        144.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 5,
+      "door": "door_out",
+      "pos_xz": [
+        -48.0,
+        168.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 6,
+      "door": "door_in",
+      "pos_xz": [
+        -48.0,
+        168.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 6,
+      "door": "door_out",
+      "pos_xz": [
+        -120.0,
+        96.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 7,
+      "door": "door_in",
+      "pos_xz": [
+        -120.0,
+        96.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    },
+    {
+      "room": 7,
+      "door": "door_out",
+      "pos_xz": [
+        -48.0,
+        72.0
+      ],
+      "apron_depth": 12.0,
+      "blocked_by": []
+    }
+  ],
+  "blocked_doorways": 0,
+  "renders": {
+    "hero": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/t3_clockwork_belfry_hero.png",
+    "top": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/t3_clockwork_belfry_top.png",
+    "detail": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/t3_clockwork_belfry_detail.png"
+  }
+}

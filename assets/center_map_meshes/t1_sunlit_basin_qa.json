@@ -1,0 +1,50 @@
+{
+  "objects": 19,
+  "verts": 30381,
+  "faces": 30719,
+  "tris": 53078,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -148.35,
+    -146.77,
+    -10.5
+  ],
+  "bbox_blender_max": [
+    146.77,
+    146.77,
+    45.63
+  ],
+  "bbox_roblox_min": [
+    -148.35,
+    -10.5,
+    -146.77
+  ],
+  "bbox_roblox_max": [
+    146.77,
+    45.63,
+    146.77
+  ],
+  "block": "t1_sunlit_basin",
+  "tier": 1,
+  "version": "v2",
+  "room_count": 6,
+  "base_y_roblox": 24.0,
+  "v2_verified_metrics": {
+    "pool_bed_y": 21.0,
+    "column_and_stair_bottom_y": 20.65,
+    "mezz_top_y": 34.0,
+    "mezz_slab_bottom_y": 33.0,
+    "arch_lintel_bottom_y": 32.1,
+    "haunch_corbel_bottom_y": 31.8,
+    "min_headroom_above_step_pad": 7.58,
+    "room0_edge_gap": 5.88,
+    "room1_edge_gap": 5.6,
+    "room2_edge_gap": 5.88,
+    "room3_max_required_edge_gap": 6.5,
+    "room5_edge_gap": 7.0
+  }
+}

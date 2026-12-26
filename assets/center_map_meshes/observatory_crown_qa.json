@@ -1,0 +1,31 @@
+{
+  "objects": 12,
+  "verts": 17798,
+  "faces": 16670,
+  "tris": 34140,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -277.0,
+    -277.0,
+    -2.0
+  ],
+  "bbox_blender_max": [
+    277.0,
+    277.0,
+    898.0
+  ],
+  "bbox_roblox_min": [
+    -277.0,
+    -2.0,
+    -277.0
+  ],
+  "bbox_roblox_max": [
+    277.0,
+    898.0,
+    277.0
+  ]
+}
