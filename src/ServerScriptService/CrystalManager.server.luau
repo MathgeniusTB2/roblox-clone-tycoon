@@ -82,6 +82,12 @@ local function maxRelicSlots(st)
 	return (st.perks and st.perks.perk_relic_slot) and 4 or 3
 end
 
+local function firePriorityToast(st, text: string, cash: number, gems: number, col: Color3, nowOpt: number?)
+	if not st or st.isVirtual or not st.player or not st.player.Parent then return end
+	st.lastPriorityToastAt = nowOpt or os.clock()
+	ClaimPopRE:FireClient(st.player, text, cash, gems, col)
+end
+
 local function rollRelicDrop(st, sourceLabel)
 	if not st then return end
 	local unowned = {}
@@ -91,9 +97,7 @@ local function rollRelicDrop(st, sourceLabel)
 	if #unowned == 0 then
 		-- Duplicate drop turns into crisp Gem bonus
 		addBalance(st, "Gems", 6)
-		if not st.isVirtual and st.player and st.player.Parent then
-			ClaimPopRE:FireClient(st.player, "RELIC DUPLICATE (" .. (sourceLabel or "Drop") .. ")", 0, 6, Color3.fromRGB(255, 224, 96))
-		end
+		firePriorityToast(st, "RELIC DUPLICATE (" .. (sourceLabel or "Drop") .. ")", 0, 6, Color3.fromRGB(255, 224, 96))
 		return
 	end
 	local chosen = unowned[math.random(1, #unowned)]
@@ -143,7 +147,7 @@ _G.TryPhoenixSave = function(plr)
 		and (st.baseFolder.Spawn.Position + Vector3.new(0, 12, 0))
 		or Vector3.new(0, 48, 0)
 	LaunchPlayerRE:FireClient(plr, dest, 0.9)
-	ClaimPopRE:FireClient(plr, "PHOENIX COIL SAVED YOUR STREAK!", 0, 0, Color3.fromRGB(255, 118, 72))
+	firePriorityToast(st, "PHOENIX COIL SAVED YOUR STREAK!", 0, 0, Color3.fromRGB(255, 118, 72), now)
 	return true
 end
 
@@ -162,6 +166,90 @@ local function addGemReward(st, exactGems, useCloneFrac, flatBonus)
 end
 _G.AddGemReward = addGemReward
 
+local FLOW_POST_BANK_GRACE = 12.0
+local FLOW_IDLE_DECAY = 6.5
+local CLONE_SUMMARY_WINDOW = 5.0
+local MAX_CLONE_TOAST_DEFER = 12.0
+
+local function fmtRateCash(n: number): string
+	if n >= 1e6 then
+		return string.format("$%.1fM/s", n / 1e6)
+	elseif n >= 1e3 then
+		return string.format("$%.1fK/s", n / 1e3)
+	elseif n >= 1 then
+		return string.format("$%.0f/s", n)
+	elseif n > 0 then
+		return string.format("$%.1f/s", n)
+	end
+	return "$0/s"
+end
+
+local function recordCloneEarning(st, cashGain, gemGain, now)
+	local t = now or os.clock()
+	if st.cloneBatchStart == nil then
+		st.cloneBatchStart = t
+	end
+	st.cloneEarnLog = st.cloneEarnLog or {}
+	table.insert(st.cloneEarnLog, { t = t, cash = cashGain or 0, gems = gemGain or 0 })
+	st.cloneBatchCash = (st.cloneBatchCash or 0) + (cashGain or 0)
+	st.cloneBatchGems = (st.cloneBatchGems or 0) + (gemGain or 0)
+	st.cloneBatchCount = (st.cloneBatchCount or 0) + 1
+end
+
+local function pruneCloneEarnings(st, now)
+	local log = st.cloneEarnLog
+	if not log or #log == 0 then
+		return 0, 0
+	end
+	local cutoff = now - CLONE_SUMMARY_WINDOW
+	local keepIdx = 1
+	local sumCash, sumGems = 0, 0
+	for i = 1, #log do
+		local e = log[i]
+		if e.t >= cutoff then
+			if keepIdx ~= i then
+				log[keepIdx] = e
+			end
+			sumCash += e.cash
+			sumGems += e.gems
+			keepIdx += 1
+		end
+	end
+	for i = #log, keepIdx, -1 do
+		log[i] = nil
+	end
+	return sumCash / CLONE_SUMMARY_WINDOW, sumGems * (60.0 / CLONE_SUMMARY_WINDOW)
+end
+
+local function flushCloneSummaryToast(st, now)
+	if not st or st.isVirtual or not st.player or not st.player.Parent then return end
+	local bCount = st.cloneBatchCount or 0
+	if bCount <= 0 or st.cloneBatchStart == nil then return end
+	local elapsed = now - st.cloneBatchStart
+	if elapsed < CLONE_SUMMARY_WINDOW then return end
+	if elapsed < MAX_CLONE_TOAST_DEFER and (now - (st.lastPriorityToastAt or -999)) < 2.3 then return end
+	elapsed = math.max(CLONE_SUMMARY_WINDOW, elapsed)
+	local bCash = st.cloneBatchCash or 0
+	local bGems = st.cloneBatchGems or 0
+	local cashPerSec = bCash / elapsed
+	local gemsPerMin = bGems * (60.0 / elapsed)
+	st.cloneBatchStart = nil
+	st.cloneBatchCash = 0
+	st.cloneBatchGems = 0
+	st.cloneBatchCount = 0
+	if bCash > 0 or bGems > 0 then
+		local label = string.format("CLONES (%d) · %s · %.1f◆/min", bCount, fmtRateCash(cashPerSec), gemsPerMin)
+		ClaimPopRE:FireClient(st.player, label, bCash, bGems, Color3.fromRGB(132, 232, 168))
+	end
+end
+
+local function armFlowGrace(st, now)
+	if (st.flowStacks or 0) > 0 then
+		st.lastFlowTime = now
+		st.flowGraceUntil = now + FLOW_POST_BANK_GRACE
+	end
+end
+
 local function padReqMet(st, def)
 	if def.reqAny then
 		for _, r in ipairs(def.reqAny) do
@@ -172,7 +260,7 @@ local function padReqMet(st, def)
 	return (def.req == nil) or (st.ownedPads[def.req] == true)
 end
 
-local function bankStreak(st, viaRecall)
+local function bankStreak(st, viaRecall, nowOpt: number?)
 	local heat = st.unbankedHeat or 0
 	if heat < 0.14 then return end
 	local bonusMult = 1.0 + math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, heat)
@@ -181,6 +269,8 @@ local function bankStreak(st, viaRecall)
 	local bankCash = math.floor((st.unbankedRawCash or 0) * (bonusMult - 1.0) * 0.65 * exploreMult * shardMult)
 	local bankGems = (heat >= 0.9) and addGemReward(st, heat * 0.75, false, 0) or 0
 	st.bestStreak = math.max(st.bestStreak or 0, bonusMult)
+	local now = nowOpt or os.clock()
+	armFlowGrace(st, now)
 	st.unbankedHeat = 0
 	st.unbankedRawCash = 0
 	st.lastManualClear = -999
@@ -189,8 +279,8 @@ local function bankStreak(st, viaRecall)
 	if _G.NotifyQuestEvent then
 		_G.NotifyQuestEvent(st, "bank_streak", math.floor(bonusMult))
 	end
-	if not st.isVirtual and st.player and st.player.Parent and (bankCash > 0 or bankGems > 0) then
-		ClaimPopRE:FireClient(st.player, string.format("VAULT BANKED x%.2f STREAK%s", bonusMult, viaRecall and "!" or " @ HUB!"), bankCash, bankGems, Color3.fromRGB(255, 224, 96))
+	if bankCash > 0 or bankGems > 0 then
+		firePriorityToast(st, string.format("VAULT BANKED x%.2f STREAK%s", bonusMult, viaRecall and "!" or " @ HUB!"), bankCash, bankGems, Color3.fromRGB(255, 224, 96), now)
 	end
 end
 _G.BankPlayerStreak = bankStreak
@@ -201,9 +291,10 @@ _G.OnPlayerAbyssDeath = function(plr)
 	if (st.unbankedHeat or 0) > 0.05 then
 		st.unbankedHeat = st.unbankedHeat * 0.5
 		st.unbankedRawCash = (st.unbankedRawCash or 0) * 0.5
-		ClaimPopRE:FireClient(plr, "ABYSS FALL: -50% UNBANKED STREAK!", 0, 0, Color3.fromRGB(255, 96, 82))
+		firePriorityToast(st, "ABYSS FALL: -50% UNBANKED STREAK!", 0, 0, Color3.fromRGB(255, 96, 82))
 	end
 	st.flowStacks = 0
+	st.flowGraceUntil = nil
 end
 
 local function rebuildSocketCache()
@@ -289,9 +380,9 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 	if _G.GetStormMults then stormCash, stormGem = _G.GetStormMults(cTier) end
 	local shardMult = 1.0 + (st.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
 
+	local now = os.clock()
 	local cashGain, gemGain, multTag
 	if sourceLabel == "player" then
-		local now = os.clock()
 		local win = GameConfig.ECONOMY.COMBO_WINDOW + (st.comboWindowBonus or 0)
 		if (now - (st.lastManualClaim or -999)) > win then st.combo = 0 end
 		-- Do not refresh lastManualClaim on boss-shard pickups; only room clears advance combo
@@ -322,7 +413,11 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 	if st.isVirtual then st.crystals = (st.crystals or 0) + 1
 	elseif st.player and st.player.Parent then
 		st.player.leaderstats.Crystals.Value += 1
-		ClaimPopRE:FireClient(st.player, multTag .. " grabbed " .. rar, cashGain, gemGain, crystal.Color)
+		if sourceLabel == "player" then
+			firePriorityToast(st, multTag .. " grabbed " .. rar, cashGain, gemGain, crystal.Color, now)
+		else
+			recordCloneEarning(st, cashGain, gemGain, now)
+		end
 	end
 	crystal:Destroy()
 	return true
@@ -593,7 +688,7 @@ AscendNowRE.OnServerEvent:Connect(function(plr)
 	if not st or not st.dataLoaded then return end
 	local gain = pendingAstralShards(st)
 	if gain <= 0 then
-		ClaimPopRE:FireClient(plr, "Reach $100K lifetime Cash to Ascend!", 0, 0, Color3.fromRGB(255, 132, 92))
+		firePriorityToast(st, "Reach $100K lifetime Cash to Ascend!", 0, 0, Color3.fromRGB(255, 132, 92))
 		return
 	end
 	st.astralShards = (st.astralShards or 0) + gain
@@ -611,7 +706,8 @@ AscendNowRE.OnServerEvent:Connect(function(plr)
 	st.lifeMult = 1.0; st.speedMult = 1.0; st.magnetMult = 1.0; st.maxLauncherTier = 1
 	st.echoLink = false; st.surveyLens = false; st.compoundVault = false
 	st.unbankedHeat = 0; st.unbankedRawCash = 0; st.flowStacks = 0
-	st.lastFlowTime = -999; st.lastFlowPos = nil
+	st.lastFlowTime = -999; st.flowGraceUntil = nil; st.lastFlowPos = nil
+	st.cloneEarnLog = {}; st.cloneBatchStart = nil; st.cloneBatchCash = 0; st.cloneBatchGems = 0; st.cloneBatchCount = 0; st.lastPriorityToastAt = -999
 	st.combo = 0; st.lastManualClaim = -999; st.lastManualClear = -999; st.lastClearedRoomId = nil; st.echoHeatProcs = 0
 	st.kineticUntil = 0; st.gemFrac = 0; st.cloneGemFrac = 0
 	st.roomClearCd = {}; st.discoveredBlocks = {}; st.playerClearedBlocks = {}
@@ -642,7 +738,7 @@ BuyPerkRE.OnServerEvent:Connect(function(plr, perkId)
 		tryBuyPad(st, "self_dash", true)
 	end
 	if _G.SavePlayerData then _G.SavePlayerData(plr, true) end
-	ClaimPopRE:FireClient(plr, "PERK UNLOCKED: " .. def.name, 0, 0, def.color)
+	firePriorityToast(st, "PERK UNLOCKED: " .. def.name, 0, 0, def.color)
 end)
 
 local function newTycoonState(plrOrNil, ownerName, baseFolder, isVirtual)
@@ -650,7 +746,8 @@ local function newTycoonState(plrOrNil, ownerName, baseFolder, isVirtual)
 		player = plrOrNil, ownerName = ownerName, isVirtual = isVirtual or false, baseFolder = baseFolder,
 		ownedPads = {},
 		chamber = { unlocked = false, archetype = "jumper", maxClones = 0, interval = 6.0, lastSpawn = -99, active = {} },
-		chamberSpec = "balanced", flowStacks = 0, lastFlowTime = -999, lastFlowPos = nil, lastRecall = -999,
+		chamberSpec = "balanced", flowStacks = 0, lastFlowTime = -999, flowGraceUntil = nil, lastFlowPos = nil, lastRecall = -999,
+		cloneEarnLog = {}, cloneBatchStart = nil, cloneBatchCash = 0, cloneBatchGems = 0, cloneBatchCount = 0, lastPriorityToastAt = -999,
 		incomeRate = 0, hasDash = false, hasLeap = false, hasGrapple = false, tetherBoost = false,
 		walkSpeedMult = 1.0, dashCdMult = 1.0, impulseMult = 1.0, playerMagnetMult = 1.0,
 		comboBonus = 0, comboWindowBonus = 0, gemRefiner = 0, solarAura = 1.0,
@@ -789,7 +886,11 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 		st.crystals = (st.crystals or 0) + 1
 	elseif st.player and st.player.Parent then
 		st.player.leaderstats.Crystals.Value += 1
-		ClaimPopRE:FireClient(st.player, tag, cashGain, gemGain, firstClear and Color3.fromRGB(98, 255, 162) or GameConfig.WORLD_TIERS[ti].color)
+		if isPlayer then
+			firePriorityToast(st, tag, cashGain, gemGain, firstClear and Color3.fromRGB(98, 255, 162) or GameConfig.WORLD_TIERS[ti].color, now)
+		else
+			recordCloneEarning(st, cashGain, gemGain, now)
+		end
 	end
 	return true
 end
@@ -874,6 +975,7 @@ local function setupPlayer(plr)
 			hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero
 			char:PivotTo(sp.CFrame + Vector3.new(0, 4.5, 0))
 			st.flowStacks = 0
+			st.flowGraceUntil = nil
 			plr:SetAttribute("BaseAssigned", true)
 		end
 		local function placeCharacter(char)
@@ -984,8 +1086,10 @@ RecallToBaseRE.OnServerEvent:Connect(function(plr)
 		return
 	end
 	st.lastRecall = now
-	st.flowStacks = 0; st.lastFlowPos = nil
-	bankStreak(st, true)
+	st.lastFlowPos = nil
+	if (st.unbankedHeat or 0) >= 0.14 then
+		bankStreak(st, true, now)
+	end
 	LaunchPlayerRE:FireClient(plr, st.baseFolder.Spawn.CFrame + Vector3.new(0, 4, 0), -1)
 end)
 
@@ -1003,7 +1107,14 @@ Players.PlayerRemoving:Connect(function(plr)
 	if _G.ClearPlayerBeacons then _G.ClearPlayerBeacons(plr.UserId) end
 	if _G.SavePlayerData then _G.SavePlayerData(plr, true) end
 	local st = TycoonState[plr.UserId]
-	if st then resetBase(st.baseFolder, st) end
+	if st then
+		st.cloneEarnLog = {}
+		st.cloneBatchStart = nil
+		st.cloneBatchCash = 0
+		st.cloneBatchGems = 0
+		st.cloneBatchCount = 0
+		resetBase(st.baseFolder, st)
+	end
 	TycoonState[plr.UserId] = nil
 end)
 
@@ -1049,6 +1160,7 @@ local function pushStateSync(st)
 	end
 	local modSpd = (cw and cw.modifier and cw.modifier.speedMult) or 1.0
 	local stormSpd = (ev and ev.stormSpeedMult) or 1.0
+	local cloneCashPerSec, cloneGemsPerMin = pruneCloneEarnings(st, now)
 	StateSyncRE:FireClient(st.player, {
 		cash = cashBal,
 		gems = gemBal,
@@ -1059,6 +1171,8 @@ local function pushStateSync(st)
 		chamberSpec = st.chamberSpec or "balanced",
 		lifeMult = st.lifeMult,
 		flowStacks = st.flowStacks or 0,
+		cloneCashPerSec = cloneCashPerSec,
+		cloneGemsPerMin = cloneGemsPerMin,
 		streakMult = 1.0 + (st.unbankedHeat or 0),
 		activeCombo = activeCombo,
 		comboStep = GameConfig.ECONOMY.COMBO_STEP,
@@ -1170,11 +1284,21 @@ task.spawn(function()
 			end
 			st.onHub = onHub
 			if onHub and (st.unbankedHeat or 0) >= 0.14 then
-				bankStreak(st, false)
+				bankStreak(st, false, now)
 			end
-			if (st.flowStacks or 0) > 0 and (onHub or (now - (st.lastFlowTime or -999)) > 6.5) then
-				st.flowStacks = 0
+			if (st.flowStacks or 0) > 0 then
+				if st.flowGraceUntil ~= nil then
+					if now > st.flowGraceUntil then
+						if (now - (st.lastFlowTime or -999)) > FLOW_IDLE_DECAY then
+							st.flowStacks = 0
+						end
+						st.flowGraceUntil = nil
+					end
+				elseif (now - (st.lastFlowTime or -999)) > FLOW_IDLE_DECAY then
+					st.flowStacks = 0
+				end
 			end
+			flushCloneSummaryToast(st, now)
 			pushStateSync(st)
 		end
 	end
