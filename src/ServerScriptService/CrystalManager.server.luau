@@ -604,7 +604,11 @@ AscendNowRE.OnServerEvent:Connect(function(plr)
 	if ls then ls.Cash.Value = 0; ls.Gems.Value = 0 end
 	st.cash = 0; st.gems = 0
 	st.ownedPads = {}
+	-- Retire the old chamber models before replacing its active-clone registry.
+	-- Their destroyed roots/models are pruned by CloneDirector on its next tick.
+	resetBaseVisuals(st.baseFolder, st)
 	st.chamber = { unlocked = false, archetype = "jumper", maxClones = 0, interval = 6.0, lastSpawn = -99, active = {} }
+	st.armyCount = 0
 	st.incomeRate = 0; st.hasDash = false; st.hasLeap = false; st.hasGrapple = false; st.tetherBoost = false
 	st.walkSpeedMult = 1.0; st.dashCdMult = 1.0; st.impulseMult = 1.0; st.playerMagnetMult = 1.0
 	st.comboBonus = 0; st.comboWindowBonus = 0; st.gemRefiner = 0; st.solarAura = 1.0
@@ -618,7 +622,6 @@ AscendNowRE.OnServerEvent:Connect(function(plr)
 	st.masteredTiers = { false, false, false, false, false }
 	st.quests = {}; st.claimsByTier = { 0, 0, 0, 0, 0 }; st.nextInterestAt = math.huge
 	st.clearedVersion = (st.clearedVersion or 0) + 1
-	resetBaseVisuals(st.baseFolder, st)
 	recomputeRelicStats(st)
 	if st.perks and st.perks.perk_dash then
 		tryBuyPad(st, "self_dash", true)
