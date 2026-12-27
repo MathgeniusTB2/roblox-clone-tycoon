@@ -40,7 +40,26 @@ local facingAOAtt: Attachment? = nil
 local physAcc = 0
 local lastDashCount, lastLeapCount, lastGrapCount = 0, 0, 0
 
-_G.AbilityCDs = { dashRem = 0, leapRem = 0, hasDash = false, hasLeap = false, hasGrapple = false, grappleReady = false }
+_G.AbilityCDs = {
+	jumpsLeft = P.MAX_JUMPS,
+	maxJumps = P.MAX_JUMPS,
+	isGrounded = true,
+	dashRem = 0,
+	dashActive = false,
+	dashCd = P.DASH_CD,
+	dashCharges = 1,
+	maxDashCharges = 1,
+	dashReady = false,
+	dashNeedsGround = false,
+	leapRem = 0,
+	leapReady = false,
+	leapNeedsGround = false,
+	hasDash = false,
+	hasLeap = false,
+	hasGrapple = false,
+	grappleReady = false,
+	grappleInRange = false,
+}
 
 local ropeAtt0: Attachment? = nil
 local ropeAtt1 = Instance.new("Attachment", workspace.Terrain)
@@ -977,8 +996,11 @@ local function syncStateConfig()
 	physState.mask = mask
 	physState.speedMult = speedMult
 	physState.dashCd = P.DASH_CD * dashCdMult
-	physState.dashSpeed = P.DASH_SPEED * impulseMult
+	physState.dashSpeed = (physState.humanMode and 52.0 or P.DASH_SPEED) * impulseMult
+	physState.dashDur = physState.humanMode and 0.22 or P.DASH_DUR
 	physState.leapVel = P.LEAP_VEL * impulseMult
+	physState.leapVert = 44.0 * impulseMult
+	physState.leapHoriz = 14.0 * impulseMult
 	physState.grappleDist = tetherBoost and 32.0 or P.GRAPPLE_DIST
 	physState.grappleAccel = tetherBoost and 16.0 or P.GRAPPLE_ACCEL
 	physState.dashCancel = tetherBoost
@@ -986,7 +1008,7 @@ local function syncStateConfig()
 	if tetherBoost then
 		physState.dashCd = math.min(physState.dashCd, 0.55 * dashCdMult)
 	end
-	physState.gravity = (workspace.Gravity < 190) and (P.DEFAULT_GRAVITY * (workspace.Gravity / 196.2)) or P.DEFAULT_GRAVITY
+	physState.gravity = (math.abs(workspace.Gravity - 196.2) > 0.1) and (P.DEFAULT_GRAVITY * (workspace.Gravity / 196.2)) or P.DEFAULT_GRAVITY
 end
 
 local function setupCharacter(char: Model)
@@ -1068,6 +1090,7 @@ local function setupCharacter(char: Model)
 	physState = MotionController.newState(hrp.Position, hrp.Position + Vector3.new(0, 0, -10), {
 		mask = 3,
 		feetOffsetStuds = computeFeetOffset(hrp, hum),
+		humanMode = true,
 	})
 	syncStateConfig()
 	prevYawDeg = physState.yawDeg
@@ -1104,6 +1127,22 @@ if plr.Character then
 	task.spawn(setupCharacter, plr.Character)
 end
 
+local function clearDashAndRefreshResources(st: any, refreshKit: boolean)
+	if not refreshKit and st.dashDurTimer > 0 then
+		st.dashCdTimer = math.max(st.dashCdTimer, st.dashCd)
+	end
+	st.dashDurTimer = 0
+	st.checkForGround = true
+	st.gravityEnabled = true
+	if refreshKit then
+		st.dashCdTimer = 0
+		st.dashCharges = st.maxDashCharges or 1
+		st.dashNeedsGround = false
+		st.hasLeapt = false
+		st.remainingJumps = st.maxJumps
+	end
+end
+
 LaunchPlayerRE.OnClientEvent:Connect(function(destOrVel, flightTime)
 	local char = plr.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -1112,10 +1151,21 @@ LaunchPlayerRE.OnClientEvent:Connect(function(destOrVel, flightTime)
 		activeArc = nil; disableRope()
 		hrp.CFrame = typeof(destOrVel) == "CFrame" and destOrVel or CFrame.new(destOrVel)
 		hrp.AssemblyLinearVelocity = Vector3.zero
-		if physState then physState.vel = Vector3.zero; physState.dashDurTimer = 0 end
+		if physState then
+			physState.vel = Vector3.zero
+			clearDashAndRefreshResources(physState, true)
+			physState.isGrounded = false
+			physState.groundGap = math.huge
+			MotionController.updateGround(physState, hrp, rayParams, hrp.Position)
+		end
 		MotionController.setAntiGravity(hrp, true)
 	elseif typeof(flightTime) == "number" and flightTime > 0 then
 		disableRope()
+		if physState then
+			clearDashAndRefreshResources(physState, true)
+			physState.isGrounded = false
+			physState.groundGap = math.huge
+		end
 		MotionController.setAntiGravity(hrp, false)
 		local apex = math.max(36, math.min(140, (destOrVel.Y - hrp.Position.Y) * 0.35 + 28))
 		local rp = RaycastParams.new(); rp.FilterType = Enum.RaycastFilterType.Exclude
@@ -1133,7 +1183,12 @@ LaunchPlayerRE.OnClientEvent:Connect(function(destOrVel, flightTime)
 		}
 	else
 		activeArc = nil
-		if physState then physState.vel = destOrVel / M2S end
+		if physState then
+			clearDashAndRefreshResources(physState, false)
+			physState.isGrounded = false
+			physState.groundGap = math.huge
+			physState.vel = destOrVel / M2S
+		end
 		hrp.AssemblyLinearVelocity = destOrVel
 	end
 end)
@@ -1145,10 +1200,12 @@ BoostPlayerRE.OnClientEvent:Connect(function(vel, kind)
 	activeArc = nil
 	if physState then
 		physState.vel = vel / M2S
+		physState.isGrounded = false
+		physState.groundGap = math.huge
 		if kind == "boost" or kind == "ring" then
-			physState.dashCdTimer = 0
-			physState.hasLeapt = false
-			physState.remainingJumps = physState.maxJumps
+			clearDashAndRefreshResources(physState, true)
+		else
+			clearDashAndRefreshResources(physState, false)
 		end
 	end
 	hrp.AssemblyLinearVelocity = vel
@@ -1227,6 +1284,29 @@ UserInputService.InputEnded:Connect(function(inp)
 	end
 end)
 
+local function syncAbilityCDs()
+	if not physState then return end
+	local cds = _G.AbilityCDs
+	cds.jumpsLeft = physState.remainingJumps
+	cds.maxJumps = physState.maxJumps
+	cds.isGrounded = physState.isGrounded
+	cds.dashRem = physState.dashCdTimer
+	cds.dashActive = physState.dashDurTimer > 0
+	cds.dashCd = physState.dashCd
+	cds.dashCharges = physState.dashCharges
+	cds.maxDashCharges = physState.maxDashCharges
+	cds.dashNeedsGround = physState.dashNeedsGround == true
+	cds.dashReady = hasDash and (physState.dashDurTimer <= 0) and (physState.dashCdTimer <= 0) and ((physState.dashCharges or 0) > 0)
+	cds.leapRem = physState.hasLeapt and 1.0 or 0
+	cds.leapNeedsGround = physState.hasLeapt == true
+	cds.leapReady = hasLeap and (not physState.hasLeapt)
+	cds.hasDash = hasDash
+	cds.hasLeap = hasLeap
+	cds.hasGrapple = hasGrapple
+	cds.grappleInRange = physState.availGrapple == true
+	cds.grappleReady = hasGrapple and (physState.availGrapple == true) and (physState.canGrapple == true) and (not physState.isGrappling)
+end
+
 local actBuf = table.create(8, 0)
 RunService.Heartbeat:Connect(function(dt)
 	local char = plr.Character
@@ -1288,8 +1368,11 @@ RunService.Heartbeat:Connect(function(dt)
 		if t >= 1 then
 			activeArc = nil
 			trailLinger = 0.12
+			clearDashAndRefreshResources(physState, false)
+			physState.vel = Vector3.zero
 			MotionController.setAntiGravity(hrp, true)
 		end
+		syncAbilityCDs()
 		return
 	end
 
@@ -1321,13 +1404,17 @@ RunService.Heartbeat:Connect(function(dt)
 		if UserInputService:IsKeyDown(Enum.KeyCode.A) or UserInputService:IsKeyDown(Enum.KeyCode.Left) then strIn -= 1 end
 	end
 	if fwdIn == 0 and strIn == 0 and hum.MoveDirection.Magnitude > 0.05 then
-		local md = Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z).Unit
-		fwdIn = md:Dot(MotionController.forwardFromYaw(physState.yawDeg))
-		strIn = md:Dot(MotionController.rightFromYaw(physState.yawDeg))
+		local mdFlat = Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z)
+		if mdFlat.Magnitude > 0.05 then
+			local stickMag = math.clamp(mdFlat.Magnitude, 0, 1)
+			local md = mdFlat.Unit * stickMag
+			fwdIn = md:Dot(MotionController.forwardFromYaw(physState.yawDeg))
+			strIn = md:Dot(MotionController.worldRightFromYaw(physState.yawDeg))
+		end
 	end
 
 	-- Fixed 50 Hz stepping matching col::FIXED_DT (0.02s) identically to AI clones!
-	physState.gravity = (workspace.Gravity < 190) and (P.DEFAULT_GRAVITY * (workspace.Gravity / 196.2)) or P.DEFAULT_GRAVITY
+	physState.gravity = (math.abs(workspace.Gravity - 196.2) > 0.1) and (P.DEFAULT_GRAVITY * (workspace.Gravity / 196.2)) or P.DEFAULT_GRAVITY
 	physAcc = math.min(physAcc + dt, 0.12)
 	while physAcc >= P.FIXED_DT do
 		physAcc -= P.FIXED_DT
@@ -1369,9 +1456,7 @@ RunService.Heartbeat:Connect(function(dt)
 		updateAnimAndFeedback(dt, hrp, hum, cam)
 	end
 
-	_G.AbilityCDs.dashRem = physState.dashCdTimer
-	_G.AbilityCDs.leapRem = physState.hasLeapt and 1.0 or 0
-	_G.AbilityCDs.grappleReady = physState.availGrapple
+	syncAbilityCDs()
 end)
 
 -- Write procedural Motor6D.Transform in Stepped so it cleanly overrides Animator right before physics/render.
