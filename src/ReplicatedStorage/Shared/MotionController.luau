@@ -274,10 +274,22 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	-- Sync capsule center position (feet + 0.9m) from live Roblox rootPart
 	local rpPos = rootPart.Position
 	st.pos = Vector3.new(rpPos.X, rpPos.Y - feetOff, rpPos.Z) * S2M + Vector3.new(0, -P.BASE_OFFSET_Y, 0)
+	-- In humanMode, raycast actual current ground at rpPos BEFORE the liveVelM.Y clamp,
+	-- Step 1 (friction/turnaround), Step 4 (air-dash charge spend), Step 7 (gravity suppression),
+	-- and Step 9 (resource refresh) so grounding never lags by 1 tick or clamps downward velocity
+	-- / lets an airborne player dash for free on stale isGrounded.
+	local curHit, curGap, curGrounded = nil, math.huge, false
+	if st.humanMode and st.checkForGround and rayParams then
+		curHit = workspace:Raycast(rpPos, Vector3.new(0, -(feetOff + 0.55), 0), rayParams)
+		curGap = curHit and (rpPos.Y - curHit.Position.Y - feetOff) or math.huge
+		curGrounded = (curHit ~= nil) and (curGap <= 0.05)
+	end
+	local grounded = st.humanMode and curGrounded or st.isGrounded
+
 	-- Keep st.vel authoritative across ticks; only sync horizontal velocity down from liveVelM
 	-- when a real wall collision blocks motion (never let 1-tick velocity lag eat Leap/Dash bursts!).
 	local liveVelM = rootPart.AssemblyLinearVelocity * S2M
-	if st.isGrounded and liveVelM.Y > -0.5 and st.vel.Y < 0 then
+	if grounded and liveVelM.Y > -0.5 and st.vel.Y < 0 then
 		st.vel = Vector3.new(st.vel.X, 0, st.vel.Z)
 	end
 	if rayParams and st.dashDurTimer <= 0 and not st.isGrappling then
@@ -294,16 +306,6 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 
 	local acc = Vector3.zero
-	-- In humanMode, raycast actual current ground at rpPos BEFORE Step 1 (friction/turnaround),
-	-- Step 4 (air-dash charge spend), Step 7 (gravity suppression), and Step 9 (resource refresh)
-	-- so grounding never lags by 1 tick or lets an airborne player dash for free on stale isGrounded.
-	local curHit, curGap, curGrounded = nil, math.huge, false
-	if st.humanMode and st.checkForGround and rayParams then
-		curHit = workspace:Raycast(rpPos, Vector3.new(0, -(feetOff + 0.55), 0), rayParams)
-		curGap = curHit and (rpPos.Y - curHit.Position.Y - feetOff) or math.huge
-		curGrounded = (curHit ~= nil) and (curGap <= 0.05)
-	end
-	local grounded = st.humanMode and curGrounded or st.isGrounded
 
 	-- 1. Move (exact MOVE_ACCEL + MOVE_TURNAROUND + MOVE_FRICTION!)
 	local inMag = math.sqrt(fwdIn * fwdIn + strIn * strIn)
