@@ -12,8 +12,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
-local PolicyRunner = require(ReplicatedStorage.Shared.PolicyRunner)
-local MotionController = require(ReplicatedStorage.Shared.MotionController)
+local PolicyRunner = require(ReplicatedStorage.Shared.PolicyRunner) :: PolicyFactory
+local MotionController = require(ReplicatedStorage.Shared.MotionController) :: MotionAPI
 local PoliciesFolder = ReplicatedStorage:WaitForChild("Policies")
 
 local P = GameConfig.PHYSICS
@@ -33,12 +33,85 @@ local UNSTICK_HOLD_SEC = 0.85
 local UNSTICK_LATERAL = 0.70
 local MAX_TO_PAD_UNSTICK_ATTEMPTS = 2
 
-local Runners = {}
-local loadedNames = {}
-for archId, arch in pairs(GameConfig.ARCHETYPES) do
+-- Bound the state shared across the spawn, heartbeat and recovery helpers.
+-- Without a named shape Luau expands the mutually referenced inferred tables
+-- (owner -> chamber -> active clones -> owner) at every call site.
+type Room = { id: string, landing: Vector3?, clearPos: Vector3?, policyGoal: Vector3?, exitPos: Vector3?, exitNeeded: boolean? }
+type WorldState = { blocks: { [string]: Room }, blocksByTier: { [number]: { Room } }, modifier: { speedMult: number? }? }
+type CloneArch = {
+	id: string, displayName: string, policyName: string, color: Color3,
+	tierAccess: number, claimRadius: number, baseLifetime: number, mask: number,
+	dashCancel: boolean?, grappleResetLeap: boolean?, grappleDist: number?, grappleAccel: number?, dashCd: number?,
+}
+type MotionState = {
+	pos: Vector3, vel: Vector3, oldVel: Vector3, goal: Vector3, groundNormal: Vector3, grappleAnchor: Vector3,
+	yawDeg: number, pitchDeg: number, jumpTimer: number, coyoteTimer: number, dashDurTimer: number, dashCdTimer: number,
+	remainingJumps: number, maxJumps: number, isGrounded: boolean, checkForGround: boolean, gravityEnabled: boolean,
+	isGrappling: boolean, canGrapple: boolean, canUngrapple: boolean, availGrapple: boolean, hasLeapt: boolean,
+	obs: { number }, mask: number, jumpVel: number, coyoteTime: number, dashSpeed: number, dashDur: number,
+	dashCd: number, leapVel: number, dashCancel: boolean, grappleResetLeap: boolean, grappleDist: number,
+	grappleAccel: number, speedMult: number, gravity: number, feetOffsetStuds: number, feetOffsetM: number,
+	grappleFires: number, dashFires: number, leapFires: number, jumpFires: number,
+}
+type Scratch = { xn: buffer, h1: buffer, h2: buffer, out: buffer }
+type Runner = {
+	createScratch: (Runner) -> Scratch,
+	infer: (Runner, { number }, Scratch, { number }, number) -> { number },
+}
+type PadArc = { startPos: Vector3, destPos: Vector3, look: Vector3, apexExtra: number, dur: number, elapsed: number, spdEst: number }
+type Chamber = { archetype: string, active: { CloneEntry }, unlocked: boolean, lastSpawn: number, maxClones: number, interval: number }
+type OwnerState = {
+	chamber: Chamber, baseFolder: Instance?, player: Player?, ownerName: string?, armyCount: number?,
+	chamberSpec: string?, speedMult: number?, relicSpeedMult: number?, magnetMult: number?,
+	lifeMult: number?, relicRateMult: number?, tetherBoost: boolean?,
+}
+type CloneEntry = {
+	st: OwnerState, arch: CloneArch, model: Model, root: BasePart, ao: AlignOrientation, lifeFill: Frame,
+	beam: Beam, ropeAtt: Attachment, motion: MotionState, runner: Runner?, scratch: Scratch?,
+	actBuf: { number }, tickAcc: number, decTicks: number, t5WpDone: boolean, life: number, maxLife: number,
+	targetTier: number, roomSeqIdx: number, targetRoom: Room?, nextRoom: Room?, arc: PadArc?,
+	mode: string, lastSurgeHit: number, wasSurging: boolean, dead: boolean, roomTimer: number,
+	recoveryCount: number, dropTimer: number, progressAnchor: Vector3, progressTimer: number,
+	bestGoalDist: number, stallActive: boolean, unstickSide: number, lastUnstickSide: number, unstickTimer: number, unstickAttempts: number,
+}
+
+-- The shared non-strict modules expose these concrete controller contracts.
+type MotionOptions = {
+	mask: number?, dashCancel: boolean?, grappleResetLeap: boolean?, grappleDist: number?, grappleAccel: number?,
+	dashCd: number?, speedMult: number?, feetOffsetStuds: number?,
+}
+type MotionAPI = {
+	newState: (Vector3, Vector3, MotionOptions?) -> MotionState,
+	ensureAntiGravity: (BasePart) -> VectorForce,
+	setAntiGravity: (BasePart, boolean) -> (),
+	updateGround: (MotionState, BasePart, RaycastParams?, Vector3?) -> RaycastResult?,
+	resetObs: (MotionState, RaycastParams?) -> (),
+	pushObs: (MotionState, RaycastParams?) -> (),
+	stepTick: (MotionState, { number }, BasePart, RaycastParams?, { skipYawPitch: boolean }?) -> (),
+	wrapYawDeg: (number) -> number,
+	forwardFromYaw: (number) -> Vector3,
+}
+type PolicyData = { obsDim: number, hDim: number, actDim: number, name: string, actionMask: number, b64: string, floatCount: number }
+type PolicyFactory = { new: (PolicyData) -> Runner }
+type ChamberSpec = { color: Color3, life: number, speed: number, tether: number, rate: number, magnet: number }
+type ActiveEvent = { surgeActive: boolean?, surgePos: Vector3?, surgeTier: number, stormSpeedMult: number? }
+type CloneGlobals = {
+	CurrentWorld: WorldState?, TycoonState: { [number]: OwnerState }?, ActiveEvent: ActiveEvent?, TestBotSpeed: number?,
+	GetTierEntrancePos: ((number) -> (Vector3, string?))?,
+	ClearRoom: ((OwnerState, string, string) -> boolean)?, DamageCoreSurge: ((OwnerState, number) -> ())?,
+	LaunchCloneToTier: ((Model?, number, Vector3?) -> boolean)?,
+	KillClonePart: ((BasePart?) -> ())?, OnWorldSwapped: (() -> ())?,
+}
+local globals = _G :: CloneGlobals
+local archetypes = GameConfig.ARCHETYPES :: { [string]: CloneArch }
+local chamberSpecs = GameConfig.CHAMBER_SPECS :: { [string]: ChamberSpec }
+
+local Runners: { [string]: Runner } = {}
+local loadedNames: { string } = {}
+for archId, arch in pairs(archetypes) do
 	local mod = PoliciesFolder:FindFirstChild(arch.policyName)
 	if mod then
-		local ok, runner = pcall(function() return PolicyRunner.new(require(mod)) end)
+		local ok, runner = pcall(function() return PolicyRunner.new(require(mod) :: PolicyData) end)
 		if ok and runner then Runners[archId] = runner; table.insert(loadedNames, archId)
 		else warn("[CloneDirector] Failed loading policy " .. arch.policyName .. ": " .. tostring(runner)) end
 	end
@@ -47,15 +120,15 @@ print("[CloneDirector] Loaded " .. #loadedNames .. " policies: " .. table.concat
 
 local clonesFolder = workspace:FindFirstChild("Clones") or Instance.new("Folder", workspace)
 clonesFolder.Name = "Clones"
-local activeClones = {}
-local cloneByModel = {}
+local activeClones: { CloneEntry } = {}
+local cloneByModel: { [Instance]: CloneEntry } = {}
 
-local function getSpec(st)
+local function getSpec(st: OwnerState?)
 	local sid = (st and st.chamberSpec) or "balanced"
-	return GameConfig.CHAMBER_SPECS[sid] or GameConfig.CHAMBER_SPECS.balanced
+	return chamberSpecs[sid] or chamberSpecs.balanced
 end
 
-local function emitWaterDeath(pos)
+local function emitWaterDeath(pos: Vector3)
 	local burst = Instance.new("Part", workspace)
 	burst.Anchored = true; burst.CanCollide = false; burst.Transparency = 1
 	burst.CFrame = CFrame.new(pos)
@@ -70,7 +143,7 @@ local function emitWaterDeath(pos)
 	task.delay(1.1, function() if burst and burst.Parent then burst:Destroy() end end)
 end
 
-local function killCloneEntry(c, idxOpt)
+local function killCloneEntry(c: CloneEntry?, idxOpt: number?)
 	if not c or c.dead then return end
 	c.dead = true
 	if idxOpt and activeClones[idxOpt] == c then
@@ -103,7 +176,7 @@ local function killCloneEntry(c, idxOpt)
 	end
 end
 
-_G.KillClonePart = function(hitPart)
+globals.KillClonePart = function(hitPart: BasePart?)
 	if not hitPart then return end
 	local m = hitPart:FindFirstAncestorOfClass("Model")
 	if not m then return end
@@ -123,7 +196,7 @@ _G.KillClonePart = function(hitPart)
 	end
 end
 
-_G.OnWorldSwapped = function()
+globals.OnWorldSwapped = function()
 	for i = #activeClones, 1, -1 do
 		local c = activeClones[i]
 		c.dead = true
@@ -139,7 +212,7 @@ _G.OnWorldSwapped = function()
 			child:Destroy()
 		end
 	end
-	local ts = _G.TycoonState
+	local ts: { [number]: OwnerState }? = globals.TycoonState
 	if ts then
 		for _, st in pairs(ts) do
 			if st.chamber then
@@ -151,36 +224,59 @@ _G.OnWorldSwapped = function()
 	end
 end
 
-local function getRoomLandingPos(room)
+local function getRoomLandingPos(room: Room?): Vector3?
 	return room and (room.landing or room.clearPos or room.policyGoal) or nil
 end
 
-local function findEntranceRoomIndex(list, destPos)
+local function hasValidGoal(room: Room?): boolean
+	return room ~= nil and (room.policyGoal ~= nil or room.clearPos ~= nil)
+end
+
+local function findEntranceRoomIndex(list: { Room }?, destPos: Vector3?): number
 	if not list or #list == 0 then return 1 end
-	if not destPos then return 1 end
-	local bestIdx = 1
-	local bestDist = math.huge
+	if not destPos then
+		for idx, room in ipairs(list) do
+			if getRoomLandingPos(room) and hasValidGoal(room) then
+				return idx
+			end
+		end
+		for idx, room in ipairs(list) do
+			if getRoomLandingPos(room) then
+				return idx
+			end
+		end
+		return 1
+	end
+	local bestValidIdx: number? = nil
+	local bestValidDist = math.huge
+	local bestFallbackIdx: number? = nil
+	local bestFallbackDist = math.huge
 	for idx, room in ipairs(list) do
 		local anchor = getRoomLandingPos(room)
 		if anchor then
 			local d = (anchor - destPos).Magnitude
-			if d < bestDist then
-				bestDist = d
-				bestIdx = idx
+			if hasValidGoal(room) then
+				if d < bestValidDist then
+					bestValidDist = d
+					bestValidIdx = idx
+				end
+			elseif d < bestFallbackDist then
+				bestFallbackDist = d
+				bestFallbackIdx = idx
 			end
 		end
 	end
-	return bestIdx
+	return bestValidIdx or bestFallbackIdx or 1
 end
 
-local function distBetween(a, b, flatOnly)
+local function distBetween(a: Vector3, b: Vector3, flatOnly: boolean?): number
 	if flatOnly then
 		return Vector3.new(b.X - a.X, 0, b.Z - a.Z).Magnitude
 	end
 	return (b - a).Magnitude
 end
 
-local function resetProgressWindow(c, pos, goalPosOpt, flatOnly)
+local function resetProgressWindow(c: CloneEntry, pos: Vector3, goalPosOpt: Vector3?, flatOnly: boolean?)
 	c.progressAnchor = pos
 	c.progressTimer = 0
 	c.bestGoalDist = goalPosOpt and distBetween(pos, goalPosOpt, flatOnly) or math.huge
@@ -190,7 +286,7 @@ local function resetProgressWindow(c, pos, goalPosOpt, flatOnly)
 	c.unstickAttempts = 0
 end
 
-local function updateStallState(c, pos, goalPosOpt, dt, windowSec, minMoveStuds, flatOnly)
+local function updateStallState(c: CloneEntry, pos: Vector3, goalPosOpt: Vector3?, dt: number, windowSec: number, minMoveStuds: number, flatOnly: boolean?): boolean
 	if not c.progressAnchor then
 		resetProgressWindow(c, pos, goalPosOpt, flatOnly)
 		return false
@@ -218,7 +314,7 @@ local function updateStallState(c, pos, goalPosOpt, dt, windowSec, minMoveStuds,
 	return false
 end
 
-local function getTierFloorY(tier, targetRoom)
+local function getTierFloorY(tier: number, targetRoom: Room?): number?
 	if targetRoom and targetRoom.landing then
 		return targetRoom.landing.Y
 	end
@@ -232,7 +328,7 @@ local function getTierFloorY(tier, targetRoom)
 	return nil
 end
 
-local function checkWrongTierDrop(c, dt)
+local function checkWrongTierDrop(c: CloneEntry, dt: number): boolean
 	local tierFloorY = getTierFloorY(c.targetTier, c.targetRoom)
 	local feetY = c.root.Position.Y - c.motion.feetOffsetStuds
 	if tierFloorY and feetY < (tierFloorY - DROP_BELOW_TIER_STUDS) then
@@ -243,8 +339,8 @@ local function checkWrongTierDrop(c, dt)
 	return false
 end
 
-local function pickNextMazeRoom(c)
-	local cw = _G.CurrentWorld
+local function pickNextMazeRoom(c: CloneEntry): Room?
+	local cw: WorldState? = globals.CurrentWorld
 	local tier = c.targetTier or c.arch.tierAccess or 1
 	local list = cw and cw.blocksByTier and cw.blocksByTier[tier]
 	if not list or #list == 0 then return nil end
@@ -257,7 +353,7 @@ end
 -- A scripted arc interrupts the Dash timer before normal expiry.
 -- Cancel the whole movement state, not just the timer, so gravity/grounding
 -- cannot remain disabled after landing at a checkpoint.
-local function resetArcMotion(motion)
+local function resetArcMotion(motion: MotionState?)
 	if not motion then return end
 	motion.isGrappling = false
 	motion.canGrapple = true
@@ -296,7 +392,7 @@ end
 
 -- Match the player's default cannon arc; explicit short recovery/return
 -- arcs retain their own heights. Exclude actors, Abyss, and non-colliding props.
-local function launchApexExtra(c, fromPos, destPos)
+local function launchApexExtra(c: CloneEntry, fromPos: Vector3, destPos: Vector3): number
 	local apex = math.max(36, math.min(140, (destPos.Y - fromPos.Y) * 0.35 + 28))
 	refreshRayParams()
 	local delta = destPos - fromPos
@@ -306,7 +402,7 @@ local function launchApexExtra(c, fromPos, destPos)
 	return apex
 end
 
-local function chooseLaunchPad(baseFolder, kitTier)
+local function chooseLaunchPad(baseFolder: Instance?, kitTier: number?): (BasePart?, number)
 	if not baseFolder then return nil, 1 end
 	for tier = math.clamp(kitTier or 1, 1, 5), 2, -1 do
 		local cannon = baseFolder:FindFirstChild("Launcher_T" .. tier)
@@ -319,13 +415,13 @@ end
 
 -- Unanchoring a lone assembly resets manual ownership to automatic in Roblox;
 -- always re-assert server authority on every valid unanchored root.
-local function restoreServerNetworkOwnership(root, model)
+local function restoreServerNetworkOwnership(root: BasePart?, model: Model?): boolean
 	local ok, serverOwned = pcall(function()
 		if not root or not model or not root.Parent or not model.Parent
-			or not root:IsDescendantOf(model) or not root:IsDescendantOf(workspace) then return false end
+			or not root:IsDescendantOf(model :: Model) or not root:IsDescendantOf(workspace) then return false end
 		root.Anchored = false
 		local assemblyRoot = root.AssemblyRootPart
-		if not assemblyRoot or not assemblyRoot:IsDescendantOf(model) or not root:CanSetNetworkOwnership() then return false end
+		if not assemblyRoot or not assemblyRoot:IsDescendantOf(model :: Model) or not root:CanSetNetworkOwnership() then return false end
 		root:SetNetworkOwner(nil)
 		return root:GetNetworkOwnershipAuto() == false and root:GetNetworkOwner() == nil
 	end)
@@ -337,7 +433,7 @@ local function restoreServerNetworkOwnership(root, model)
 end
 
 -- Shared scripted Boost/Launch/Return pads and bounded recovery arcs.
-local function startPadArc(c, destPos, dur, apexExtraOpt)
+local function startPadArc(c: CloneEntry, destPos: Vector3, dur: number?, apexExtraOpt: number?)
 	if not c or not c.root or not c.root.Parent then return end
 	local pos = c.root.Position
 	local flatF = Vector3.new(destPos.X - pos.X, 0, destPos.Z - pos.Z)
@@ -358,22 +454,24 @@ local function startPadArc(c, destPos, dur, apexExtraOpt)
 end
 
 -- Shared Cannon / Launch Pad firing path for clones (mirrors Launcher_T{n} player duration & S target!)
-local function launchCloneToTier(c, targetTier, originPosOpt, preserveLifeOpt)
+local function launchCloneToTier(c: CloneEntry?, targetTier: number?, originPosOpt: Vector3?, preserveLifeOpt: boolean?): boolean
 	if not c or c.dead or c.arc or c.mode == "launching" or not c.root or not c.root.Parent then return false end
 	local firstLaunch = c.mode == "to_pad"
 	local tier = math.clamp(targetTier or c.arch.tierAccess or 1, 1, math.clamp(c.arch.tierAccess or 1, 1, 5))
-	local destPos = (_G.GetTierEntrancePos and _G.GetTierEntrancePos(tier)) or Vector3.new(0, 28, 0)
+	local destPos = (globals.GetTierEntrancePos and globals.GetTierEntrancePos(tier)) or Vector3.new(0, 28, 0)
 	-- Compute flight duration from the actual actor, as the player does.
 	-- Keep originPosOpt in the signature for existing cannon call sites.
 	local orig = c.root.Position
 	local dur = math.clamp((destPos - orig).Magnitude / 250.0, 1.0, 2.9)
-	local cw = _G.CurrentWorld
+	local cw: WorldState? = globals.CurrentWorld
 	local tierList = cw and cw.blocksByTier and cw.blocksByTier[tier]
 	local bestIdx = findEntranceRoomIndex(tierList, destPos)
+	local bestRoom = tierList and tierList[bestIdx]
+	if not bestRoom or not getRoomLandingPos(bestRoom) or not hasValidGoal(bestRoom) then return false end
 	c.mode = "launching"
 	c.targetTier = tier
 	c.roomSeqIdx = bestIdx
-	c.targetRoom = (tierList and tierList[bestIdx]) or nil
+	c.targetRoom = bestRoom
 	c.nextRoom = nil
 	c.t5WpDone = false
 	c.roomTimer = 0
@@ -389,7 +487,7 @@ local function launchCloneToTier(c, targetTier, originPosOpt, preserveLifeOpt)
 	return true
 end
 
-local function recoverClone(c, idx, targetTier, viaEntrance)
+local function recoverClone(c: CloneEntry?, idx: number?, targetTier: number?, viaEntrance: boolean?): string
 	if not c or c.dead or not c.root or not c.root.Parent then
 		killCloneEntry(c, idx)
 		return "despawned"
@@ -401,9 +499,17 @@ local function recoverClone(c, idx, targetTier, viaEntrance)
 		killCloneEntry(c, idx)
 		return "despawned"
 	end
-	local tier = math.clamp(targetTier or c.targetTier or c.arch.tierAccess or 1, 1, math.clamp(c.arch.tierAccess or 1, 1, 5))
-	local cw = _G.CurrentWorld
+	-- Snapshot the optional runtime fallback inputs before clamping.
+	local archTier: number = c.arch.tierAccess or 1
+	local currentTier: number? = c.targetTier
+	local requestedTier: number = targetTier or currentTier or archTier
+	local tier = math.clamp(requestedTier, 1, math.clamp(archTier, 1, 5))
+	local cw: WorldState? = globals.CurrentWorld
 	local list = cw and cw.blocksByTier and cw.blocksByTier[tier]
+	if not list or #list == 0 then
+		killCloneEntry(c, idx)
+		return "despawned"
+	end
 	local checkpointIdx = c.roomSeqIdx or 1
 	local checkpoint = list and list[checkpointIdx]
 	local landing = c.mode ~= "to_pad" and checkpoint == c.targetRoom
@@ -433,22 +539,40 @@ local function recoverClone(c, idx, targetTier, viaEntrance)
 	return "relaunched"
 end
 
-_G.LaunchCloneToTier = function(cloneModel, targetTier, originPosOpt)
+-- Missing metadata is not a successful checkpoint; retain the worker's
+-- immediate cleanup/recovery, rather than first switching to walking AI.
+local function failOrRecover(c: CloneEntry, idx: number, cw: WorldState?): string
+	c.motion.isGrappling = false
+	if c.beam and c.beam.Parent then c.beam.Enabled = false end
+	local tier = c.targetTier or c.arch.tierAccess or 1
+	local tierList = cw and cw.blocksByTier and cw.blocksByTier[tier]
+	if not tierList or #tierList == 0 then
+		killCloneEntry(c, idx)
+		return "despawned"
+	end
+	return recoverClone(c, idx, tier)
+end
+
+globals.LaunchCloneToTier = function(cloneModel: Model?, targetTier: number, originPosOpt: Vector3?)
 	local c = cloneModel and cloneByModel[cloneModel] or nil
-	if not c or type(targetTier) ~= "number" or targetTier < 2 or targetTier > (c.arch.tierAccess or 1) then return false end
-	-- External touches must originate at this clone owner's cannon.
+	-- Touch events may also fire when a previously launched clone falls back
+	-- onto its own base. Only initial pad travel may choose a new checkpoint.
+	-- Active clones recover through their existing, bounded checkpoint path.
+	if not c or c.mode ~= "to_pad" or type(targetTier) ~= "number" or targetTier < 2 then return false end
+	-- Match the same owner cannon that initial pathfinding selected; touching
+	-- a lower-tier cannon en route must not redirect a higher-tier clone.
 	local ownBase = c.st and c.st.baseFolder
-	local ownCannon = ownBase and ownBase:FindFirstChild("Launcher_T" .. targetTier)
-	if not ownCannon or not ownCannon:IsA("BasePart") or typeof(originPosOpt) ~= "Vector3"
+	local ownCannon, selectedTier = chooseLaunchPad(ownBase, c.arch.tierAccess)
+	if selectedTier ~= targetTier or not ownCannon or typeof(originPosOpt) ~= "Vector3"
 		or (ownCannon.Position - originPosOpt).Magnitude > 0.01
 		or not c.root or not c.root.Parent
 		or (c.root.Position - ownCannon.Position).Magnitude > 16.0 then return false end
 	return launchCloneToTier(c, targetTier, originPosOpt, false)
 end
 
-local function spawnClone(st)
+local function spawnClone(st: OwnerState)
 	local ch = st.chamber
-	local arch = GameConfig.ARCHETYPES[ch.archetype]
+	local arch = archetypes[ch.archetype]
 	if not arch or not st.baseFolder then return end
 	local spec = getSpec(st)
 	local launchPad, initialTier = chooseLaunchPad(st.baseFolder, arch.tierAccess or 1)
@@ -465,10 +589,11 @@ local function spawnClone(st)
 	root.Color = arch.color; root.Material = Enum.Material.SmoothPlastic; root.CanCollide = true
 	root.CustomPhysicalProperties = PhysicalProperties.new(1.0, 0.0, 0.0, 100.0, 100.0)
 
-	local vat = st.baseFolder:FindFirstChild("CloneChamberVat")
-	local spawnPart = st.baseFolder:FindFirstChild("Spawn")
+	local vat = st.baseFolder:FindFirstChild("CloneChamberVat") :: BasePart?
+	local spawnPart = st.baseFolder:FindFirstChild("Spawn") :: BasePart?
 	local baseOrigin = (vat and vat.Position) or (spawnPart and spawnPart.Position) or Vector3.new(0, 23.5, 0)
-	local floorY = st.baseFolder:FindFirstChild("Floor") and (st.baseFolder.Floor.Position.Y + 3.2) or 23.5
+	local floor = st.baseFolder:FindFirstChild("Floor") :: BasePart?
+	local floorY = floor and (floor.Position.Y + 3.2) or 23.5
 	local spPos = Vector3.new(baseOrigin.X + math.random(-5, 5), floorY, baseOrigin.Z + math.random(-5, 5))
 	root.CFrame = CFrame.lookAt(spPos, Vector3.new(0, spPos.Y, 0))
 	model.PrimaryPart = root
@@ -521,7 +646,7 @@ local function spawnClone(st)
 
 	local maxLife = arch.baseLifetime * (st.lifeMult or 1.0) * spec.life
 	local runner = Runners[arch.id]
-	local entryPos = (_G.GetTierEntrancePos and _G.GetTierEntrancePos(initialTier)) or Vector3.new(0, 28, 0)
+	local entryPos = (globals.GetTierEntrancePos and globals.GetTierEntrancePos(initialTier)) or Vector3.new(0, 28, 0)
 	local baseGrapDist = arch.grappleDist or P.GRAPPLE_DIST
 	local motion = MotionController.newState(root.Position, entryPos, {
 		mask = arch.mask,
@@ -534,7 +659,7 @@ local function spawnClone(st)
 		feetOffsetStuds = root.Size.Y * 0.5,
 	})
 
-	local entry = {
+	local entry: CloneEntry = {
 		st = st, arch = arch, model = model, root = root, ao = ao, lifeFill = fill,
 		beam = beam, ropeAtt = ropeAtt, motion = motion, runner = runner,
 		scratch = runner and runner:createScratch() or nil,
@@ -555,7 +680,7 @@ end
 task.spawn(function()
 	while true do
 		task.wait(0.45)
-		local ts = _G.TycoonState
+		local ts: { [number]: OwnerState }? = globals.TycoonState
 		if ts then
 			for _, st in pairs(ts) do
 				local ch = st.chamber
@@ -566,7 +691,8 @@ task.spawn(function()
 					st.armyCount = #ch.active
 					local spec = getSpec(st)
 					local relicRate = (st.relicRateMult) or 1.0
-					local spdM = (_G.TestBotSpeed and _G.TestBotSpeed > 1) and _G.TestBotSpeed or 1
+					local testBotSpeed = globals.TestBotSpeed
+						local spdM = (testBotSpeed and testBotSpeed > 1) and testBotSpeed or 1
 					if #ch.active < ch.maxClones and (os.clock() - ch.lastSpawn) >= ((ch.interval * spec.rate * relicRate) / spdM) then
 						ch.lastSpawn = os.clock(); spawnClone(st)
 					end
@@ -578,7 +704,7 @@ end)
 
 local logAcc = 0
 
-local function steerSimpleToward(c, tgtPos, allowJump, lateralOffsetOpt)
+local function steerSimpleToward(c: CloneEntry, tgtPos: Vector3, allowJump: boolean, lateralOffsetOpt: number?)
 	local pos = c.root.Position
 	local toT = tgtPos - pos
 	local flat = Vector3.new(toT.X, 0, toT.Z)
@@ -597,12 +723,12 @@ local function steerSimpleToward(c, tgtPos, allowJump, lateralOffsetOpt)
 	c.actBuf[6] = -1; c.actBuf[7] = -1; c.actBuf[8] = -1
 end
 
-local function enterNextRoom(c, cw, curRoom, paidClear)
+local function enterNextRoom(c: CloneEntry, cw: WorldState?, curRoom: Room?, paidClear: boolean?)
 	local tier = c.targetTier or c.arch.tierAccess or 1
 	local tierList = cw and cw.blocksByTier and cw.blocksByTier[tier]
 	local nextIdx = (c.roomSeqIdx or 1) + 1
 	if not tierList or nextIdx > #tierList then
-		local entryPos = _G.GetTierEntrancePos and _G.GetTierEntrancePos(tier) or nil
+		local entryPos = globals.GetTierEntrancePos and globals.GetTierEntrancePos(tier) or nil
 		if tierList and entryPos then
 			nextIdx = findEntranceRoomIndex(tierList, entryPos)
 		else
@@ -615,7 +741,7 @@ local function enterNextRoom(c, cw, curRoom, paidClear)
 	c.dropTimer = 0
 	-- A cooldown-denied duplicate may walk onward but must not mint
 	-- fresh life or erase the failed checkpoint's bounded attempts.
-	if paidClear then
+	if paidClear and curRoom ~= nil and curRoom == c.targetRoom then
 		c.recoveryCount = 0
 		c.life = c.maxLife
 	end
@@ -643,11 +769,11 @@ local function enterNextRoom(c, cw, curRoom, paidClear)
 	end
 end
 
-RunService.Heartbeat:Connect(function(dt)
+RunService.Heartbeat:Connect(function(dt: number)
 	local killY = GameConfig.MAP.KILL_FLOOR_Y or 2.0
 	local now = os.clock()
-	local ev = _G.ActiveEvent
-	local cw = _G.CurrentWorld
+	local ev = globals.ActiveEvent
+	local cw: WorldState? = globals.CurrentWorld
 	local modSpd = (cw and cw.modifier and cw.modifier.speedMult) or 1.0
 	local stormSpd = (ev and ev.stormSpeedMult) or 1.0
 	local gravM = (workspace.Gravity < 190) and (P.DEFAULT_GRAVITY * (workspace.Gravity / 196.2)) or P.DEFAULT_GRAVITY
@@ -779,7 +905,7 @@ RunService.Heartbeat:Connect(function(dt)
 					end
 					c.roomTimer += P.FIXED_DT
 					local steerTarget = launchPad.Position
-					local hubFloor = c.st.baseFolder and c.st.baseFolder:FindFirstChild("Floor")
+					local hubFloor = c.st.baseFolder and (c.st.baseFolder:FindFirstChild("Floor") :: BasePart?)
 					if launchPad.Name == "Launcher_T5" and hubFloor and not c.t5WpDone then
 						-- Floor is centered at baseCF local Z=+2, Y=-1.8!
 						local baseCF = hubFloor.CFrame * CFrame.new(0, hubFloor.Size.Y * 0.5, -2)
@@ -831,12 +957,7 @@ RunService.Heartbeat:Connect(function(dt)
 				if not c.targetRoom then
 					c.targetRoom = pickNextMazeRoom(c)
 					if not c.targetRoom then
-						c.mode = "ai"
-						c.motion.goal = c.motion.pos
-						c.motion.pitchDeg = 0
-						c.decTicks = 0; c.roomTimer = 0; c.dropTimer = 0
-						MotionController.resetObs(c.motion, rayParams)
-						resetProgressWindow(c, pos, nil, false)
+						failOrRecover(c, i, cw)
 						break
 					end
 				end
@@ -846,18 +967,14 @@ RunService.Heartbeat:Connect(function(dt)
 				end
 				local dTarget = getRoomLandingPos(c.targetRoom)
 				if not dTarget then
-					c.mode = "ai"
-					c.motion.goal = c.motion.pos
-					c.motion.pitchDeg = 0
-					c.decTicks = 0; c.roomTimer = 0; c.dropTimer = 0
-					MotionController.resetObs(c.motion, rayParams)
-					resetProgressWindow(c, pos, nil, false)
+					failOrRecover(c, i, cw)
 					break
 				end
 				local flatD = Vector3.new(dTarget.X - pos.X, 0, dTarget.Z - pos.Z).Magnitude
 				if flatD <= 10.0 and math.abs(dTarget.Y - pos.Y) <= 10.0 then
 					c.mode = "ai"
-					local goalStuds = c.targetRoom.policyGoal or c.targetRoom.clearPos
+					local targetRoom = c.targetRoom
+					local goalStuds = targetRoom and (targetRoom.policyGoal or targetRoom.clearPos)
 					if not goalStuds then
 						recoverClone(c, i, c.targetTier)
 						break
@@ -922,7 +1039,8 @@ RunService.Heartbeat:Connect(function(dt)
 					break
 				end
 
-				local goalStuds = surgeTarget or (c.targetRoom and (c.targetRoom.policyGoal or c.targetRoom.clearPos))
+				local currentRoom = c.targetRoom
+				local goalStuds = surgeTarget or (currentRoom and (currentRoom.policyGoal or currentRoom.clearPos))
 				if goalStuds then
 					c.motion.goal = goalStuds * S2M
 					if c.decTicks == 0 then
@@ -940,16 +1058,17 @@ RunService.Heartbeat:Connect(function(dt)
 						nDec += 1
 					end
 
-					if surgeTarget and (pos - surgeTarget).Magnitude <= 28 and (now - c.lastSurgeHit) >= 0.8 and _G.DamageCoreSurge then
+					if surgeTarget and (pos - surgeTarget).Magnitude <= 28 and (now - c.lastSurgeHit) >= 0.8 and globals.DamageCoreSurge then
 						c.lastSurgeHit = now
-						_G.DamageCoreSurge(c.st, 6 + c.arch.tierAccess * 2)
-					elseif (not surgeTarget) and c.targetRoom then
+						globals.DamageCoreSurge(c.st, 6 + c.arch.tierAccess * 2)
+					elseif (not surgeTarget) and currentRoom then
+						local clearRoom = currentRoom
 						local feet = Vector3.new(c.root.Position.X, c.root.Position.Y - c.motion.feetOffsetStuds, c.root.Position.Z)
-						local clearTarget = c.targetRoom.clearPos or goalStuds
+						local clearTarget = clearRoom.clearPos or goalStuds
 						local grab = math.max(12.5, c.arch.claimRadius * (c.st.magnetMult or 1.0) * spec.magnet)
 						if (feet - clearTarget).Magnitude <= grab or (feet - goalStuds).Magnitude <= 7.5 then
-							local paidClear = _G.ClearRoom and _G.ClearRoom(c.st, c.targetRoom.id, c.arch.displayName) == true
-							enterNextRoom(c, cw, c.targetRoom, paidClear)
+							local paidClear = globals.ClearRoom and globals.ClearRoom(c.st, clearRoom.id, c.arch.displayName) == true
+							enterNextRoom(c, cw, clearRoom, paidClear)
 							break
 						end
 					end
@@ -964,15 +1083,7 @@ RunService.Heartbeat:Connect(function(dt)
 						break
 					end
 				else
-					c.motion.isGrappling = false
-					if c.beam then c.beam.Enabled = false end
-					local tier = c.targetTier or c.arch.tierAccess or 1
-					local tierList = cw and cw.blocksByTier and cw.blocksByTier[tier]
-					if not tierList or #tierList == 0 then
-						killCloneEntry(c, i)
-						break
-					end
-					recoverClone(c, i, tier)
+					failOrRecover(c, i, cw)
 					break
 				end
 			end
