@@ -358,6 +358,9 @@ local function makeRopeBeam(parent, pA, offA, pB, offB)
 end
 
 local REQ_ANY_HINTS = {
+	chamber_unlock = "via Dash or Strider Boots",
+	vault_tube_1 = "via Dash or Strider Boots",
+	vault_scout = "via Dash or Strider Boots",
 	launcher_t2 = "via Dash or Dasher",
 	launcher_t3 = "via Leap or Leaper",
 	launcher_t4 = "via Grapple or Grappler",
@@ -377,7 +380,7 @@ local EAST_CONDUIT_COLOR = {
 
 -- Index pad positions by id for crisp local conduit strips
 local PAD_POS_BY_ID = {}
-for _, d in ipairs(GameConfig.BASE_PADS) do
+for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do
 	PAD_POS_BY_ID[d.id] = d.pos
 end
 
@@ -798,7 +801,7 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 	-- === 13. LOCAL PER-WING FLOOR CIRCUIT CONDUITS (0 crossings, color-coded!) ===
 	local condFolder = Instance.new("Folder", bf); condFolder.Name = "Conduits"
 	local cIdx = 0
-	for _, d in ipairs(GameConfig.BASE_PADS) do
+	for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do
 		if d.req and PAD_POS_BY_ID[d.req] then
 			cIdx += 1
 			local a = PAD_POS_BY_ID[d.req]
@@ -926,7 +929,7 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 
 	-- === 15. ALL 34 UPGRADE PADS (Gem violet/gold trim, vertical Frame-1 stagger, LightInfluence=0!) ===
 	local pads = Instance.new("Folder", bf); pads.Name = "Pads"
-	for _, d in ipairs(GameConfig.BASE_PADS) do
+	for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do
 		local isRoot = (d.req == nil and d.reqAny == nil)
 		local isGem = (d.currency == "Gems")
 		local pColor = ZONE_COLORS[d.zone] or plotColors[b]
@@ -957,7 +960,7 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 				{ Vector3.new(0.44, 0.24, 8.16), CFrame.new( 4.3, 0.14, 0) },
 				{ Vector3.new(0.44, 0.24, 8.16), CFrame.new(-4.3, 0.14, 0) },
 			}) do
-				makeNoShadowPart(sbFolder, "GlowEdge", bs[1], baseCF * CFrame.new(d.pos) * bs[2], Color3.fromRGB(255, 222, 92), Enum.Material.Neon, 0.18)
+				makeNoShadowPart(sbFolder, "GlowEdge", bs[1] :: Vector3, baseCF * CFrame.new(d.pos) * (bs[2] :: CFrame), Color3.fromRGB(255, 222, 92), Enum.Material.Neon, isRoot and 0.18 or 1)
 			end
 		end
 

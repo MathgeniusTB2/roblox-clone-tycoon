@@ -180,11 +180,19 @@ GameConfig.BASE_ZONES = {
 	{ id = "utility", label = "VAULT & INDUSTRY",   cx =  50, cz =  44, sx = 68,  sz =  44, color = Color3.fromRGB(98, 232, 152) },
 }
 
--- Non-linear 4-Branch Tech Tree (unlock ANY branch right after the FREE starter or right away!)
+-- Non-linear 4-Branch Tech Tree (movement gear unlocks early automation).
 -- Verified v7 layout: >=20.0 studs pairwise distance, 0 req edge crossings, unobstructed Vat launch plaza!
+export type PadDef = {
+	id: string, label: string, cost: number, currency: string,
+	zone: string, kind: string, pos: Vector3,
+	req: string?, reqAny: {string}?,
+	archetype: string?, maxClones: number?, interval: number?,
+	magnetMult: number?, lifeMult: number?, speedMult: number?,
+	gear: string?, targetTier: number?, rate: number?, effect: string?, mult: number?,
+}
 GameConfig.BASE_PADS = {
 	-- === BRANCH 1: CLONES (West Wing — Unbraided U-Spine + Inner Support Pocket) ===
-	{ id = "chamber_unlock",     label = "Unlock Clone Chamber",    cost = 0,     currency = "Cash", zone = "chamber", kind = "chamber", archetype = "jumper",   maxClones = 2, interval = 5.5, pos = Vector3.new(-26, 0,  20) },
+	{ id = "chamber_unlock",     label = "Unlock Clone Chamber",    cost = 0,     currency = "Cash", zone = "chamber", kind = "chamber", archetype = "jumper",   maxClones = 2, interval = 5.5, reqAny = { "self_dash", "self_speed" }, pos = Vector3.new(-26, 0,  20) },
 	{ id = "chamber_cap_1",      label = "Clone Bay +1 (Max 3)",    cost = 180,   currency = "Cash", zone = "chamber", kind = "chamber", maxClones = 3, req = "chamber_unlock",    pos = Vector3.new(-26, 0,  42) },
 	{ id = "chamber_rate_1",     label = "Fast Vat (4.2s)",         cost = 650,   currency = "Cash", zone = "chamber", kind = "chamber", interval = 4.2,    req = "chamber_unlock",    pos = Vector3.new(-46, 0,  20) },
 	{ id = "chamber_tier_dash",  label = "Evolve: DASHER (T2)",     cost = 950,   currency = "Cash", zone = "chamber", kind = "chamber", archetype = "dasher",   req = "chamber_cap_1",     pos = Vector3.new(-46, 0,  42) },
@@ -217,8 +225,8 @@ GameConfig.BASE_PADS = {
 	{ id = "launcher_t5",    label = "Cannon -> T5",            cost = 115,   currency = "Gems", zone = "launch", kind = "launcher", targetTier = 5, reqAny = { "chamber_tier_apex", "self_tether" },  pos = Vector3.new( 62, 0, -52) },
 
 	-- === BRANCH 4: INDUSTRY & VAULT (South-East Wing + Centered Solar Crown!) ===
-	{ id = "vault_tube_1",   label = "Cash Drip I (+$4/s)",     cost = 35,    currency = "Cash", zone = "utility", kind = "income",  rate = 4,    pos = Vector3.new(28, 0, 32) },
-	{ id = "vault_scout",    label = "Survey Lens (+50% 1st/Shift)", cost = 420, currency = "Cash", zone = "utility", kind = "utility", effect = "surveyLens", pos = Vector3.new(28, 0, 54) },
+	{ id = "vault_tube_1",   label = "Cash Drip I (+$4/s)",     cost = 35,    currency = "Cash", zone = "utility", kind = "income",  rate = 4,    reqAny = { "self_dash", "self_speed" }, pos = Vector3.new(28, 0, 32) },
+	{ id = "vault_scout",    label = "Survey Lens (+50% 1st/Shift)", cost = 420, currency = "Cash", zone = "utility", kind = "utility", effect = "surveyLens", reqAny = { "self_dash", "self_speed" }, pos = Vector3.new(28, 0, 54) },
 	{ id = "vault_tube_2",   label = "Kinetic Reactor (+$32/s)",cost = 4200,  currency = "Cash", zone = "utility", kind = "income",  rate = 32,   req = "vault_tube_1",     pos = Vector3.new(50, 0, 32) },
 	{ id = "vault_interest", label = "Compound Vault (+5%/m)",  cost = 14000, currency = "Cash", zone = "utility", kind = "utility", effect = "compound",   req = "vault_scout",      pos = Vector3.new(50, 0, 54) },
 	{ id = "vault_tube_3",   label = "Turbine Drip (+$160/s)",  cost = 44000, currency = "Cash", zone = "utility", kind = "income",  rate = 160,  req = "vault_tube_2",     pos = Vector3.new(72, 0, 32) },
