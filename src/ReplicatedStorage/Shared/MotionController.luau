@@ -40,6 +40,13 @@ function MotionController.rightFromYaw(yawDeg)
 	return Vector3.new(math.cos(r), 0, -math.sin(r))
 end
 
+-- True world-right vector in Roblox right-handed coordinates (+Y up): forward × up.
+-- Use this for human player camera-relative strafe (A/D, arrows, mobile thumbstick).
+function MotionController.worldRightFromYaw(yawDeg)
+	local r = math.rad(yawDeg)
+	return Vector3.new(-math.cos(r), 0, math.sin(r))
+end
+
 function MotionController.forwardFromPitchYaw(pitchDeg, yawDeg)
 	local pr = math.rad(pitchDeg)
 	local yr = math.rad(yawDeg)
@@ -93,6 +100,7 @@ end
 function MotionController.newState(startPosStuds, goalPosStuds, opts)
 	local optsTbl = opts or {}
 	local feetOff = optsTbl.feetOffsetStuds or (0.9 * M2S)
+	local humanMode = optsTbl.humanMode == true
 	local st = {
 		-- Stored in physics meters for 1:1 parity with colony_physics.hpp and baked .col1 policies
 		pos = startPosStuds * S2M,
@@ -109,6 +117,7 @@ function MotionController.newState(startPosStuds, goalPosStuds, opts)
 		dashCdTimer = 0,
 		remainingJumps = optsTbl.maxJumps or P.MAX_JUMPS,
 		isGrounded = true,
+		groundGap = 0,
 		checkForGround = true,
 		gravityEnabled = true,
 		isGrappling = false,
@@ -122,8 +131,8 @@ function MotionController.newState(startPosStuds, goalPosStuds, opts)
 		maxJumps = optsTbl.maxJumps or P.MAX_JUMPS,
 		jumpVel = optsTbl.jumpVel or P.JUMP_VEL,
 		coyoteTime = optsTbl.coyoteTime or P.COYOTE_TIME,
-		dashSpeed = optsTbl.dashSpeed or P.DASH_SPEED,
-		dashDur = optsTbl.dashDur or P.DASH_DUR,
+		dashSpeed = optsTbl.dashSpeed or (humanMode and 52.0 or P.DASH_SPEED),
+		dashDur = optsTbl.dashDur or (humanMode and 0.22 or P.DASH_DUR),
 		dashCd = optsTbl.dashCd or P.DASH_CD,
 		leapVel = optsTbl.leapVel or P.LEAP_VEL,
 		dashCancel = optsTbl.dashCancel or false,
@@ -134,6 +143,13 @@ function MotionController.newState(startPosStuds, goalPosStuds, opts)
 		gravity = optsTbl.gravity or P.DEFAULT_GRAVITY,
 		feetOffsetStuds = feetOff,
 		feetOffsetM = feetOff * S2M,
+		-- Human-mode differentiation (RL clones keep humanMode=false for exact colony_physics.hpp parity)
+		humanMode = optsTbl.humanMode == true,
+		maxDashCharges = optsTbl.maxDashCharges or 1,
+		dashCharges = optsTbl.maxDashCharges or 1,
+		dashNeedsGround = false,
+		leapVert = optsTbl.leapVert or 44.0,
+		leapHoriz = optsTbl.leapHoriz or 14.0,
 		grappleFires = 0,
 		dashFires = 0,
 		leapFires = 0,
@@ -171,7 +187,10 @@ end
 
 function MotionController.updateGround(st, rootPart, rayParams, posStudsOpt)
 	if not st.checkForGround or not rayParams then
-		if not st.checkForGround then st.isGrounded = false end
+		if not st.checkForGround then
+			st.isGrounded = false
+			st.groundGap = math.huge
+		end
 		st.groundNormal = Vector3.new(0, 1, 0)
 		return nil
 	end
@@ -179,7 +198,8 @@ function MotionController.updateGround(st, rootPart, rayParams, posStudsOpt)
 	-- Match sphere center at BASE_OFFSET_Y + GROUND_OFFSET with radius GROUND_RADIUS
 	local downDist = st.feetOffsetStuds + 0.55
 	local hit = workspace:Raycast(orig, Vector3.new(0, -downDist, 0), rayParams)
-	st.isGrounded = (hit ~= nil) and (orig.Y - hit.Position.Y <= st.feetOffsetStuds + 0.45)
+	st.groundGap = hit and (orig.Y - hit.Position.Y - st.feetOffsetStuds) or math.huge
+	st.isGrounded = (hit ~= nil) and (st.groundGap <= 0.45)
 	st.groundNormal = Vector3.new(0, 1, 0)
 	return hit
 end
@@ -271,14 +291,17 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	local grounded = st.isGrounded
 
 	-- 1. Move (exact MOVE_ACCEL + MOVE_TURNAROUND + MOVE_FRICTION!)
-	local inNorm = math.max(math.sqrt(fwdIn * fwdIn + strIn * strIn), 1e-7)
-	local mf = (math.abs(fwdIn) > 1e-7) and (fwdIn / inNorm) or 0
-	local ms = (math.abs(strIn) > 1e-7) and (strIn / inNorm) or 0
+	local inMag = math.sqrt(fwdIn * fwdIn + strIn * strIn)
+	local inNorm = st.humanMode and math.max(inMag, 1.0) or math.max(inMag, 1e-7)
+	local mf = (inMag > 1e-7) and (fwdIn / inNorm) or 0
+	local ms = (inMag > 1e-7) and (strIn / inNorm) or 0
 	local trFwd = MotionController.forwardFromYaw(st.yawDeg)
 	local trRight = MotionController.rightFromYaw(st.yawDeg)
 	local gn = st.groundNormal
 	local mvFwd = trRight:Cross(gn)
-	local mvStr = (-trFwd):Cross(gn)
+	-- Human players use true Roblox right-handed strafe (trFwd × gn = worldRightFromYaw).
+	-- RL clones (humanMode = false) retain exact colony_physics.hpp (-trFwd × gn) parity.
+	local mvStr = st.humanMode and trFwd:Cross(gn) or (-trFwd):Cross(gn)
 	local curFwd = mvFwd:Dot(st.vel)
 	local curStr = mvStr:Dot(st.vel)
 	local moveAccel = P.MOVE_ACCEL * (st.speedMult or 1.0)
@@ -325,11 +348,24 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		st.jumpFires += 1
 	end
 
-	-- 4. Dash (exact DASH_SPEED + DASH_DUR zero-g + dash_cancel synergy!)
-	if dashIn and st.dashDurTimer <= 0 and st.dashCdTimer <= 0 then
+	-- 4. Dash (humanMode: flat precision horizontal gap-crosser + air charge; RL clone: exact colony_physics.hpp parity)
+	local canUseDash = st.dashDurTimer <= 0 and st.dashCdTimer <= 0 and (not st.humanMode or st.dashCharges > 0)
+	if dashIn and canUseDash then
 		st.checkForGround = false
 		st.gravityEnabled = false
-		local ddir = MotionController.forwardFromPitchYaw(st.pitchDeg, st.yawDeg)
+		local ddir = st.humanMode
+			and MotionController.forwardFromYaw(st.yawDeg)
+			or MotionController.forwardFromPitchYaw(st.pitchDeg, st.yawDeg)
+		if st.humanMode then
+			-- Zero all vertical velocity (both rising and falling) for a crisp flat horizontal torpedo gap-crosser
+			st.vel = Vector3.new(st.vel.X, 0, st.vel.Z)
+			if not grounded then
+				st.dashCharges = math.max(0, st.dashCharges - 1)
+				if st.dashCharges <= 0 then
+					st.dashNeedsGround = true
+				end
+			end
+		end
 		if st.dashCancel and st.isGrappling then
 			st.isGrappling = false
 			st.vel += ddir * (st.dashSpeed * 1.15)
@@ -340,24 +376,39 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		st.dashFires += 1
 	end
 
-	-- 5. Leap (exact LEAP_VEL + auto minimum Y=0.5!)
+	-- 5. Leap (humanMode: committed vertical ledge-vaulter parabola; RL clone: exact colony_physics.hpp parity)
 	if leapIn and not st.hasLeapt then
 		st.hasLeapt = true
-		local ldir = MotionController.forwardFromPitchYaw(st.pitchDeg, st.yawDeg)
-		if ldir.Y < 0.5 then
+		if st.humanMode then
+			-- Ensure gravity stays active for a natural vertical parabola (not zero-g)
+			-- If canceling an active Dash, start full cooldown so players cannot bypass Dash CD
+			if st.dashDurTimer > 0 then
+				st.dashCdTimer = math.max(st.dashCdTimer, st.dashCd)
+				st.dashDurTimer = 0
+			end
+			st.checkForGround = true
+			st.gravityEnabled = true
 			local f = MotionController.forwardFromYaw(st.yawDeg)
-			ldir = Vector3.new(f.X, 0.5, f.Z)
+			local lVert = st.leapVert or 44.0
+			local lHoriz = st.leapHoriz or 14.0
+			st.vel = Vector3.new(f.X * lHoriz, lVert, f.Z * lHoriz)
+		else
+			local ldir = MotionController.forwardFromPitchYaw(st.pitchDeg, st.yawDeg)
+			if ldir.Y < 0.5 then
+				local f = MotionController.forwardFromYaw(st.yawDeg)
+				ldir = Vector3.new(f.X, 0.5, f.Z)
+			end
+			st.vel = Vector3.new(
+				st.vel.X - math.abs(ldir.X) * st.vel.X,
+				0,
+				st.vel.Z - math.abs(ldir.Z) * st.vel.Z
+			) + ldir * st.leapVel
 		end
-		st.vel = Vector3.new(
-			st.vel.X - math.abs(ldir.X) * st.vel.X,
-			0,
-			st.vel.Z - math.abs(ldir.Z) * st.vel.Z
-		) + ldir * st.leapVel
 		acc = Vector3.zero
 		st.leapFires += 1
 	end
 
-	-- 6. Grapple (exact edge-triggered raycast spring pull!)
+	-- 6. Grapple (exact edge-triggered raycast spring pull; humanMode always grants full chain reset on latch)
 	if not grappleIn and st.isGrappling then
 		st.canUngrapple = true
 	elseif not grappleIn and not st.isGrappling then
@@ -375,16 +426,29 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 				st.isGrappling = true
 				st.canGrapple = false
 				st.grappleFires += 1
-				if st.grappleResetLeap then
+				if st.humanMode or st.grappleResetLeap then
 					st.hasLeapt = false
 					st.remainingJumps = st.maxJumps
+					if st.humanMode then
+						st.dashDurTimer = 0
+						st.checkForGround = true
+						st.gravityEnabled = true
+						st.dashCharges = st.maxDashCharges
+						st.dashNeedsGround = false
+						st.dashCdTimer = 0
+					end
 				end
 			end
 		end
 	end
 
 	-- 7. Gravity, Drag, Grapple pull
-	if st.gravityEnabled then
+	-- Skip downward gravity integration while resting flush on the floor in humanMode
+	-- (prevents shoving HRP into the floor and triggering solver/camera vibration every tick).
+	-- Gated on groundGap <= 0.05 so entities floating in (0.05, 0.45] studs fall smoothly to rest.
+	-- RL clones (humanMode = false) retain exact colony_physics.hpp tick-for-tick behavior.
+	local restingGrounded = st.humanMode and st.isGrounded and (st.groundGap <= 0.05) and st.vel.Y <= 0 and not st.isGrappling and acc.Y <= 0
+	if st.gravityEnabled and not restingGrounded then
 		local gBase = st.gravity or P.DEFAULT_GRAVITY
 		local g = (st.vel.Y < 0) and (gBase * P.FALL_MULT) or gBase
 		acc += Vector3.new(0, g, 0)
@@ -424,7 +488,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	if st.dashCdTimer > 0 then st.dashCdTimer = math.max(0, st.dashCdTimer - P.FIXED_DT) end
 
 	-- Ground check at post-step position (matches col::step_tick flipping isGrounded=false on jump tick!)
-	-- + flush foot support (keeps R15/R6 avatar feet on surface when PlatformStand=true!)
+	-- + deadbanded grounded support (only recover true deep penetration > 0.35 studs; never micro-snap!)
 	local nextRpPos = rpPos + moveVel * (M2S * P.FIXED_DT)
 	local gHit = MotionController.updateGround(st, rootPart, rayParams, nextRpPos)
 	if not st.isGrounded and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
@@ -435,14 +499,24 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		st.jumpTimer = 0
 		st.remainingJumps = st.maxJumps
 		st.hasLeapt = false
+		if st.humanMode then
+			st.dashCharges = st.maxDashCharges
+			st.dashNeedsGround = false
+		end
 		if gHit and st.checkForGround then
 			local targetY = gHit.Position.Y + feetOff
-			if rpPos.Y < targetY - 0.05 then
+			if rpPos.Y < targetY - 0.35 then
 				local _, ry, _ = rootPart.CFrame:ToOrientation()
 				rootPart.CFrame = CFrame.new(rpPos.X, targetY, rpPos.Z) * CFrame.Angles(0, ry, 0)
+				st.groundGap = 0
 			end
-			if st.vel.Y < 0 then
-				st.vel = Vector3.new(st.vel.X, 0, st.vel.Z)
+			if not st.humanMode or st.groundGap <= 0.05 then
+				if st.vel.Y < 0 then
+					st.vel = Vector3.new(st.vel.X, 0, st.vel.Z)
+				end
+				if moveVel.Y < 0 then
+					moveVel = Vector3.new(moveVel.X, 0, moveVel.Z)
+				end
 			end
 		end
 	end
