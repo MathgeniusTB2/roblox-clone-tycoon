@@ -375,7 +375,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 
 	-- 4. Dash (humanMode: flat precision horizontal gap-crosser + air charge; RL clone: exact colony_physics.hpp parity)
 	-- Same-tick precedence in humanMode: Jump > Leap > Dash so simultaneous Q+E never spends both resources.
-	local willLeapThisTick = st.humanMode and leapIn and not st.hasLeapt
+	local willLeapThisTick = st.humanMode and leapIn and not st.hasLeapt and not jumpedThisTick
 	local canUseDash = st.dashDurTimer <= 0 and st.dashCdTimer <= 0 and (not st.humanMode or (st.dashCharges > 0 and not jumpedThisTick and not willLeapThisTick))
 	if dashIn and canUseDash then
 		st.checkForGround = false
@@ -404,7 +404,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 
 	-- 5. Leap (humanMode: committed vertical ledge-vaulter parabola; RL clone: exact colony_physics.hpp parity)
-	if leapIn and not st.hasLeapt then
+	if leapIn and not st.hasLeapt and not (st.humanMode and jumpedThisTick) then
 		st.hasLeapt = true
 		if st.humanMode then
 			-- Ensure gravity stays active for a natural vertical parabola (not zero-g)
