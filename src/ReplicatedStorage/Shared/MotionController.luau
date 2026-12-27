@@ -527,7 +527,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 
 		st.isGrounded = curGrounded
 		st.groundGap = curGap
-		st.groundNormal = Vector3.new(0, 1, 0)
+		st.groundNormal = (curHit ~= nil and curHit.Normal.Y > 0.35) and curHit.Normal.Unit or Vector3.new(0, 1, 0)
 
 		if not st.isGrounded and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
 			st.coyoteTimer = st.coyoteTime
