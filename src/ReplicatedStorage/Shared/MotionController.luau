@@ -202,11 +202,12 @@ function MotionController.updateGround(st, rootPart, rayParams, posStudsOpt)
 	-- Human mode uses the new gap for deadband control; preserve the original
 	-- RL comparison and operation order for trained clone observations.
 	if st.humanMode then
-		st.isGrounded = (hit ~= nil) and (st.groundGap <= 0.45)
+		st.isGrounded = (hit ~= nil) and (st.groundGap <= 0.05)
+		st.groundNormal = (hit ~= nil and hit.Normal.Y > 0.35) and hit.Normal.Unit or Vector3.new(0, 1, 0)
 	else
 		st.isGrounded = (hit ~= nil) and (orig.Y - hit.Position.Y <= st.feetOffsetStuds + 0.45)
+		st.groundNormal = Vector3.new(0, 1, 0)
 	end
-	st.groundNormal = Vector3.new(0, 1, 0)
 	return hit
 end
 
@@ -283,6 +284,9 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		curHit = workspace:Raycast(rpPos, Vector3.new(0, -(feetOff + 0.55), 0), rayParams)
 		curGap = curHit and (rpPos.Y - curHit.Position.Y - feetOff) or math.huge
 		curGrounded = (curHit ~= nil) and (curGap <= 0.05)
+		st.groundNormal = (curHit ~= nil and curHit.Normal.Y > 0.35) and curHit.Normal.Unit or Vector3.new(0, 1, 0)
+	elseif st.humanMode then
+		st.groundNormal = Vector3.new(0, 1, 0)
 	end
 	local grounded = st.humanMode and curGrounded or st.isGrounded
 
