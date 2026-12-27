@@ -149,7 +149,7 @@ function MotionController.newState(startPosStuds, goalPosStuds, opts)
 		dashCharges = optsTbl.maxDashCharges or 1,
 		dashNeedsGround = false,
 		humanDashVelocity = Vector3.zero,
-		humanDashJumpArmed = true,
+		humanJumpArmed = true,
 		humanSupportPoint = nil,
 		humanSupportNormal = nil,
 		leapVert = optsTbl.leapVert or 44.0,
@@ -268,6 +268,9 @@ end
 local HUMAN_CONTACT_EPS = 0.001
 local HUMAN_SOLVER_SKIN = 0.05
 local HUMAN_WALK_NORMAL_Y = 0.70
+-- Bound speculative continuity work per physical command. Actual contact
+-- raycasts are independent; exhausting this budget rejects the path.
+local HUMAN_WALK_SAMPLE_BUDGET = 128
 local function horizontalDistance(a, b)
 	return Vector3.new(b.X - a.X, 0, b.Z - a.Z).Magnitude
 end
@@ -283,7 +286,9 @@ local function planeHeight(hit, point)
 end
 
 -- Search only a bounded walkable height band from an observed local plane.
-local function walkSample(from, xz, rayParams)
+local function walkSample(from, xz, rayParams, budget)
+	if budget.remaining <= 0 then return nil end
+	budget.remaining -= 1
 	local reach = horizontalDistance(from.Position, xz) * 1.1 + 0.055
 	local origin = Vector3.new(xz.X, from.Position.Y + reach, xz.Z)
 	local hit = workspace:Raycast(origin, Vector3.new(0, -2 * reach, 0), rayParams)
@@ -294,7 +299,7 @@ end
 -- boundary by subdividing samples, then require the height lines intersect
 -- within that tiny segment (up to numerical tolerance). Parallel shifted
 -- planes and genuine discontinuities fail rather than being glued together.
-local function continuousWalkPair(a, b, rayParams, depth, observe)
+local function continuousWalkPair(a, b, rayParams, depth, observe, budget)
 	if sameWalkPlane(a, b) then return true end
 	local distance = horizontalDistance(a.Position, b.Position)
 	if distance <= 0.004 then
@@ -303,14 +308,14 @@ local function continuousWalkPair(a, b, rayParams, depth, observe)
 		return math.abs(d0) <= HUMAN_CONTACT_EPS or math.abs(d1) <= HUMAN_CONTACT_EPS or d0 * d1 < 0
 	end
 	if depth >= 8 then return false end
-	local mid = walkSample(a, a.Position:Lerp(b.Position, 0.5), rayParams)
+	local mid = walkSample(a, a.Position:Lerp(b.Position, 0.5), rayParams, budget)
 	if not mid then return false end
 	observe(mid)
-	return continuousWalkPair(a, mid, rayParams, depth + 1, observe)
-		and continuousWalkPair(mid, b, rayParams, depth + 1, observe)
+	return continuousWalkPair(a, mid, rayParams, depth + 1, observe, budget)
+		and continuousWalkPair(mid, b, rayParams, depth + 1, observe, budget)
 end
 
-local function continuousWalkPath(start, destination, rayParams, observedEnd)
+local function continuousWalkPath(start, destination, rayParams, observedEnd, budget)
 	if start.Normal.Y < HUMAN_WALK_NORMAL_Y then return nil end
 	local distance = horizontalDistance(start.Position, destination)
 	if distance > 12 then return nil end -- no speculative long travel
@@ -326,8 +331,8 @@ local function continuousWalkPath(start, destination, rayParams, observedEnd)
 	local previous = start
 	for i = 1, samples do
 		local point = start.Position:Lerp(destination, i / samples)
-		local hit = i == samples and observedEnd or walkSample(previous, point, rayParams)
-		if not hit or hit.Normal.Y < HUMAN_WALK_NORMAL_Y or not continuousWalkPair(previous, hit, rayParams, 0, observe) then
+		local hit = i == samples and observedEnd or walkSample(previous, point, rayParams, budget)
+		if not hit or hit.Normal.Y < HUMAN_WALK_NORMAL_Y or not continuousWalkPair(previous, hit, rayParams, 0, observe, budget) then
 			return nil
 		end
 		observe(hit)
@@ -345,6 +350,14 @@ function MotionController.refreshHumanResources(st)
 	st.dashNeedsGround = false
 end
 
+-- An actual final input release may occur between fixed ticks. Keep the
+-- human latch/detach rearm identical for event-driven and sampled release.
+function MotionController.releaseHumanGrappleInput(st)
+	if not st.humanMode then return end
+	st.canUngrapple = st.isGrappling
+	st.canGrapple = not st.isGrappling
+end
+
 local function cancelHumanDash(st)
 	st.dashDurTimer = 0
 	st.dashCdTimer = math.max(st.dashCdTimer, st.dashCd)
@@ -353,18 +366,17 @@ local function cancelHumanDash(st)
 	-- Match the ordinary dash exit momentum when deliberately chaining a jump.
 	st.vel = st.humanDashVelocity * 0.5
 	st.humanDashVelocity = Vector3.zero
-	st.humanDashJumpArmed = true
 end
 
 -- Recompute only the physical command on render frames without a fixed
 -- tick. No timers, resource accounting, or observed support state advance.
-local function groundFollowVelocity(st, rootPart, hit, rayParams, moveVel, contactDt)
+local function groundFollowVelocity(st, rootPart, hit, rayParams, moveVel, contactDt, budget)
 	if not hit or hit.Normal.Y < HUMAN_WALK_NORMAL_Y then return nil end
 	contactDt = math.clamp(contactDt, 0.001, 0.12)
 	local horizontal = Vector3.new(moveVel.X, 0, moveVel.Z)
 	local travel = horizontal * (M2S * contactDt)
 	if travel.Magnitude <= 1e-4 then return nil end
-	local endpoint, minSlope = continuousWalkPath(hit, hit.Position + travel, rayParams)
+	local endpoint, minSlope = continuousWalkPath(hit, hit.Position + travel, rayParams, nil, budget)
 	if not endpoint then return nil end
 	local normal = hit.Normal
 	local vy = sameWalkPlane(hit, endpoint)
@@ -387,9 +399,10 @@ function MotionController.refreshHumanGroundCommand(st, rootPart, rayParams, dt)
 	local gap = pos.Y - hit.Position.Y - st.feetOffsetStuds
 	if gap > HUMAN_SOLVER_SKIN + HUMAN_CONTACT_EPS then return end
 	local prior = { Position = st.humanSupportPoint, Normal = st.humanSupportNormal }
-	if not sameWalkPlane(prior, hit) and not continuousWalkPath(prior, hit.Position, rayParams, hit) then return end
+	local walkBudget = { remaining = HUMAN_WALK_SAMPLE_BUDGET }
+	if not sameWalkPlane(prior, hit) and not continuousWalkPath(prior, hit.Position, rayParams, hit, walkBudget) then return end
 	local live = rootPart.AssemblyLinearVelocity * S2M
-	local follow = groundFollowVelocity(st, rootPart, hit, rayParams, live, dt)
+	local follow = groundFollowVelocity(st, rootPart, hit, rayParams, live, dt, walkBudget)
 	if follow then
 		st.humanFollowVelocity = follow
 		rootPart.AssemblyLinearVelocity = follow * M2S
@@ -420,6 +433,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	-- when a real wall collision blocks motion (never let 1-tick velocity lag eat Leap/Dash bursts!).
 	local liveVelM = rootPart.AssemblyLinearVelocity * S2M
 	local humanGroundHit = nil
+	local walkBudget = st.humanMode and { remaining = HUMAN_WALK_SAMPLE_BUDGET } or nil
 	local hadHumanGround = st.humanMode and st.isGrounded and st.humanSupportPoint ~= nil
 	if st.humanMode and rayParams then
 		-- The engine's current capsule position, not our predicted endpoint, owns
@@ -438,7 +452,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		if hadHumanGround and normal and st.humanSupportNormal and st.humanSupportGap ~= nil
 			and math.abs(st.groundGap - st.humanSupportGap) <= 2 * HUMAN_CONTACT_EPS then
 			local prior = { Position = st.humanSupportPoint, Normal = st.humanSupportNormal }
-			local continuous = sameSupport or continuousWalkPath(prior, humanGroundHit.Position, rayParams, humanGroundHit) ~= nil
+			local continuous = sameSupport or continuousWalkPath(prior, humanGroundHit.Position, rayParams, humanGroundHit, walkBudget) ~= nil
 			-- Secant motion through a real facet boundary need not be tangent
 			-- to the final normal. Accept only actual unchanged contact skin
 			-- along the observed continuous path and solver/command evidence.
@@ -520,19 +534,33 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		end
 	end
 
-	-- A simultaneous E takes priority over Q, and Q over Jump. A later valid
+	-- Human launch ordering is E > Q > Jump > R; only an eligible launch
+	-- takes priority. Later fresh presses remain valid chains. A later valid
 	-- Jump explicitly exits a human dash (full cooldown + gravity); it cannot
 	-- add a vertical zero-g boost to an active Q or waste a jump on dash start.
 	local humanLeapStarting = st.humanMode and leapIn and not st.hasLeapt
 	local canUseDash = st.dashDurTimer <= 0 and st.dashCdTimer <= 0 and (not st.humanMode or st.dashCharges > 0)
 		and not humanLeapStarting
 	local humanDashStarting = st.humanMode and dashIn and canUseDash
-	if st.humanMode and st.dashDurTimer > 0 and not jumpIn then
-		st.humanDashJumpArmed = true
+	if st.humanMode then
+		-- Filtered intent can disappear during text focus while Space is still
+		-- physically down. Only a real release re-arms the suppressed hold.
+		local jumpHeld = jumpIn or (opts and opts.humanJumpHeld == true)
+		if not jumpHeld then
+			st.humanJumpArmed = true
+		elseif humanLeapStarting or humanDashStarting then
+			-- E/Q are queued once while Space remains held across fixed substeps.
+			-- Consume the conflicting hold until actual release, even if the
+			-- dash expires, a leap cancels it, or a later grapple refreshes resources.
+			st.humanJumpArmed = false
+		end
 	end
-	local heldJumpDuringDash = st.humanMode and st.dashDurTimer > 0 and not st.humanDashJumpArmed
+	local heldConflictingJump = st.humanMode and not st.humanJumpArmed
 	-- 3. Jump (exact JUMP_VEL + coyote time + double-jump!)
-	if jumpIn and st.remainingJumps > 0 and st.jumpTimer <= 0 and not humanDashStarting and not humanLeapStarting and not heldJumpDuringDash then
+	local canUseJump = jumpIn and st.remainingJumps > 0 and st.jumpTimer <= 0
+		and not humanDashStarting and not humanLeapStarting and not heldConflictingJump
+	local humanJumpStarting = st.humanMode and canUseJump
+	if canUseJump then
 		if st.humanMode and st.dashDurTimer > 0 then
 			cancelHumanDash(st)
 		end
@@ -560,11 +588,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 			local bonus = st.dashCancel and st.isGrappling and 1.15 or 1.0
 			st.isGrappling = false
 			st.canUngrapple = false
-			if grappleIn then st.canGrapple = false end
 			st.humanDashVelocity = ddir * (st.dashSpeed * bonus)
-			-- A held Space on launch is not a fresh cancel, including another
-			-- fixed substep in the same physical frame. Release then press.
-			st.humanDashJumpArmed = not jumpIn
 			st.vel = st.humanDashVelocity
 			if not grounded then
 				st.dashCharges = math.max(0, st.dashCharges - 1)
@@ -618,8 +642,14 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 
 	-- 6. Grapple (exact edge-triggered raycast spring pull; humanMode always grants full chain reset on latch)
-	if humanDashStarting then
-		-- Q is authoritative for its launch tick; no simultaneous R relatch.
+	if grappleIn and (humanLeapStarting or humanDashStarting or humanJumpStarting) then
+		-- Consume the conflicting R press for the whole hold, not just this
+		-- fixed substep. Otherwise a following substep can relatch/detach and
+		-- immediately refund the launch resources without a fresh press.
+		st.canGrapple = false
+		st.canUngrapple = false
+	elseif not grappleIn and st.humanMode then
+		MotionController.releaseHumanGrappleInput(st)
 	elseif not grappleIn and st.isGrappling then
 		st.canUngrapple = true
 	elseif not grappleIn and not st.isGrappling then
@@ -646,7 +676,6 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 						MotionController.refreshHumanResources(st)
 						st.dashDurTimer = 0
 						st.humanDashVelocity = Vector3.zero
-						st.humanDashJumpArmed = true
 						st.checkForGround = true
 						st.gravityEnabled = true
 						st.dashCdTimer = 0
@@ -697,7 +726,6 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 			st.dashDurTimer = 0
 			if st.humanMode then
 				st.humanDashVelocity = Vector3.zero
-				st.humanDashJumpArmed = true
 			end
 			st.checkForGround = true
 			st.gravityEnabled = true
@@ -752,7 +780,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 			-- including connected wedges/flat seams. The endpoint supplies a
 			-- secant command, never projected grounding, refresh, or snapping.
 			if rayParams and not humanDashActiveThisTick then
-				local follow = groundFollowVelocity(st, rootPart, humanGroundHit, rayParams, moveVel, (opts and opts.contactDt) or P.FIXED_DT)
+				local follow = groundFollowVelocity(st, rootPart, humanGroundHit, rayParams, moveVel, (opts and opts.contactDt) or P.FIXED_DT, walkBudget)
 				if follow then
 					moveVel = follow
 					st.humanFollowVelocity = follow

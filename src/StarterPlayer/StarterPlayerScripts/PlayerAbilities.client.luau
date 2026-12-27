@@ -34,6 +34,7 @@ local activeArc: ArcState? = nil
 local hasDash, hasLeap, hasGrapple, tetherBoost = false, false, false, false
 local dashCdMult, impulseMult, speedMult = 1.0, 1.0, 1.0
 local dashQueued, leapQueued, jumpQueued, grappleHeld = false, false, false, false
+local grappleSources = {}
 local physState: any = nil
 local facingAO: AlignOrientation? = nil
 local facingAOAtt: Attachment? = nil
@@ -1018,6 +1019,7 @@ local function setupCharacter(char: Model)
 
 	activeArc = nil; ropeAtt0 = nil; ropeBeam = nil; facingAO = nil; facingAOAtt = nil
 	dashQueued = false; leapQueued = false; jumpQueued = false; grappleHeld = false
+	table.clear(grappleSources)
 	physAcc = 0; lastDashCount = 0; lastLeapCount = 0; lastGrapCount = 0
 
 	local hrp = char:WaitForChild("HumanoidRootPart", 5) :: BasePart?
@@ -1133,7 +1135,7 @@ local function clearDashAndRefreshResources(st: any, refreshKit: boolean)
 	end
 	st.dashDurTimer = 0
 	st.humanDashVelocity = Vector3.zero
-	st.humanDashJumpArmed = true
+	-- A forced motion transition is not a release of a conflicting held Space.
 	st.humanSupportPoint = nil
 	st.humanSupportNormal = nil
 	st.humanSupportGap = nil
@@ -1233,17 +1235,27 @@ local function doLeap()
 end
 _G.TriggerLeap = doLeap
 
-local function doGrappleStart()
-	if hasGrapple then grappleHeld = true end
+local function doGrappleStart(source)
+	if hasGrapple then
+		grappleSources[source] = true
+		grappleHeld = true
+	end
 end
-local function doGrappleEnd()
-	grappleHeld = false
+local function doGrappleEnd(source)
+	grappleSources[source] = nil
+	local wasHeld = grappleHeld
+	grappleHeld = next(grappleSources) ~= nil
+	-- Only the last R/F/virtual release is a fresh edge; a release and
+	-- repress between fixed ticks must still rearm the appropriate action.
+	if wasHeld and not grappleHeld and physState then
+		MotionController.releaseHumanGrappleInput(physState)
+	end
 end
-_G.TriggerGrappleStart = doGrappleStart
-_G.TriggerGrappleEnd = doGrappleEnd
+_G.TriggerGrappleStart = function() doGrappleStart("virtual") end
+_G.TriggerGrappleEnd = function() doGrappleEnd("virtual") end
 
 UserInputService.JumpRequest:Connect(function()
-	jumpQueued = true
+	if not UserInputService:GetFocusedTextBox() then jumpQueued = true end
 end)
 
 -- Studio-only Camera Tour (press V in Studio to inspect 6 real in-engine Roblox POVs!)
@@ -1278,12 +1290,17 @@ UserInputService.InputBegan:Connect(function(inp, gpe)
 	if inp.KeyCode == Enum.KeyCode.B then RecallToBaseRE:FireServer(); return end
 	if inp.KeyCode == Enum.KeyCode.Q then doDash()
 	elseif inp.KeyCode == Enum.KeyCode.E then doLeap()
-	elseif inp.KeyCode == Enum.KeyCode.R or inp.KeyCode == Enum.KeyCode.F then doGrappleStart() end
+	elseif inp.KeyCode == Enum.KeyCode.R or inp.KeyCode == Enum.KeyCode.F then doGrappleStart(inp.KeyCode) end
 end)
 
 UserInputService.InputEnded:Connect(function(inp)
 	if inp.KeyCode == Enum.KeyCode.R or inp.KeyCode == Enum.KeyCode.F then
-		doGrappleEnd()
+		doGrappleEnd(inp.KeyCode)
+	elseif inp.KeyCode == Enum.KeyCode.Space and physState and not physState.humanJumpArmed then
+		-- Recognize release even if no fixed tick runs between two presses.
+		-- Do not replay a JumpRequest queued during the suppressed hold.
+		physState.humanJumpArmed = true
+		jumpQueued = false
 	end
 end)
 
@@ -1423,7 +1440,8 @@ RunService.Heartbeat:Connect(function(dt)
 	while physAcc >= P.FIXED_DT do
 		stepped = true
 		physAcc -= P.FIXED_DT
-		local jumpIn = jumpQueued or (not UserInputService:GetFocusedTextBox() and UserInputService:IsKeyDown(Enum.KeyCode.Space))
+		local rawSpaceHeld = UserInputService:IsKeyDown(Enum.KeyCode.Space)
+		local jumpIn = not UserInputService:GetFocusedTextBox() and (jumpQueued or rawSpaceHeld)
 		actBuf[1] = fwdIn
 		actBuf[2] = strIn
 		actBuf[3] = 0
@@ -1433,7 +1451,7 @@ RunService.Heartbeat:Connect(function(dt)
 		actBuf[7] = leapQueued and 1 or -1
 		actBuf[8] = grappleHeld and 1 or -1
 		jumpQueued = false; dashQueued = false; leapQueued = false
-		MotionController.stepTick(physState, actBuf, hrp, rayParams, { skipYawPitch = true, contactDt = dt })
+		MotionController.stepTick(physState, actBuf, hrp, rayParams, { skipYawPitch = true, contactDt = dt, humanJumpHeld = rawSpaceHeld })
 	end
 	if not stepped then
 		MotionController.refreshHumanGroundCommand(physState, hrp, rayParams, dt)
