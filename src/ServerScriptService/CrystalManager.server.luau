@@ -189,7 +189,8 @@ local function warnEconomyFallback(key: string, value: any, defaultValue: any)
 		return
 	end
 	warnedEconomyKeys[key] = true
-	warn(string.format("[CrystalManager] Invalid GameConfig.ECONOMY.%s = %s; falling back to %s", key, tostring(value), tostring(defaultValue)))
+	local label = key == "__ECONOMY__" and "GameConfig.ECONOMY" or ("GameConfig.ECONOMY." .. key)
+	warn(string.format("[CrystalManager] Invalid %s = %s; falling back to %s", label, tostring(value), tostring(defaultValue)))
 end
 
 local function nonnegativeFinite(value: any): boolean
@@ -233,6 +234,9 @@ local function economyNonnegNumber(key: string, defaultValue: number, maxValue: 
 	return value
 end
 
+-- `main` uses `st.solarAura or 1.0` without clamping finite values in (0, 1).
+-- Guarding only non-finite/non-positive values prevents NaN/Inf/0/-x wipeouts
+-- while remaining compatible with any positive multiplier (including (0, 1)).
 local function getSolarAuraMult(st: any): number
 	local aura = st and st.solarAura
 	if not nonnegativeFinite(aura) or aura <= 0 then
@@ -241,13 +245,12 @@ local function getSolarAuraMult(st: any): number
 	return aura
 end
 
--- Optional 5th param `skipSolarAura` is backward-compatible for existing `_G.AddGemReward` callers.
--- When enabled, `solarAura` scales `exactGems` only (not `flatBonus`).
-local function addGemReward(st, exactGems, useCloneFrac, flatBonus, skipSolarAura: boolean?)
+-- When `applySolarAura` is true, `solarAura` scales `exactGems` only (not `flatBonus`).
+local function addGemRewardInternal(st, exactGems, useCloneFrac, flatBonus, applySolarAura: boolean)
 	if not st then return 0 end
 	local hasGolden = (st.perks and st.perks.perk_golden) == true
 	local mult = (1.0 + (st.gemRefiner or 0) + (st.relicGemAdd or 0)) * (hasGolden and 1.5 or 1.0)
-	if skipSolarAura ~= true and economyBool("SOLAR_AURA_APPLIES_TO_GEMS", false) then
+	if applySolarAura then
 		mult *= getSolarAuraMult(st)
 	end
 	local addExact = (exactGems or 0) * mult + (flatBonus or 0)
@@ -258,6 +261,11 @@ local function addGemReward(st, exactGems, useCloneFrac, flatBonus, skipSolarAur
 	st[key] = math.max(0, total - gain)
 	if gain > 0 then addBalance(st, "Gems", gain) end
 	return gain
+end
+
+local function addGemReward(st, exactGems, useCloneFrac, flatBonus)
+	if not st then return 0 end
+	return addGemRewardInternal(st, exactGems, useCloneFrac, flatBonus, economyBool("SOLAR_AURA_APPLIES_TO_GEMS", false))
 end
 _G.AddGemReward = addGemReward
 
@@ -1010,10 +1018,10 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 					-- SOLAR_AURA_APPLIES_TO_GEMS governs non-mastery gem payouts;
 					-- SOLAR_AURA_APPLIES_TO_MASTERY governs both mastery cash and mastery gems once, never double-multiplied.
 					local masteryAura = economyBool("SOLAR_AURA_APPLIES_TO_MASTERY", false) and getSolarAuraMult(st) or 1.0
-					local masteryCashMult = economyNonnegNumber("TIER_MASTERY_CASH_MULT", 3.0)
-					local masteryGemMult = economyNonnegNumber("TIER_MASTERY_GEM_MULT", 2.0)
+					local masteryCashMult = GameConfig.ECONOMY.TIER_MASTERY_CASH_MULT or 3.0
+					local masteryGemMult = GameConfig.ECONOMY.TIER_MASTERY_GEM_MULT or 2.0
 					local mCash = math.floor(baseCash * masteryCashMult * shardMult * modCash * stormCash * masteryAura)
-					local mGems = addGemReward(st, math.max(2, baseGems * masteryGemMult) * modGem * stormGem * masteryAura, false, 0, true)
+					local mGems = addGemRewardInternal(st, math.max(2, baseGems * masteryGemMult) * modGem * stormGem * masteryAura, false, 0, false)
 					addBalance(st, "Cash", mCash)
 					if not st.isVirtual and st.player and st.player.Parent then
 						RareAlertRE:FireClient(st.player, string.format("TIER %d MASTERED! +$%d +%d◆", ti, mCash, mGems), GameConfig.WORLD_TIERS[ti].color)
