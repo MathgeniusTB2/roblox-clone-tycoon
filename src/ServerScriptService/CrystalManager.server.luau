@@ -196,9 +196,19 @@ local function nonnegativeFinite(value: any): boolean
 	return type(value) == "number" and value == value and value >= 0 and value < math.huge
 end
 
-local function economyBool(key: string, defaultValue: boolean): boolean
+local function getEconomyValue(key: string): any
 	local econ = GameConfig.ECONOMY :: any
-	local value = if type(econ) == "table" then econ[key] else nil
+	if type(econ) ~= "table" then
+		if econ ~= nil then
+			warnEconomyFallback("__ECONOMY__", econ, "{}")
+		end
+		return nil
+	end
+	return econ[key]
+end
+
+local function economyBool(key: string, defaultValue: boolean): boolean
+	local value = getEconomyValue(key)
 	if type(value) == "boolean" then
 		return value
 	end
@@ -209,8 +219,7 @@ local function economyBool(key: string, defaultValue: boolean): boolean
 end
 
 local function economyNonnegNumber(key: string, defaultValue: number, maxValue: number?): number
-	local econ = GameConfig.ECONOMY :: any
-	local value = if type(econ) == "table" then econ[key] else nil
+	local value = getEconomyValue(key)
 	if not nonnegativeFinite(value) then
 		if value ~= nil then
 			warnEconomyFallback(key, value, defaultValue)
