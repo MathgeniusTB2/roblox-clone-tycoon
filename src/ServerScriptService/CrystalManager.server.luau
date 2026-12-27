@@ -88,6 +88,37 @@ local function firePriorityToast(st, text: string, cash: number, gems: number, c
 	ClaimPopRE:FireClient(st.player, text, cash, gems, col)
 end
 
+-- A visitor can touch another owner's cannon before receiving a tycoon state.
+-- Keep the feedback in that case; otherwise use the same priority clock as
+-- every player toast so a deferred clone summary cannot cover it.
+local function firePlayerPriorityToast(plr, text: string, cash: number, gems: number, col: Color3)
+	local st = TycoonState[plr.UserId]
+	if st then
+		firePriorityToast(st, text, cash, gems, col)
+	elseif plr.Parent then
+		ClaimPopRE:FireClient(plr, text, cash, gems, col)
+	end
+end
+
+-- QuestManager awards a positive balance change and sends its own ClaimPop
+-- synchronously on completion. Only observe the deltas *inside* that callback:
+-- normal clone earnings are paid separately and must not delay every summary.
+-- Do not depend on the quest table's private progress/replacement structure.
+local function notifyQuestWithPriority(st, kind: string, value: number, tierOpt: number?)
+	local notify = _G.NotifyQuestEvent
+	if not notify then return end
+	if st.isVirtual or not st.player or not st.player.Parent then
+		notify(st, kind, value, tierOpt)
+		return
+	end
+	local cashBefore = getBalance(st, "Cash")
+	local gemsBefore = getBalance(st, "Gems")
+	notify(st, kind, value, tierOpt)
+	if getBalance(st, "Cash") > cashBefore or getBalance(st, "Gems") > gemsBefore then
+		st.lastPriorityToastAt = os.clock()
+	end
+end
+
 local function rollRelicDrop(st, sourceLabel)
 	if not st then return end
 	local unowned = {}
@@ -169,7 +200,10 @@ _G.AddGemReward = addGemReward
 local FLOW_POST_BANK_GRACE = 12.0
 local FLOW_IDLE_DECAY = 6.5
 local CLONE_SUMMARY_WINDOW = 5.0
-local MAX_CLONE_TOAST_DEFER = 12.0
+-- The existing HUD uses a single 2.2s ClaimPop slot. A clone summary
+-- waits for that slot even if busy longer than 12s; rolling rates still update
+-- in StateSync every 0.5s, and earned amounts are paid immediately.
+local PRIORITY_TOAST_GUARD = 2.3
 
 local function fmtRateCash(n: number): string
 	if n >= 1e6 then
@@ -227,7 +261,7 @@ local function flushCloneSummaryToast(st, now)
 	if bCount <= 0 or st.cloneBatchStart == nil then return end
 	local elapsed = now - st.cloneBatchStart
 	if elapsed < CLONE_SUMMARY_WINDOW then return end
-	if elapsed < MAX_CLONE_TOAST_DEFER and (now - (st.lastPriorityToastAt or -999)) < 2.3 then return end
+	if (now - (st.lastPriorityToastAt or -999)) < PRIORITY_TOAST_GUARD then return end
 	elapsed = math.max(CLONE_SUMMARY_WINDOW, elapsed)
 	local bCash = st.cloneBatchCash or 0
 	local bGems = st.cloneBatchGems or 0
@@ -239,7 +273,25 @@ local function flushCloneSummaryToast(st, now)
 	st.cloneBatchCount = 0
 	if bCash > 0 or bGems > 0 then
 		local label = string.format("CLONES (%d) · %s · %.1f◆/min", bCount, fmtRateCash(cashPerSec), gemsPerMin)
-		firePriorityToast(st, label, bCash, bGems, Color3.fromRGB(132, 232, 168), now)
+		ClaimPopRE:FireClient(st.player, label, bCash, bGems, Color3.fromRGB(132, 232, 168))
+	end
+end
+
+local function expireFlow(st, now)
+	if (st.flowStacks or 0) <= 0 then
+		st.flowGraceUntil = nil
+		return
+	end
+	local grace = st.flowGraceUntil
+	if grace ~= nil and now <= grace then return end
+	-- A bank protects this active chain until twelve seconds of actual
+	-- inactivity, including meaningful Flow activity across the fixed grace
+	-- boundary. Keep the bank marker until this chain expires or resets.
+	-- Never-banked/new chains retain the ordinary idle decay.
+	local idleLimit = if grace ~= nil then FLOW_POST_BANK_GRACE else FLOW_IDLE_DECAY
+	if (now - (st.lastFlowTime or -999)) > idleLimit then
+		st.flowStacks = 0
+		st.flowGraceUntil = nil
 	end
 end
 
@@ -270,15 +322,14 @@ local function bankStreak(st, viaRecall, nowOpt: number?)
 	local bankGems = (heat >= 0.9) and addGemReward(st, heat * 0.75, false, 0) or 0
 	st.bestStreak = math.max(st.bestStreak or 0, bonusMult)
 	local now = nowOpt or os.clock()
+	expireFlow(st, now)
 	armFlowGrace(st, now)
 	st.unbankedHeat = 0
 	st.unbankedRawCash = 0
 	st.lastManualClear = -999
 	st.echoHeatProcs = 0
 	if bankCash > 0 then addBalance(st, "Cash", bankCash) end
-	if _G.NotifyQuestEvent then
-		_G.NotifyQuestEvent(st, "bank_streak", math.floor(bonusMult))
-	end
+	notifyQuestWithPriority(st, "bank_streak", math.floor(bonusMult))
 	if bankCash > 0 or bankGems > 0 then
 		firePriorityToast(st, string.format("VAULT BANKED x%.2f STREAK%s", bonusMult, viaRecall and "!" or " @ HUB!"), bankCash, bankGems, Color3.fromRGB(255, 224, 96), now)
 	end
@@ -339,10 +390,12 @@ end
 local function serverAddFlow(userId, amount)
 	local st = TycoonState[userId]
 	if not st then return end
+	local now = os.clock()
+	expireFlow(st, now)
 	st.flowStacks = math.min(GameConfig.EVENTS.FLOW_MAX or 10, (st.flowStacks or 0) + (amount or 1))
-	st.lastFlowTime = os.clock()
-	if st.flowStacks >= 4 and _G.NotifyQuestEvent then
-		_G.NotifyQuestEvent(st, "flow_chain", st.flowStacks)
+	st.lastFlowTime = now
+	if st.flowStacks >= 4 then
+		notifyQuestWithPriority(st, "flow_chain", st.flowStacks)
 	end
 end
 _G.ServerAddFlow = serverAddFlow
@@ -383,6 +436,7 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 	local now = os.clock()
 	local cashGain, gemGain, multTag
 	if sourceLabel == "player" then
+		expireFlow(st, now)
 		local win = GameConfig.ECONOMY.COMBO_WINDOW + (st.comboWindowBonus or 0)
 		if (now - (st.lastManualClaim or -999)) > win then st.combo = 0 end
 		-- Do not refresh lastManualClaim on boss-shard pickups; only room clears advance combo
@@ -582,7 +636,7 @@ local function buildLauncherPad(baseFolder, pad, targetTier)
 			cooldowns[plr.UserId] = now
 			local ownerId = baseFolder:GetAttribute("OwnerUserId") or 0
 			if ownerId ~= 0 and plr.UserId ~= ownerId then
-				firePriorityToast(TycoonState[plr.UserId], "OWNER ONLY: Unlock your own T" .. targetTier .. " Cannon!", 0, 0, Color3.fromRGB(255, 118, 72), now)
+				firePlayerPriorityToast(plr, "OWNER ONLY: Unlock your own T" .. targetTier .. " Cannon!", 0, 0, Color3.fromRGB(255, 118, 72))
 				return
 			end
 			local destPos, deckName
@@ -596,7 +650,7 @@ local function buildLauncherPad(baseFolder, pad, targetTier)
 			local dist = (destPos - hrp.Position).Magnitude
 			BasePropBuilder.fireCannonFX(baseFolder, targetTier)
 			LaunchPlayerRE:FireClient(plr, destPos, math.clamp(dist / 250.0, 1.0, 2.9))
-			firePriorityToast(TycoonState[plr.UserId], "LAUNCHED -> " .. deckName .. " (START)!", 0, 0, tier.color, now)
+			firePlayerPriorityToast(plr, "LAUNCHED -> " .. deckName .. " (START)!", 0, 0, tier.color)
 			serverAddFlow(plr.UserId, 1)
 			return
 		end
@@ -678,7 +732,7 @@ local function tryBuyPad(st, padId, freeGrant)
 	end
 	applyPadEffect(st, def)
 	refreshPadVisibility(st)
-	if not freeGrant and _G.NotifyQuestEvent then _G.NotifyQuestEvent(st, "buy_pad", 1) end
+	if not freeGrant then notifyQuestWithPriority(st, "buy_pad", 1) end
 	return true
 end
 _G.BuyPad = tryBuyPad
@@ -806,6 +860,7 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 
 	local cashGain, gemGain, tag
 	if isPlayer then
+		expireFlow(st, now)
 		st.discoveredBlocks[roomId] = true
 		if not st.playerClearedBlocks[roomId] then
 			st.playerClearedBlocks[roomId] = true
@@ -881,10 +936,8 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 
 	addBalance(st, "Cash", cashGain)
 	if st.claimsByTier then st.claimsByTier[ti] = (st.claimsByTier[ti] or 0) + 1 end
-	if _G.NotifyQuestEvent then
-		_G.NotifyQuestEvent(st, "clear_rooms", 1, ti)
-		_G.NotifyQuestEvent(st, "clear_tier", 1, ti)
-	end
+	notifyQuestWithPriority(st, "clear_rooms", 1, ti)
+	notifyQuestWithPriority(st, "clear_tier", 1, ti)
 	if st.isVirtual then
 		st.crystals = (st.crystals or 0) + 1
 	elseif st.player and st.player.Parent then
@@ -1026,7 +1079,7 @@ local function setupPlayer(plr)
 				if hitPlr ~= plr then return end
 				if pad:GetAttribute("Purchased") or not pad:GetAttribute("Visible") then return end
 				if not st.dataLoaded then
-					firePriorityToast(st, "SAVES OFFLINE - PLEASE REJOIN!", 0, 0, Color3.fromRGB(255, 118, 72))
+					firePlayerPriorityToast(plr, "SAVES OFFLINE - PLEASE REJOIN!", 0, 0, Color3.fromRGB(255, 118, 72))
 					return
 				end
 				local pid = pad:GetAttribute("PadId")
@@ -1040,7 +1093,7 @@ local function setupPlayer(plr)
 							if d.id == pid then
 								local need = math.max(0, d.cost - getBalance(st, d.currency))
 								local unit = (d.currency == "Gems") and (tostring(need) .. "◆") or ("$" .. tostring(need))
-								firePriorityToast(st, "NEED " .. unit .. " MORE!", 0, 0, Color3.fromRGB(255, 108, 78), now)
+								firePlayerPriorityToast(plr, "NEED " .. unit .. " MORE!", 0, 0, Color3.fromRGB(255, 108, 78))
 								break
 							end
 						end
@@ -1059,7 +1112,7 @@ local function setupPlayer(plr)
 					local sid = spPad:GetAttribute("SpecId")
 					if sid and GameConfig.CHAMBER_SPECS[sid] and st.chamberSpec ~= sid then
 						st.chamberSpec = sid; updateSpecVisual(st)
-						firePriorityToast(st, "SPEC: " .. GameConfig.CHAMBER_SPECS[sid].label, 0, 0, GameConfig.CHAMBER_SPECS[sid].color)
+						firePlayerPriorityToast(plr, "SPEC: " .. GameConfig.CHAMBER_SPECS[sid].label, 0, 0, GameConfig.CHAMBER_SPECS[sid].color)
 					end
 				end))
 			end
@@ -1085,7 +1138,7 @@ RecallToBaseRE.OnServerEvent:Connect(function(plr)
 	rp.RespectCanCollide = true
 	local hit = workspace:Raycast(hrp.Position, Vector3.new(0, -6.5, 0), rp)
 	if not hit or hrp.Position.Y <= (killY + 18) or math.abs(hrp.AssemblyLinearVelocity.Y) > 12 then
-		firePriorityToast(st, "Land safely to Recall & Bank!", 0, 0, Color3.fromRGB(255, 132, 92), now)
+		firePlayerPriorityToast(plr, "Land safely to Recall & Bank!", 0, 0, Color3.fromRGB(255, 132, 92))
 		return
 	end
 	st.lastRecall = now
@@ -1289,18 +1342,7 @@ task.spawn(function()
 			if onHub and (st.unbankedHeat or 0) >= 0.14 then
 				bankStreak(st, false, now)
 			end
-			if (st.flowStacks or 0) > 0 then
-				if st.flowGraceUntil ~= nil then
-					if now > st.flowGraceUntil then
-						if (now - (st.lastFlowTime or -999)) > FLOW_IDLE_DECAY then
-							st.flowStacks = 0
-						end
-						st.flowGraceUntil = nil
-					end
-				elseif (now - (st.lastFlowTime or -999)) > FLOW_IDLE_DECAY then
-					st.flowStacks = 0
-				end
-			end
+			expireFlow(st, now)
 			flushCloneSummaryToast(st, now)
 			pushStateSync(st)
 		end
