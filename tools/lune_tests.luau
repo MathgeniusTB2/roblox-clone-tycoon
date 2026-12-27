@@ -88,4 +88,10 @@ for _, name in ipairs(policyNames) do
 end
 
 print(string.format("LUNE_TESTS PASS: %d assertions across GameConfig + PolicyRunner (5 RL policies)", passed))
+-- Trusted relative imports resolve beside this test file (the base/main
+-- checkout in CI), while the modules intentionally read candidate src/ from
+-- the current working directory. Any assertion/changed source boundary fails CI.
+assert(require("./qa/gameplay_qa") == true)
+assert(require("./qa/motion_stress") == true)
+
 process.exit(0)
