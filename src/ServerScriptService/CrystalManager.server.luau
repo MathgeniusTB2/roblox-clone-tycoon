@@ -182,34 +182,60 @@ _G.TryPhoenixSave = function(plr)
 	return true
 end
 
-local warnedEconomyKeys: { [string]: boolean } = {}
+type OptionalEconomyKey = "BANK_EFFICIENCY" | "SELF_COMBO_MULT_BONUS" | "SOLAR_AURA_APPLIES_TO_GEMS" | "SOLAR_AURA_APPLIES_TO_MASTERY"
 
-local function warnEconomyFallback(key: string, value: any, defaultValue: any)
-	if warnedEconomyKeys[key] then
+local warnedMalformedEconomyTable = false
+local warnedMalformedEconomyValue: string? = nil
+local warnedEconomyValues: { [string]: string } = {}
+local warnedSolarAuraValue: string? = nil
+
+local function warnMalformedEconomyTable(value: unknown)
+	local valueStr = tostring(value)
+	if warnedMalformedEconomyTable and warnedMalformedEconomyValue == valueStr then
 		return
 	end
-	warnedEconomyKeys[key] = true
-	local label = key == "__ECONOMY__" and "GameConfig.ECONOMY" or ("GameConfig.ECONOMY." .. key)
-	warn(string.format("[CrystalManager] Invalid %s = %s; falling back to %s", label, tostring(value), tostring(defaultValue)))
+	warnedMalformedEconomyTable = true
+	warnedMalformedEconomyValue = valueStr
+	warn(string.format("[CrystalManager] Invalid GameConfig.ECONOMY = %s; falling back to {}", valueStr))
 end
 
-local function nonnegativeFinite(value: any): boolean
+local function warnEconomyFallback(key: OptionalEconomyKey, value: unknown, defaultValue: unknown)
+	local valueStr = tostring(value)
+	if warnedEconomyValues[key] == valueStr then
+		return
+	end
+	warnedEconomyValues[key] = valueStr
+	warn(string.format("[CrystalManager] Invalid GameConfig.ECONOMY.%s = %s; falling back to %s", key, valueStr, tostring(defaultValue)))
+end
+
+local function warnSolarAuraFallback(value: unknown)
+	local valueStr = tostring(value)
+	if warnedSolarAuraValue == valueStr then
+		return
+	end
+	warnedSolarAuraValue = valueStr
+	warn(string.format("[CrystalManager] Invalid st.solarAura = %s; falling back to 1.0", valueStr))
+end
+
+local function nonnegativeFinite(value: unknown): boolean
 	return type(value) == "number" and value == value and value >= 0 and value < math.huge
 end
 
-local function getEconomyValue(key: string): any
-	local econ = GameConfig.ECONOMY :: any
+-- Only widens GameConfig.ECONOMY to { [string]: unknown } for reading the 4 optional keys
+-- not yet declared in GameConfig.luau; all other GameConfig.ECONOMY reads stay strictly typed.
+local function readOptionalEconomyKey(key: OptionalEconomyKey): unknown
+	local econ: unknown = GameConfig.ECONOMY
 	if type(econ) ~= "table" then
 		if econ ~= nil then
-			warnEconomyFallback("__ECONOMY__", econ, "{}")
+			warnMalformedEconomyTable(econ)
 		end
 		return nil
 	end
-	return econ[key]
+	return (econ :: { [string]: unknown })[key]
 end
 
-local function economyBool(key: string, defaultValue: boolean): boolean
-	local value = getEconomyValue(key)
+local function economyBool(key: OptionalEconomyKey, defaultValue: boolean): boolean
+	local value = readOptionalEconomyKey(key)
 	if type(value) == "boolean" then
 		return value
 	end
@@ -219,9 +245,9 @@ local function economyBool(key: string, defaultValue: boolean): boolean
 	return defaultValue
 end
 
-local function economyNonnegNumber(key: string, defaultValue: number, maxValue: number?): number
-	local value = getEconomyValue(key)
-	if not nonnegativeFinite(value) then
+local function economyNonnegNumber(key: OptionalEconomyKey, defaultValue: number, maxValue: number?): number
+	local value = readOptionalEconomyKey(key)
+	if type(value) ~= "number" or not nonnegativeFinite(value) then
 		if value ~= nil then
 			warnEconomyFallback(key, value, defaultValue)
 		end
@@ -241,15 +267,19 @@ local function getSolarAuraMult(st: any): number
 	if type(st) ~= "table" then
 		return 1.0
 	end
-	local aura = st.solarAura
-	if not nonnegativeFinite(aura) or aura <= 0 then
+	local aura: unknown = st.solarAura
+	if aura == nil then
+		return 1.0
+	end
+	if type(aura) ~= "number" or not nonnegativeFinite(aura) or aura <= 0 then
+		warnSolarAuraFallback(aura)
 		return 1.0
 	end
 	return aura
 end
 
 -- When `applySolarAura` is true, `solarAura` scales `exactGems` only (not `flatBonus`).
-local function addGemRewardInternal(st, exactGems, useCloneFrac, flatBonus, applySolarAura: boolean)
+local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?, applySolarAura: boolean): number
 	if not st then return 0 end
 	local hasGolden = (st.perks and st.perks.perk_golden) == true
 	local mult = (1.0 + (st.gemRefiner or 0) + (st.relicGemAdd or 0)) * (hasGolden and 1.5 or 1.0)
@@ -266,7 +296,7 @@ local function addGemRewardInternal(st, exactGems, useCloneFrac, flatBonus, appl
 	return gain
 end
 
-local function addGemReward(st, exactGems, useCloneFrac, flatBonus)
+local function addGemReward(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?): number
 	if not st then return 0 end
 	return addGemRewardInternal(st, exactGems, useCloneFrac, flatBonus, economyBool("SOLAR_AURA_APPLIES_TO_GEMS", false))
 end
@@ -412,7 +442,7 @@ local function bankStreak(st, viaRecall, nowOpt: number?)
 	local bonusMult = 1.0 + math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, heat)
 	local exploreMult = st.relicExploreMult or 1.0
 	local shardMult = 1.0 + (st.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
-	-- BANK_EFFICIENCY is a [0, 1] ratio; values outside [0, 1] warn once and fall back to 0.65.
+	-- BANK_EFFICIENCY is a [0, 1] ratio; values outside [0, 1] warn once per distinct invalid value and fall back to 0.65.
 	local bankEff = economyNonnegNumber("BANK_EFFICIENCY", 0.65, 1.0)
 	local bankCash = math.floor((st.unbankedRawCash or 0) * (bonusMult - 1.0) * bankEff * exploreMult * shardMult)
 	local bankGems = (heat >= 0.9) and addGemReward(st, heat * 0.75, false, 0) or 0
@@ -794,6 +824,7 @@ local function applyPadEffect(st, def)
 		elseif def.gear == "speed" then st.walkSpeedMult = (st.walkSpeedMult or 1.0) * 1.30
 		elseif def.gear == "cooldown" then st.dashCdMult = (st.dashCdMult or 1.0) * 0.65
 		elseif def.gear == "magnet" then st.playerMagnetMult = (st.playerMagnetMult or 1.0) * 1.55
+		-- SELF_COMBO_MULT_BONUS has no arbitrary upper cap beyond finite non-negative; tuning/stacking bounds are governed by GameConfig design.
 		elseif def.gear == "combo" then st.comboBonus = (st.comboBonus or 0) + economyNonnegNumber("SELF_COMBO_MULT_BONUS", 0.30); st.comboWindowBonus = (st.comboWindowBonus or 0) + 6.0
 		elseif def.gear == "impulse" then st.impulseMult = (st.impulseMult or 1.0) * 1.20 end
 	elseif def.kind == "utility" then
@@ -1021,10 +1052,8 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 					-- SOLAR_AURA_APPLIES_TO_GEMS governs non-mastery gem payouts;
 					-- SOLAR_AURA_APPLIES_TO_MASTERY governs both mastery cash and mastery gems once, never double-multiplied.
 					local masteryAura = economyBool("SOLAR_AURA_APPLIES_TO_MASTERY", false) and getSolarAuraMult(st) or 1.0
-					local masteryCashMult = economyNonnegNumber("TIER_MASTERY_CASH_MULT", 3.0)
-					local masteryGemMult = economyNonnegNumber("TIER_MASTERY_GEM_MULT", 2.0)
-					local mCash = math.floor(baseCash * masteryCashMult * shardMult * modCash * stormCash * masteryAura)
-					local mGems = addGemRewardInternal(st, math.max(2, baseGems * masteryGemMult) * modGem * stormGem * masteryAura, false, 0, false)
+					local mCash = math.floor(baseCash * (GameConfig.ECONOMY.TIER_MASTERY_CASH_MULT or 3.0) * shardMult * modCash * stormCash * masteryAura)
+					local mGems = addGemRewardInternal(st, math.max(2, baseGems * (GameConfig.ECONOMY.TIER_MASTERY_GEM_MULT or 2.0)) * modGem * stormGem * masteryAura, false, 0, false)
 					addBalance(st, "Cash", mCash)
 					if not st.isVirtual and st.player and st.player.Parent then
 						RareAlertRE:FireClient(st.player, string.format("TIER %d MASTERED! +$%d +%d◆", ti, mCash, mGems), GameConfig.WORLD_TIERS[ti].color)
