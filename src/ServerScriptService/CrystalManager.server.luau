@@ -198,7 +198,7 @@ end
 
 local function economyBool(key: string, defaultValue: boolean): boolean
 	local econ = GameConfig.ECONOMY :: any
-	local value = econ and econ[key]
+	local value = if type(econ) == "table" then econ[key] else nil
 	if type(value) == "boolean" then
 		return value
 	end
@@ -210,7 +210,7 @@ end
 
 local function economyNonnegNumber(key: string, defaultValue: number, maxValue: number?): number
 	local econ = GameConfig.ECONOMY :: any
-	local value = econ and econ[key]
+	local value = if type(econ) == "table" then econ[key] else nil
 	if not nonnegativeFinite(value) then
 		if value ~= nil then
 			warnEconomyFallback(key, value, defaultValue)
@@ -232,6 +232,8 @@ local function getSolarAuraMult(st: any): number
 	return aura
 end
 
+-- Optional 5th param `skipSolarAura` is backward-compatible for existing `_G.AddGemReward` callers.
+-- When enabled, `solarAura` scales `exactGems` only (not `flatBonus`).
 local function addGemReward(st, exactGems, useCloneFrac, flatBonus, skipSolarAura: boolean?)
 	if not st then return 0 end
 	local hasGolden = (st.perks and st.perks.perk_golden) == true
@@ -390,6 +392,7 @@ local function bankStreak(st, viaRecall, nowOpt: number?)
 	local bonusMult = 1.0 + math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, heat)
 	local exploreMult = st.relicExploreMult or 1.0
 	local shardMult = 1.0 + (st.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
+	-- BANK_EFFICIENCY is a [0, 1] ratio; values outside [0, 1] warn once and fall back to 0.65.
 	local bankEff = economyNonnegNumber("BANK_EFFICIENCY", 0.65, 1.0)
 	local bankCash = math.floor((st.unbankedRawCash or 0) * (bonusMult - 1.0) * bankEff * exploreMult * shardMult)
 	local bankGems = (heat >= 0.9) and addGemReward(st, heat * 0.75, false, 0) or 0
