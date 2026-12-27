@@ -199,7 +199,13 @@ function MotionController.updateGround(st, rootPart, rayParams, posStudsOpt)
 	local downDist = st.feetOffsetStuds + 0.55
 	local hit = workspace:Raycast(orig, Vector3.new(0, -downDist, 0), rayParams)
 	st.groundGap = hit and (orig.Y - hit.Position.Y - st.feetOffsetStuds) or math.huge
-	st.isGrounded = (hit ~= nil) and (st.groundGap <= 0.45)
+	-- Human mode uses the new gap for deadband control; preserve the original
+	-- RL comparison and operation order for trained clone observations.
+	if st.humanMode then
+		st.isGrounded = (hit ~= nil) and (st.groundGap <= 0.45)
+	else
+		st.isGrounded = (hit ~= nil) and (orig.Y - hit.Position.Y <= st.feetOffsetStuds + 0.45)
+	end
 	st.groundNormal = Vector3.new(0, 1, 0)
 	return hit
 end
@@ -293,8 +299,8 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	-- 1. Move (exact MOVE_ACCEL + MOVE_TURNAROUND + MOVE_FRICTION!)
 	local inMag = math.sqrt(fwdIn * fwdIn + strIn * strIn)
 	local inNorm = st.humanMode and math.max(inMag, 1.0) or math.max(inMag, 1e-7)
-	local mf = (inMag > 1e-7) and (fwdIn / inNorm) or 0
-	local ms = (inMag > 1e-7) and (strIn / inNorm) or 0
+	local mf = (math.abs(fwdIn) > 1e-7) and (fwdIn / inNorm) or 0
+	local ms = (math.abs(strIn) > 1e-7) and (strIn / inNorm) or 0
 	local trFwd = MotionController.forwardFromYaw(st.yawDeg)
 	local trRight = MotionController.rightFromYaw(st.yawDeg)
 	local gn = st.groundNormal
@@ -505,7 +511,10 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		end
 		if gHit and st.checkForGround then
 			local targetY = gHit.Position.Y + feetOff
-			if rpPos.Y < targetY - 0.35 then
+			-- Only humans use the wider anti-vibration deadband. RL clones keep
+			-- the original 0.05-stud contact correction used before this change.
+			local snapDeadband = st.humanMode and 0.35 or 0.05
+			if rpPos.Y < targetY - snapDeadband then
 				local _, ry, _ = rootPart.CFrame:ToOrientation()
 				rootPart.CFrame = CFrame.new(rpPos.X, targetY, rpPos.Z) * CFrame.Angles(0, ry, 0)
 				st.groundGap = 0
@@ -514,7 +523,9 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 				if st.vel.Y < 0 then
 					st.vel = Vector3.new(st.vel.X, 0, st.vel.Z)
 				end
-				if moveVel.Y < 0 then
+				-- Suppress downward solver pressure only for humans. RL clones
+				-- retain their pre-existing applied moveVel for parity.
+				if st.humanMode and moveVel.Y < 0 then
 					moveVel = Vector3.new(moveVel.X, 0, moveVel.Z)
 				end
 			end
