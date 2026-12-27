@@ -355,6 +355,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 
 	-- 3. Jump (exact JUMP_VEL + coyote time + double-jump!)
 	local jumpedThisTick = false
+	local dashCdJustStarted = false
 	if jumpIn and st.remainingJumps > 0 and st.jumpTimer <= 0 then
 		jumpedThisTick = true
 		if st.humanMode and st.dashDurTimer > 0 then
@@ -362,6 +363,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 			st.dashDurTimer = 0
 			st.checkForGround = true
 			st.gravityEnabled = true
+			dashCdJustStarted = true
 		end
 		st.jumpTimer = 0.40
 		st.remainingJumps -= 1
@@ -375,7 +377,6 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	-- Same-tick precedence in humanMode: Jump > Leap > Dash so simultaneous Q+E never spends both resources.
 	local willLeapThisTick = st.humanMode and leapIn and not st.hasLeapt
 	local canUseDash = st.dashDurTimer <= 0 and st.dashCdTimer <= 0 and (not st.humanMode or (st.dashCharges > 0 and not jumpedThisTick and not willLeapThisTick))
-	local dashCdJustStarted = false
 	if dashIn and canUseDash then
 		st.checkForGround = false
 		st.gravityEnabled = false
@@ -469,9 +470,6 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		end
 	end
 
-	if st.humanMode and st.dashDurTimer > 0 and jumpedThisTick then
-		-- noop (handled in Step 3)
-	end
 	-- 7. Gravity, Drag, Grapple pull (reuses curHit, curGap, curGrounded sampled before Step 1)
 	local restingGrounded = st.humanMode and curGrounded and st.vel.Y <= 0 and not st.isGrappling and acc.Y <= 0
 	if st.gravityEnabled and not restingGrounded then
