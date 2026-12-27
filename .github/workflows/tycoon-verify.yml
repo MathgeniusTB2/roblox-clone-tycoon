@@ -118,8 +118,9 @@ jobs:
           test -s "$RUNNER_TEMP/ApexCloneTycoon.next.rbxl"
 
   lsp-advisory:
-    # This job may be red today due to existing type debt. It is intentionally
-    # separate and NOT a required check, with a real exit status (no || true).
+    # This advisory remains non-required. Compare exact base and candidate with
+    # the same pinned analyzer; new debt/infrastructure failures fail, while
+    # unchanged debt is explicitly reported as not a clean analysis.
     name: Tycoon LSP advisory (${{ github.event_name }})
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -131,6 +132,32 @@ jobs:
       - name: Checkout candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select exact advisory baseline
+        id: baseline
+        working-directory: candidate
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) baseline="$PR_BASE_SHA" ;;
+            push) baseline="$PUSH_BEFORE_SHA" ;;
+            workflow_dispatch) baseline="$(git rev-parse HEAD^)" ;;
+            *) echo "Unsupported advisory event" >&2; exit 1 ;;
+          esac
+          [[ "$baseline" =~ ^[0-9a-f]{40}$ ]]
+          test "$baseline" != 0000000000000000000000000000000000000000
+          echo "sha=$baseline" >> "$GITHUB_OUTPUT"
+      - name: Checkout exact advisory baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ steps.baseline.outputs.sha }}
+          path: baseline
           persist-credentials: false
       - name: Install pinned Rojo and Luau LSP
         run: |
@@ -155,19 +182,63 @@ jobs:
           ./luau-lsp --version
           echo "$bin" >> "$GITHUB_PATH"
           echo "LUAU_LSP_DEFS=$bin/globalTypes.d.luau" >> "$GITHUB_ENV"
-      - name: Report genuine Luau type-analysis result (advisory)
+      - name: Compare genuine Luau type-analysis results (advisory)
+        env:
+          BASELINE_SHA: ${{ steps.baseline.outputs.sha }}
         run: |
           set -euo pipefail
-          rojo sourcemap default.project.json -o "$RUNNER_TEMP/tycoon-lsp-sourcemap.json"
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
+          # Like the deterministic verifier, trust the checked main/base helper
+          # once installed. Owner review must approve the bootstrap + CI changes.
+          helper="$PWD/baseline/.github/ci/lsp_advisory.py"
+          if test ! -f "$helper"; then
+            echo "::notice::First advisory bootstrap; verify the new helper by independent owner review."
+            helper="$PWD/candidate/.github/ci/lsp_advisory.py"
+          fi
+          for side in baseline candidate; do
+            (
+              cd "$side"
+              timeout --kill-after=5s 45s rojo sourcemap default.project.json -o "$RUNNER_TEMP/tycoon-lsp-$side.json"
+              set +e
+              timeout --kill-after=5s 200s python3 "$helper" capture \
+                --log "$RUNNER_TEMP/tycoon-lsp-$side.log" --receipt "$RUNNER_TEMP/tycoon-lsp-$side.receipt.json" \
+                --timeout 180 -- luau-lsp analyze --platform=roblox --sourcemap="$RUNNER_TEMP/tycoon-lsp-$side.json" \
+                --definitions="$LUAU_LSP_DEFS" src/
+              result=$?
+              set -e
+              token="$(cat /proc/sys/kernel/random/uuid)"
+              echo "::group::$side raw Luau LSP analyzer output"
+              echo "::stop-commands::$token"
+              if test -f "$RUNNER_TEMP/tycoon-lsp-$side.log"; then
+                cat "$RUNNER_TEMP/tycoon-lsp-$side.log"
+              fi
+              if test -f "$RUNNER_TEMP/tycoon-lsp-$side.receipt.json"; then
+                cat "$RUNNER_TEMP/tycoon-lsp-$side.receipt.json"
+              fi
+              echo "::$token::"
+              echo "::endgroup::"
+              if test "$result" != 0; then
+                echo "Incomplete analyzer output capture (exit $result)" >&2
+                exit "$result"
+              fi
+            )
+          done
+          token="$(cat /proc/sys/kernel/random/uuid)"
+          echo "::stop-commands::$token"
           set +e
-          timeout 180 luau-lsp analyze --platform=roblox --sourcemap="$RUNNER_TEMP/tycoon-lsp-sourcemap.json" \
-            --definitions="$LUAU_LSP_DEFS" src/ > "$RUNNER_TEMP/tycoon-lsp.log" 2>&1
-          rc=$?
+          python3 "$helper" \
+            --baseline-log "$RUNNER_TEMP/tycoon-lsp-baseline.log" --baseline-root "$PWD/baseline" \
+            --baseline-receipt "$RUNNER_TEMP/tycoon-lsp-baseline.receipt.json" --baseline-sha "$BASELINE_SHA" \
+            --candidate-log "$RUNNER_TEMP/tycoon-lsp-candidate.log" --candidate-root "$PWD/candidate" \
+            --candidate-receipt "$RUNNER_TEMP/tycoon-lsp-candidate.receipt.json" --candidate-sha "$GITHUB_SHA" \
+            --summary "$GITHUB_STEP_SUMMARY"
+          result=$?
           set -e
-          cat "$RUNNER_TEMP/tycoon-lsp.log"
-          {
-            echo "## Luau LSP advisory"
-            echo "Exit status: $rc"
-            echo "Existing strict-type debt is not yet a required merge check. A non-zero result is reported honestly."
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit "$rc"
+          echo "::$token::"
+          if test "$result" != 0; then
+            exit "$result"
+          fi
+          if grep -Fq "existing debt remains" "$GITHUB_STEP_SUMMARY"; then
+            echo "::warning::Existing Luau type debt remains; no new diagnostic occurrences. See raw logs and summary."
+          fi
