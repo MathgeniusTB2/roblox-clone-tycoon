@@ -180,8 +180,16 @@ GameConfig.BASE_ZONES = {
 	{ id = "utility", label = "VAULT & INDUSTRY",   cx =  50, cz =  44, sx = 68,  sz =  44, color = Color3.fromRGB(98, 232, 152) },
 }
 
--- Non-linear 4-Branch Tech Tree (unlock ANY branch right after the FREE starter or right away!)
+-- Non-linear 4-Branch Tech Tree (movement gear unlocks early automation).
 -- Verified v7 layout: >=20.0 studs pairwise distance, 0 req edge crossings, unobstructed Vat launch plaza!
+export type PadDef = {
+	id: string, label: string, cost: number, currency: string,
+	zone: string, kind: string, pos: Vector3,
+	req: string?, reqAny: {string}?,
+	archetype: string?, maxClones: number?, interval: number?,
+	magnetMult: number?, lifeMult: number?, speedMult: number?,
+	gear: string?, targetTier: number?, rate: number?, effect: string?, mult: number?,
+}
 GameConfig.BASE_PADS = {
 	-- === BRANCH 1: CLONES (West Wing — Unbraided U-Spine + Inner Support Pocket) ===
 	{ id = "chamber_unlock",     label = "Unlock Clone Chamber",    cost = 0,     currency = "Cash", zone = "chamber", kind = "chamber", archetype = "jumper",   maxClones = 2, interval = 5.5, reqAny = { "self_dash", "self_speed" }, pos = Vector3.new(-26, 0,  20) },

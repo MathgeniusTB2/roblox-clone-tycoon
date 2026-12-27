@@ -302,7 +302,7 @@ local function armFlowGrace(st, now)
 	end
 end
 
-local function padReqMet(st, def)
+local function padReqMet(st, def: GameConfig.PadDef)
 	-- A mandatory prerequisite and an alternative group are independent gates.
 	if def.req and st.ownedPads[def.req] ~= true then return false end
 	if def.reqAny then
@@ -502,7 +502,7 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 end
 
 -- Starter beacon belongs to the chamber purchase pad, not the world.
-local function setStarterBeaconVisible(pad, visible)
+local function setStarterBeaconVisible(pad: Instance, visible: boolean)
 	local sb = pad:FindFirstChild("StarterBeacon")
 	if sb then
 		for _, g in ipairs(sb:GetChildren()) do
@@ -515,7 +515,7 @@ local function refreshPadVisibility(st)
 	if not st.baseFolder then return end
 	local pads = st.baseFolder:FindFirstChild("Pads")
 	if not pads then return end
-	for _, d in ipairs(GameConfig.BASE_PADS) do
+	for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do
 		local pad = pads:FindFirstChild(d.id)
 		if pad and not pad:GetAttribute("Purchased") then
 			local shouldShow = padReqMet(st, d)
@@ -615,7 +615,7 @@ local function resetBaseVisuals(baseFolder, ownerSt)
 		for _, pad in ipairs(pads:GetChildren()) do
 			local pid = pad:GetAttribute("PadId")
 			local isRoot = false
-			for _, d in ipairs(GameConfig.BASE_PADS) do
+			for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do
 				if d.id == pid then isRoot = (d.req == nil and d.reqAny == nil); break end
 			end
 			pad:SetAttribute("Purchased", false)
@@ -624,7 +624,7 @@ local function resetBaseVisuals(baseFolder, ownerSt)
 			local top = pad:FindFirstChild("BtnTop"); if top then top.Transparency = isRoot and 0 or 1 end
 			local tr = pad:FindFirstChild("PadTrim"); if tr then tr.Transparency = isRoot and 0.05 or 1 end
 			local gui = pad:FindFirstChild("LabelGui"); if gui then gui.Enabled = isRoot end
-			setStarterBeaconVisible(pad, isRoot)
+			setStarterBeaconVisible(pad :: Instance, isRoot)
 		end
 	end
 	local core = baseFolder:FindFirstChild("CloneChamberCore")
@@ -744,7 +744,7 @@ local function tryBuyPad(st, padId, freeGrant)
 	if not st or not st.baseFolder then return false end
 	if not freeGrant and not st.dataLoaded then return false end
 	local def = nil
-	for _, d in ipairs(GameConfig.BASE_PADS) do if d.id == padId then def = d; break end end
+	for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do if d.id == padId then def = d; break end end
 	if not def or st.ownedPads[def.id] then return false end
 	if not freeGrant and not padReqMet(st, def) then return false end
 	if not freeGrant then
@@ -785,7 +785,7 @@ AscendNowRE.OnServerEvent:Connect(function(plr)
 	local ls = plr:FindFirstChild("leaderstats")
 	if ls then ls.Cash.Value = 0; ls.Gems.Value = 0 end
 	st.cash = 0; st.gems = 0
-	st.ownedPads = {}
+	(st :: { ownedPads: { [string]: boolean } }).ownedPads = {}
 	-- Retire the old chamber models before replacing its active-clone registry.
 	-- Their destroyed roots/models are pruned by CloneDirector on its next tick.
 	resetBaseVisuals(st.baseFolder, st)
@@ -1123,7 +1123,7 @@ local function setupPlayer(plr)
 					local now = os.clock()
 					if (now - (padWarnCd[pid] or -99)) >= 1.5 then
 						padWarnCd[pid] = now
-						for _, d in ipairs(GameConfig.BASE_PADS) do
+						for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do
 							if d.id == pid then
 								local need = math.max(0, d.cost - getBalance(st, d.currency))
 								local unit = (d.currency == "Gems") and (tostring(need) .. "◆") or ("$" .. tostring(need))
@@ -1237,7 +1237,7 @@ local function pushStateSync(st)
 	local affordablePads = 0
 	local nextUpgrade = nil
 	local bestSort = math.huge
-	for _, d in ipairs(GameConfig.BASE_PADS) do
+	for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do
 		if not st.ownedPads[d.id] and padReqMet(st, d) then
 			local bal = (d.currency == "Gems") and gemBal or cashBal
 			if bal >= d.cost then affordablePads += 1 end
@@ -1347,7 +1347,7 @@ task.spawn(function()
 				local bestPad, bestKey = nil, math.huge
 				local pads = st.baseFolder:FindFirstChild("Pads")
 				if pads then
-					for _, d in ipairs(GameConfig.BASE_PADS) do
+					for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do
 						if not st.ownedPads[d.id] and padReqMet(st, d) then
 							local bal = (d.currency == "Gems") and gemBal or cashBal
 							if bal >= d.cost then
