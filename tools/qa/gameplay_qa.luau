@@ -199,6 +199,44 @@ end
 local function fund(st, d)
     if d.cost > 0 then api.add(st, d.currency, d.cost) end
 end
+-- Independent data-derived predicate: explicit req AND the alternative group
+-- when both are configured. Never use the tested server predicate to decide
+-- which prerequisite purchases the fixture itself must make.
+local function expectedReq(st, d)
+    if d.req and st.ownedPads[d.req] ~= true then return false end
+    if d.reqAny then
+        for _, id in ipairs(d.reqAny) do if st.ownedPads[id] then return true end end
+        return false
+    end
+    return true
+end
+local function buyFixture(st, d, visiting)
+    if st.ownedPads[d.id] then return end
+    local function ensureFunds()
+        local shortage = d.cost - api.balance(st, d.currency)
+        if shortage > 0 then api.add(st, d.currency, shortage) end
+    end
+    visiting = visiting or {}
+    check(not visiting[d.id], "Fixture prerequisite cycle: " .. d.id)
+    visiting[d.id] = true
+    if not expectedReq(st, d) then
+        ensureFunds()
+        local cash, gems = balances(st)
+        check(not api.req(st, d) and not api.buy(st, d.id, false), "Locked fixture purchase accepted: " .. d.id)
+        local ac, ag = balances(st)
+        check(ac == cash and ag == gems and not st.ownedPads[d.id], "Locked fixture purchase changed state: " .. d.id)
+    end
+    if d.req then buyFixture(st, assert(pads[d.req]), visiting) end
+    if d.reqAny then
+        local hasAlternative = false
+        for _, id in ipairs(d.reqAny) do if st.ownedPads[id] then hasAlternative = true; break end end
+        if not hasAlternative then buyFixture(st, assert(pads[d.reqAny[1]]), visiting) end
+    end
+    check(expectedReq(st, d) and api.req(st, d), "Fixture prerequisite chain not met: " .. d.id)
+    ensureFunds()
+    check(api.buy(st, d.id, false), "Config-derived fixture purchase failed: " .. d.id)
+    visiting[d.id] = nil
+end
 local ascendMin = GameConfig.ECONOMY.ASCEND_MIN_LIFETIME or 100000
 
 -- Focused fail-closed ascension regression. This intentionally does not extract
@@ -207,8 +245,8 @@ local ascendMin = GameConfig.ECONOMY.ASCEND_MIN_LIFETIME or 100000
 -- of how a future clone loop prunes its now-invalid entries.
 local st, player, ls = fresh(101, false)
 api.add(st, "Cash", ascendMin)
-fund(st, assert(pads.chamber_unlock))
-check(api.buy(st, "chamber_unlock", false), "Unlock initial chamber")
+buyFixture(st, assert(pads.chamber_unlock))
+check(st.chamber.unlocked, "Unlock initial chamber")
 local oldChamber = st.chamber
 local model = { Parent = true, destroyed = 0 }
 local root = { Parent = model }
@@ -227,8 +265,8 @@ local prior, priorPlayer, priorLs = fresh(106, false)
 api.add(prior, "Cash", ascendMin * 4)
 prior.totalShardsEarned = 1
 prior.perks.perk_dash = true
-fund(prior, assert(pads.chamber_unlock)); fund(prior, assert(pads.self_dash))
-check(api.buy(prior, "chamber_unlock", false) and api.buy(prior, "self_dash", false), "Previous prestige purchase setup")
+buyFixture(prior, assert(pads.self_dash)); buyFixture(prior, assert(pads.chamber_unlock))
+check(prior.ownedPads.self_dash and prior.chamber.unlocked, "Previous prestige purchase setup")
 remotes.AscendNowRE.handler(priorPlayer)
 check(prior.ownedPads.self_dash and prior.hasDash and count(prior.ownedPads) == 1 and not prior.chamber.unlocked and priorLs.Cash.Value == 0, "Prestige perk retention and reset")
 
@@ -239,6 +277,65 @@ api.add(buyer, "Cash", totalCashCost + 1)
 api.add(buyer, "Gems", totalGemCost + 1)
 local qhook = G.NotifyQuestEvent
 G.NotifyQuestEvent = nil -- isolate exact transaction debit from quest payout
+-- Exercise every configured gate and price independently, including combined
+-- gates even if the full graph's iteration happens to buy both prerequisites
+-- together. Directly supplied owned flags here represent hypothetical gate
+-- states, not free gameplay purchases; the tested buy handler must refuse
+-- missing requirements and insufficient funds without altering balances.
+for idx, d in ipairs(GameConfig.BASE_PADS) do
+    local caseNo = 0
+    local function fixture()
+        caseNo += 1
+        local f = fresh(3000 + idx * 100 + caseNo, true)
+        fund(f, d)
+        return f
+    end
+    local function refused(f, label)
+        local c, g = balances(f)
+        check(not api.buy(f, d.id, false), label .. ": " .. d.id)
+        local cc, gg = balances(f)
+        check(c == cc and g == gg and not f.ownedPads[d.id], label .. " changed state: " .. d.id)
+    end
+    local function paid(f)
+        check(expectedReq(f, d) and api.req(f, d), "Valid prerequisite state rejected: " .. d.id)
+        if d.cost > 0 then
+            local balance = api.balance(f, d.currency)
+            api.add(f, d.currency, (d.cost - 1) - balance)
+            refused(f, "Insufficient funds")
+            api.add(f, d.currency, 1)
+        end
+        local c, g = balances(f)
+        check(api.buy(f, d.id, false), "Exactly funded gate purchase failed: " .. d.id)
+        local cc, gg = balances(f)
+        check(cc == c - (d.currency == "Cash" and d.cost or 0) and gg == g - (d.currency == "Gems" and d.cost or 0), "Exact gated purchase debit: " .. d.id)
+    end
+    if d.req or d.reqAny then
+        local none = fixture()
+        check(not expectedReq(none, d) and not api.req(none, d), "Gate accepted no prerequisites: " .. d.id)
+        refused(none, "No prerequisite")
+    end
+    if d.req and d.reqAny then
+        local onlyMandatory = fixture(); onlyMandatory.ownedPads[d.req] = true
+        check(not api.req(onlyMandatory, d), "Combined gate accepted mandatory alone: " .. d.id)
+        refused(onlyMandatory, "Combined mandatory alone")
+        for _, alt in ipairs(d.reqAny) do
+            local onlyAlt = fixture(); onlyAlt.ownedPads[alt] = true
+            check(not api.req(onlyAlt, d), "Combined gate accepted alternate alone: " .. d.id .. " / " .. alt)
+            refused(onlyAlt, "Combined alternate alone: " .. alt)
+            local both = fixture(); both.ownedPads[alt] = true; both.ownedPads[d.req] = true
+            paid(both)
+        end
+    elseif d.reqAny then
+        for _, alt in ipairs(d.reqAny) do
+            local onlyAlt = fixture(); onlyAlt.ownedPads[alt] = true
+            paid(onlyAlt)
+        end
+    else
+        local valid = fixture()
+        if d.req then valid.ownedPads[d.req] = true end
+        paid(valid)
+    end
+end
 local firstGated
 for _, d in ipairs(GameConfig.BASE_PADS) do if d.req or d.reqAny then firstGated = d; break end end
 assert(firstGated, "Expected a gated tech tree")
@@ -250,7 +347,8 @@ local bought = 0
 for _ = 1, #GameConfig.BASE_PADS do
     local progress = false
     for _, d in ipairs(GameConfig.BASE_PADS) do
-        if not buyer.ownedPads[d.id] and api.req(buyer, d) then
+        check(api.req(buyer, d) == expectedReq(buyer, d), "Server prerequisite differs from independent data: " .. d.id)
+        if not buyer.ownedPads[d.id] and expectedReq(buyer, d) then
             local cash, gems = balances(buyer)
             check(api.buy(buyer, d.id, false), "Eligible affordable purchase failed: " .. d.id)
             local ac, ag = balances(buyer)
@@ -271,7 +369,8 @@ print("GAMEPLAY_QA purchase graph passed", bought, "pads")
 local pstate, pp, pls = fresh(103, false)
 fund(pstate, pads.self_dash); fund(pstate, pads.chamber_unlock)
 api.add(pstate, "Cash", 1000); api.add(pstate, "Gems", 12)
-check(api.buy(pstate, "self_dash", false) and api.buy(pstate, "chamber_unlock", false), "Save fixture pads")
+buyFixture(pstate, pads.self_dash); buyFixture(pstate, pads.chamber_unlock)
+check(pstate.ownedPads.self_dash and pstate.chamber.unlocked, "Save fixture pads")
 pstate.savedWorldSeed = 42
 check(G.ClearRoom(pstate, "T1R1", "player"), "Save fixture clear")
 local savedCash = pls.Cash.Value
@@ -303,8 +402,8 @@ local ws, wp, wls = fresh(105, false)
 ws.savedWorldSeed = 44
 check(G.ClearRoom(ws, "T1R1", "player"), "Pre-shift player clear")
 clock += 30
-fund(ws, pads.chamber_unlock)
-check(api.buy(ws, "chamber_unlock", false) and G.ClearRoom(ws, "T1R2", "Runner"), "Pre-shift clone clear")
+buyFixture(ws, pads.chamber_unlock)
+check(ws.chamber.unlocked and G.ClearRoom(ws, "T1R2", "Runner"), "Pre-shift clone clear")
 local preCash = wls.Cash.Value
 local shiftEnv = { _G = G, Players = { GetPlayers = function() return {wp} end }, GameConfig = GameConfig,
     ClaimPopRE = remotes.ClaimPopRE, LaunchPlayerRE = remotes.LaunchPlayerRE,
