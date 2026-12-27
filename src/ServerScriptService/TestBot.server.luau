@@ -136,10 +136,10 @@ end)
 
 local function padReqMet(st, def)
 	-- Match CrystalManager's authoritative paid-purchase gate: req AND reqAny.
-	if def.req and st.ownedPads[def.req] ~= true then return false end
+	if def.req and st.ownedPads[def.req :: string] ~= true then return false end
 	if def.reqAny then
 		for _, r in ipairs(def.reqAny) do
-			if st.ownedPads[r] then return true end
+			if st.ownedPads[r :: string] then return true end
 		end
 		return false
 	end
