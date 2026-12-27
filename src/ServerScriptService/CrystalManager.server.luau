@@ -239,7 +239,7 @@ local function flushCloneSummaryToast(st, now)
 	st.cloneBatchCount = 0
 	if bCash > 0 or bGems > 0 then
 		local label = string.format("CLONES (%d) · %s · %.1f◆/min", bCount, fmtRateCash(cashPerSec), gemsPerMin)
-		ClaimPopRE:FireClient(st.player, label, bCash, bGems, Color3.fromRGB(132, 232, 168))
+		firePriorityToast(st, label, bCash, bGems, Color3.fromRGB(132, 232, 168), now)
 	end
 end
 
@@ -582,7 +582,7 @@ local function buildLauncherPad(baseFolder, pad, targetTier)
 			cooldowns[plr.UserId] = now
 			local ownerId = baseFolder:GetAttribute("OwnerUserId") or 0
 			if ownerId ~= 0 and plr.UserId ~= ownerId then
-				ClaimPopRE:FireClient(plr, "OWNER ONLY: Unlock your own T" .. targetTier .. " Cannon!", 0, 0, Color3.fromRGB(255, 118, 72))
+				firePriorityToast(TycoonState[plr.UserId], "OWNER ONLY: Unlock your own T" .. targetTier .. " Cannon!", 0, 0, Color3.fromRGB(255, 118, 72), now)
 				return
 			end
 			local destPos, deckName
@@ -596,7 +596,7 @@ local function buildLauncherPad(baseFolder, pad, targetTier)
 			local dist = (destPos - hrp.Position).Magnitude
 			BasePropBuilder.fireCannonFX(baseFolder, targetTier)
 			LaunchPlayerRE:FireClient(plr, destPos, math.clamp(dist / 250.0, 1.0, 2.9))
-			ClaimPopRE:FireClient(plr, "LAUNCHED -> " .. deckName .. " (START)!", 0, 0, tier.color)
+			firePriorityToast(TycoonState[plr.UserId], "LAUNCHED -> " .. deckName .. " (START)!", 0, 0, tier.color, now)
 			serverAddFlow(plr.UserId, 1)
 			return
 		end
@@ -699,7 +699,11 @@ AscendNowRE.OnServerEvent:Connect(function(plr)
 	if ls then ls.Cash.Value = 0; ls.Gems.Value = 0 end
 	st.cash = 0; st.gems = 0
 	st.ownedPads = {}
+	-- Retire the old chamber models before replacing its active-clone registry.
+	-- Their destroyed roots/models are pruned by CloneDirector on its next tick.
+	resetBaseVisuals(st.baseFolder, st)
 	st.chamber = { unlocked = false, archetype = "jumper", maxClones = 0, interval = 6.0, lastSpawn = -99, active = {} }
+	st.armyCount = 0
 	st.incomeRate = 0; st.hasDash = false; st.hasLeap = false; st.hasGrapple = false; st.tetherBoost = false
 	st.walkSpeedMult = 1.0; st.dashCdMult = 1.0; st.impulseMult = 1.0; st.playerMagnetMult = 1.0
 	st.comboBonus = 0; st.comboWindowBonus = 0; st.gemRefiner = 0; st.solarAura = 1.0
@@ -714,7 +718,6 @@ AscendNowRE.OnServerEvent:Connect(function(plr)
 	st.masteredTiers = { false, false, false, false, false }
 	st.quests = {}; st.claimsByTier = { 0, 0, 0, 0, 0 }; st.nextInterestAt = math.huge
 	st.clearedVersion = (st.clearedVersion or 0) + 1
-	resetBaseVisuals(st.baseFolder, st)
 	recomputeRelicStats(st)
 	if st.perks and st.perks.perk_dash then
 		tryBuyPad(st, "self_dash", true)
@@ -1023,7 +1026,7 @@ local function setupPlayer(plr)
 				if hitPlr ~= plr then return end
 				if pad:GetAttribute("Purchased") or not pad:GetAttribute("Visible") then return end
 				if not st.dataLoaded then
-					ClaimPopRE:FireClient(plr, "SAVES OFFLINE - PLEASE REJOIN!", 0, 0, Color3.fromRGB(255, 118, 72))
+					firePriorityToast(st, "SAVES OFFLINE - PLEASE REJOIN!", 0, 0, Color3.fromRGB(255, 118, 72))
 					return
 				end
 				local pid = pad:GetAttribute("PadId")
@@ -1037,7 +1040,7 @@ local function setupPlayer(plr)
 							if d.id == pid then
 								local need = math.max(0, d.cost - getBalance(st, d.currency))
 								local unit = (d.currency == "Gems") and (tostring(need) .. "◆") or ("$" .. tostring(need))
-								ClaimPopRE:FireClient(plr, "NEED " .. unit .. " MORE!", 0, 0, Color3.fromRGB(255, 108, 78))
+								firePriorityToast(st, "NEED " .. unit .. " MORE!", 0, 0, Color3.fromRGB(255, 108, 78), now)
 								break
 							end
 						end
@@ -1056,7 +1059,7 @@ local function setupPlayer(plr)
 					local sid = spPad:GetAttribute("SpecId")
 					if sid and GameConfig.CHAMBER_SPECS[sid] and st.chamberSpec ~= sid then
 						st.chamberSpec = sid; updateSpecVisual(st)
-						ClaimPopRE:FireClient(plr, "SPEC: " .. GameConfig.CHAMBER_SPECS[sid].label, 0, 0, GameConfig.CHAMBER_SPECS[sid].color)
+						firePriorityToast(st, "SPEC: " .. GameConfig.CHAMBER_SPECS[sid].label, 0, 0, GameConfig.CHAMBER_SPECS[sid].color)
 					end
 				end))
 			end
@@ -1082,7 +1085,7 @@ RecallToBaseRE.OnServerEvent:Connect(function(plr)
 	rp.RespectCanCollide = true
 	local hit = workspace:Raycast(hrp.Position, Vector3.new(0, -6.5, 0), rp)
 	if not hit or hrp.Position.Y <= (killY + 18) or math.abs(hrp.AssemblyLinearVelocity.Y) > 12 then
-		ClaimPopRE:FireClient(plr, "Land safely to Recall & Bank!", 0, 0, Color3.fromRGB(255, 132, 92))
+		firePriorityToast(st, "Land safely to Recall & Bank!", 0, 0, Color3.fromRGB(255, 132, 92), now)
 		return
 	end
 	st.lastRecall = now
