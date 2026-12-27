@@ -294,7 +294,16 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 
 	local acc = Vector3.zero
-	local grounded = st.isGrounded
+	-- In humanMode, raycast actual current ground at rpPos BEFORE Step 1 (friction/turnaround),
+	-- Step 4 (air-dash charge spend), Step 7 (gravity suppression), and Step 9 (resource refresh)
+	-- so grounding never lags by 1 tick or lets an airborne player dash for free on stale isGrounded.
+	local curHit, curGap, curGrounded = nil, math.huge, false
+	if st.humanMode and st.checkForGround and rayParams then
+		curHit = workspace:Raycast(rpPos, Vector3.new(0, -(feetOff + 0.55), 0), rayParams)
+		curGap = curHit and (rpPos.Y - curHit.Position.Y - feetOff) or math.huge
+		curGrounded = (curHit ~= nil) and (curGap <= 0.05)
+	end
+	local grounded = st.humanMode and curGrounded or st.isGrounded
 
 	-- 1. Move (exact MOVE_ACCEL + MOVE_TURNAROUND + MOVE_FRICTION!)
 	local inMag = math.sqrt(fwdIn * fwdIn + strIn * strIn)
@@ -363,7 +372,10 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 
 	-- 4. Dash (humanMode: flat precision horizontal gap-crosser + air charge; RL clone: exact colony_physics.hpp parity)
-	local canUseDash = st.dashDurTimer <= 0 and st.dashCdTimer <= 0 and (not st.humanMode or (st.dashCharges > 0 and not jumpedThisTick))
+	-- Same-tick precedence in humanMode: Jump > Leap > Dash so simultaneous Q+E never spends both resources.
+	local willLeapThisTick = st.humanMode and leapIn and not st.hasLeapt
+	local canUseDash = st.dashDurTimer <= 0 and st.dashCdTimer <= 0 and (not st.humanMode or (st.dashCharges > 0 and not jumpedThisTick and not willLeapThisTick))
+	local dashCdJustStarted = false
 	if dashIn and canUseDash then
 		st.checkForGround = false
 		st.gravityEnabled = false
@@ -399,6 +411,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 			if st.dashDurTimer > 0 then
 				st.dashCdTimer = math.max(st.dashCdTimer, st.dashCd)
 				st.dashDurTimer = 0
+				dashCdJustStarted = true
 			end
 			st.checkForGround = true
 			st.gravityEnabled = true
@@ -456,19 +469,10 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		end
 	end
 
-	-- 7. Gravity, Drag, Grapple pull
-	-- In humanMode, raycast actual current ground at rpPos BEFORE integrating gravity
-	-- and BEFORE Step 9 resource refresh so resting/grounding never depends on stale prior-tick gaps.
-	local curHit, curGap, curGrounded = nil, math.huge, false
-	if st.humanMode and st.checkForGround and rayParams then
-		curHit = workspace:Raycast(rpPos, Vector3.new(0, -(feetOff + 0.55), 0), rayParams)
-		curGap = curHit and (rpPos.Y - curHit.Position.Y - feetOff) or math.huge
-		curGrounded = (curHit ~= nil) and (curGap <= 0.05)
+	if st.humanMode and st.dashDurTimer > 0 and jumpedThisTick then
+		-- noop (handled in Step 3)
 	end
-	-- Skip downward gravity integration while resting flush on the floor in humanMode
-	-- (prevents shoving HRP into the floor and triggering solver/camera vibration every tick).
-	-- Gated on curGrounded (actual confirmed contact at rpPos, <= 0.05 studs) so entities floating
-	-- above the floor fall smoothly to rest. RL clones (humanMode = false) retain exact colony_physics.hpp parity.
+	-- 7. Gravity, Drag, Grapple pull (reuses curHit, curGap, curGrounded sampled before Step 1)
 	local restingGrounded = st.humanMode and curGrounded and st.vel.Y <= 0 and not st.isGrappling and acc.Y <= 0
 	if st.gravityEnabled and not restingGrounded then
 		local gBase = st.gravity or P.DEFAULT_GRAVITY
@@ -505,9 +509,10 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 			st.gravityEnabled = true
 			st.vel = st.vel * 0.5
 			st.dashCdTimer = st.dashCd
+			dashCdJustStarted = true
 		end
 	end
-	if st.dashCdTimer > 0 then st.dashCdTimer = math.max(0, st.dashCdTimer - P.FIXED_DT) end
+	if st.dashCdTimer > 0 and not dashCdJustStarted then st.dashCdTimer = math.max(0, st.dashCdTimer - P.FIXED_DT) end
 
 	-- Ground check + resource refresh
 	local nextRpPos = rpPos + moveVel * (M2S * P.FIXED_DT)
