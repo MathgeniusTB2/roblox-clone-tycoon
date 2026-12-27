@@ -303,13 +303,36 @@ local function armFlowGrace(st, now)
 end
 
 local function padReqMet(st, def)
+	-- A mandatory prerequisite and an alternative group are independent gates.
+	if def.req and st.ownedPads[def.req] ~= true then return false end
 	if def.reqAny then
 		for _, r in ipairs(def.reqAny) do
 			if st.ownedPads[r] then return true end
 		end
 		return false
 	end
-	return (def.req == nil) or (st.ownedPads[def.req] == true)
+	return true
+end
+
+-- lastManualClaim is set only by a server-accepted different-room player clear.
+-- Unlike lastManualClear (EchoLink chain state), banking leaves it intact.
+local function nonnegativeFinite(value)
+	return type(value) == "number" and value == value and value >= 0 and value < math.huge
+end
+
+local function economyActivityWithin(st, now, window)
+	local last = st.lastManualClaim
+	return nonnegativeFinite(window) and nonnegativeFinite(last) and last <= now and now - last <= window
+end
+
+local function cloneEconomyMultiplier(st, now)
+	local econ = GameConfig.ECONOMY
+	local grace, floor = econ.CLONE_AFK_GRACE_SEC, econ.CLONE_AFK_DECAY_FLOOR
+	if grace == nil and floor == nil then return 1.0 end
+	-- A partial or invalid opted-in policy must not silently grant full AFK pay.
+	if not nonnegativeFinite(grace) or not nonnegativeFinite(floor) or floor > 1 then return 0 end
+	if economyActivityWithin(st, now, grace) then return 1.0 end
+	return floor
 end
 
 local function bankStreak(st, viaRecall, nowOpt: number?)
@@ -457,8 +480,9 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 		multTag = string.format("DROP (x%.2f)%s", (cashGain / math.max(1, baseCash)), flTag)
 	else
 		local spec = getSpec(st)
-		cashGain = math.max(1, math.floor(baseCash * GameConfig.ECONOMY.CLONE_CLEAR_MULT * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult))
-		gemGain = addGemReward(st, baseGems * GameConfig.ECONOMY.CLONE_GEM_MULT * (spec.gemMult or 1.0) * modGem * stormGem, true, 0)
+		local activityMult = cloneEconomyMultiplier(st, now)
+		cashGain = math.max(activityMult == 1.0 and 1 or 0, math.floor(baseCash * GameConfig.ECONOMY.CLONE_CLEAR_MULT * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult * activityMult))
+		gemGain = addGemReward(st, baseGems * GameConfig.ECONOMY.CLONE_GEM_MULT * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
 		multTag = sourceLabel or "Clone"
 	end
 
@@ -925,8 +949,9 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 	else
 		st.discoveredBlocks[roomId] = true
 		local spec = getSpec(st)
-		cashGain = math.max(1, math.floor(baseCash * (GameConfig.ECONOMY.CLONE_CLEAR_MULT or 0.25) * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult))
-		gemGain = addGemReward(st, baseGems * (GameConfig.ECONOMY.CLONE_GEM_MULT or 0.20) * (spec.gemMult or 1.0) * modGem * stormGem, true, 0)
+		local activityMult = cloneEconomyMultiplier(st, now)
+		cashGain = math.max(activityMult == 1.0 and 1 or 0, math.floor(baseCash * (GameConfig.ECONOMY.CLONE_CLEAR_MULT or 0.25) * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult * activityMult))
+		gemGain = addGemReward(st, baseGems * (GameConfig.ECONOMY.CLONE_GEM_MULT or 0.20) * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
 		if st.echoLink and not st.onHub and (now - (st.lastManualClear or -999)) <= 45.0 and (st.echoHeatProcs or 0) < 4 then
 			st.unbankedHeat = math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, (st.unbankedHeat or 0) + 0.05)
 			st.echoHeatProcs = (st.echoHeatProcs or 0) + 1
@@ -1349,7 +1374,41 @@ task.spawn(function()
 	end
 end)
 
--- Passive Cash Drip + Kinetic Reactor 2x Boost + per-player Compound Vault interest!
+-- Passive income policy. Existing GameConfig retains the legacy kinetic boost and
+-- interest behavior until the explicit redesigned economy fields are introduced.
+local function tickPassiveEconomy(st, now, modCash)
+	if not st.dataLoaded then return end
+	local econ = GameConfig.ECONOMY
+	local shardMult = 1.0 + (st.astralShards or 0) * (econ.SHARD_MULT or 0.5)
+	local tubeWindow = econ.TUBE_KINETIC_WINDOW_SEC
+	local tubeNewPolicy = tubeWindow ~= nil
+	if st.incomeRate > 0 and (not tubeNewPolicy or economyActivityWithin(st, now, tubeWindow)) then
+		-- New pad rates are labelled as active rates; no extra legacy 2x multiplier.
+		local kinetic = (not tubeNewPolicy and now < (st.kineticUntil or 0)) and 2.0 or 1.0
+		local mult = kinetic * (st.solarAura or 1.0) * shardMult * modCash
+		addBalance(st, "Cash", math.floor(st.incomeRate * mult))
+	end
+	if st.compoundVault and now >= (st.nextInterestAt or math.huge) then
+		-- Advance even while inactive: no catch-up interest for AFK time.
+		st.nextInterestAt = now + 60
+		local window, capMult, configuredRate = econ.INTEREST_KINETIC_WINDOW_SEC, econ.INTEREST_CAP_TIER_MULT, econ.INTEREST_RATE_PER_MIN
+		local legacy = window == nil and capMult == nil and configuredRate == nil
+		-- Opt-in is atomic: never silently combine a partial policy with legacy
+		-- unlimited AFK activity, minimum cap or interest rate.
+		if not legacy then
+			if not nonnegativeFinite(window) or not nonnegativeFinite(capMult) or not nonnegativeFinite(configuredRate) then return end
+			if not economyActivityWithin(st, now, window) then return end
+		end
+		local bal = getBalance(st, "Cash")
+		local maxTier = math.max(getMaxPlayerTier(st), getMaxCloneTier(st))
+		local roomCash = econ.ROOM_CLEAR_CASH[maxTier] or 60
+		local cap = legacy and math.max(2500, math.floor(roomCash * 1.5)) or math.floor(roomCash * capMult * shardMult)
+		local rate = legacy and 0.05 or configuredRate
+		local interest = math.min(cap, math.floor(bal * rate))
+		if interest > 0 then addBalance(st, "Cash", interest) end
+	end
+end
+
 task.spawn(function()
 	while true do
 		task.wait(1.0)
@@ -1357,20 +1416,7 @@ task.spawn(function()
 		local cw = _G.CurrentWorld
 		local modCash = (cw and cw.modifier and cw.modifier.cashMult) or 1.0
 		for _, st in pairs(TycoonState) do
-			if not st.dataLoaded then continue end
-			if st.incomeRate > 0 then
-				local shardMult = 1.0 + (st.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
-				local mult = ((now < (st.kineticUntil or 0)) and 2.0 or 1.0) * (st.solarAura or 1.0) * shardMult * modCash
-				addBalance(st, "Cash", math.floor(st.incomeRate * mult))
-			end
-			if st.compoundVault and now >= (st.nextInterestAt or math.huge) then
-				st.nextInterestAt = now + 60
-				local bal = getBalance(st, "Cash")
-				local maxTier = math.max(getMaxPlayerTier(st), getMaxCloneTier(st))
-				local cap = math.max(2500, math.floor((GameConfig.ECONOMY.ROOM_CLEAR_CASH[maxTier] or 60) * 1.5))
-				local interest = math.min(cap, math.floor(bal * 0.05))
-				if interest > 0 then addBalance(st, "Cash", interest) end
-			end
+			tickPassiveEconomy(st, now, modCash)
 		end
 	end
 end)
