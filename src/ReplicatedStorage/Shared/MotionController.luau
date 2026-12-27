@@ -345,7 +345,15 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 
 	-- 3. Jump (exact JUMP_VEL + coyote time + double-jump!)
+	local jumpedThisTick = false
 	if jumpIn and st.remainingJumps > 0 and st.jumpTimer <= 0 then
+		jumpedThisTick = true
+		if st.humanMode and st.dashDurTimer > 0 then
+			st.dashCdTimer = math.max(st.dashCdTimer, st.dashCd)
+			st.dashDurTimer = 0
+			st.checkForGround = true
+			st.gravityEnabled = true
+		end
 		st.jumpTimer = 0.40
 		st.remainingJumps -= 1
 		st.coyoteTimer = 0
@@ -355,7 +363,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 
 	-- 4. Dash (humanMode: flat precision horizontal gap-crosser + air charge; RL clone: exact colony_physics.hpp parity)
-	local canUseDash = st.dashDurTimer <= 0 and st.dashCdTimer <= 0 and (not st.humanMode or st.dashCharges > 0)
+	local canUseDash = st.dashDurTimer <= 0 and st.dashCdTimer <= 0 and (not st.humanMode or (st.dashCharges > 0 and not jumpedThisTick))
 	if dashIn and canUseDash then
 		st.checkForGround = false
 		st.gravityEnabled = false
@@ -449,11 +457,19 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 
 	-- 7. Gravity, Drag, Grapple pull
+	-- In humanMode, raycast actual current ground at rpPos BEFORE integrating gravity
+	-- and BEFORE Step 9 resource refresh so resting/grounding never depends on stale prior-tick gaps.
+	local curHit, curGap, curGrounded = nil, math.huge, false
+	if st.humanMode and st.checkForGround and rayParams then
+		curHit = workspace:Raycast(rpPos, Vector3.new(0, -(feetOff + 0.55), 0), rayParams)
+		curGap = curHit and (rpPos.Y - curHit.Position.Y - feetOff) or math.huge
+		curGrounded = (curHit ~= nil) and (curGap <= 0.05)
+	end
 	-- Skip downward gravity integration while resting flush on the floor in humanMode
 	-- (prevents shoving HRP into the floor and triggering solver/camera vibration every tick).
-	-- Gated on groundGap <= 0.05 so entities floating in (0.05, 0.45] studs fall smoothly to rest.
-	-- RL clones (humanMode = false) retain exact colony_physics.hpp tick-for-tick behavior.
-	local restingGrounded = st.humanMode and st.isGrounded and (st.groundGap <= 0.05) and st.vel.Y <= 0 and not st.isGrappling and acc.Y <= 0
+	-- Gated on curGrounded (actual confirmed contact at rpPos, <= 0.05 studs) so entities floating
+	-- above the floor fall smoothly to rest. RL clones (humanMode = false) retain exact colony_physics.hpp parity.
+	local restingGrounded = st.humanMode and curGrounded and st.vel.Y <= 0 and not st.isGrappling and acc.Y <= 0
 	if st.gravityEnabled and not restingGrounded then
 		local gBase = st.gravity or P.DEFAULT_GRAVITY
 		local g = (st.vel.Y < 0) and (gBase * P.FALL_MULT) or gBase
@@ -493,40 +509,68 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 	if st.dashCdTimer > 0 then st.dashCdTimer = math.max(0, st.dashCdTimer - P.FIXED_DT) end
 
-	-- Ground check at post-step position (matches col::step_tick flipping isGrounded=false on jump tick!)
-	-- + deadbanded grounded support (only recover true deep penetration > 0.35 studs; never micro-snap!)
+	-- Ground check + resource refresh
 	local nextRpPos = rpPos + moveVel * (M2S * P.FIXED_DT)
-	local gHit = MotionController.updateGround(st, rootPart, rayParams, nextRpPos)
-	if not st.isGrounded and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
-		st.coyoteTimer = st.coyoteTime
-	end
-	if st.isGrounded and st.vel.Y <= 0 then
-		st.coyoteTimer = 0
-		st.jumpTimer = 0
-		st.remainingJumps = st.maxJumps
-		st.hasLeapt = false
-		if st.humanMode then
+	if st.humanMode then
+		local nextHit = (st.checkForGround and rayParams)
+			and workspace:Raycast(nextRpPos, Vector3.new(0, -(feetOff + 0.55), 0), rayParams)
+			or nil
+		local nextGap = nextHit and (nextRpPos.Y - nextHit.Position.Y - feetOff) or math.huge
+		-- A predicted hit is physically reachable only if its surface is at or below current feet (+ 0.05 tolerance).
+		-- Prevents a blocked capsule next to a higher ledge wall from clamping downward vy to 0.
+		local reachableNextHit = (nextHit ~= nil) and (nextHit.Position.Y <= (rpPos.Y - feetOff) + 0.05)
+
+		st.isGrounded = curGrounded
+		st.groundGap = curGap
+		st.groundNormal = Vector3.new(0, 1, 0)
+
+		if not st.isGrounded and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
+			st.coyoteTimer = st.coyoteTime
+		end
+		if curGrounded and st.vel.Y <= 0 then
+			st.coyoteTimer = 0
+			st.jumpTimer = 0
+			st.remainingJumps = st.maxJumps
+			st.hasLeapt = false
 			st.dashCharges = st.maxDashCharges
 			st.dashNeedsGround = false
-		end
-		if gHit and st.checkForGround then
-			local targetY = gHit.Position.Y + feetOff
-			-- Only humans use the wider anti-vibration deadband. RL clones keep
-			-- the original 0.05-stud contact correction used before this change.
-			local snapDeadband = st.humanMode and 0.35 or 0.05
-			if rpPos.Y < targetY - snapDeadband then
+			if st.vel.Y < 0 then
+				st.vel = Vector3.new(st.vel.X, 0, st.vel.Z)
+			end
+			if moveVel.Y < 0 then
+				moveVel = Vector3.new(moveVel.X, 0, moveVel.Z)
+			end
+			local targetY = curHit.Position.Y + feetOff
+			if rpPos.Y < targetY - 0.35 then
 				local _, ry, _ = rootPart.CFrame:ToOrientation()
 				rootPart.CFrame = CFrame.new(rpPos.X, targetY, rpPos.Z) * CFrame.Angles(0, ry, 0)
 				st.groundGap = 0
 			end
-			if not st.humanMode or st.groundGap <= 0.05 then
+		elseif st.checkForGround and moveVel.Y < 0 and reachableNextHit and nextGap < 0 then
+			local reachableTargetY = nextHit.Position.Y + feetOff
+			moveVel = Vector3.new(moveVel.X, (reachableTargetY - rpPos.Y) / (M2S * P.FIXED_DT), moveVel.Z)
+		end
+	else
+		-- RL clones (humanMode = false): exact original ebdd5d65 ground check & snap behavior
+		local gHit = MotionController.updateGround(st, rootPart, rayParams, nextRpPos)
+		if not st.isGrounded and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
+			st.coyoteTimer = st.coyoteTime
+		end
+		if st.isGrounded and st.vel.Y <= 0 then
+			st.coyoteTimer = 0
+			st.jumpTimer = 0
+			st.remainingJumps = st.maxJumps
+			st.hasLeapt = false
+			if gHit and st.checkForGround then
+				local targetY = gHit.Position.Y + feetOff
+				local snapDeadband = 0.05
+				if rpPos.Y < targetY - snapDeadband then
+					local _, ry, _ = rootPart.CFrame:ToOrientation()
+					rootPart.CFrame = CFrame.new(rpPos.X, targetY, rpPos.Z) * CFrame.Angles(0, ry, 0)
+					st.groundGap = 0
+				end
 				if st.vel.Y < 0 then
 					st.vel = Vector3.new(st.vel.X, 0, st.vel.Z)
-				end
-				-- Suppress downward solver pressure only for humans. RL clones
-				-- retain their pre-existing applied moveVel for parity.
-				if st.humanMode and moveVel.Y < 0 then
-					moveVel = Vector3.new(moveVel.X, 0, moveVel.Z)
 				end
 			end
 		end
