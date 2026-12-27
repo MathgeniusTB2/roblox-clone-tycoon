@@ -1132,14 +1132,17 @@ local function clearDashAndRefreshResources(st: any, refreshKit: boolean)
 		st.dashCdTimer = math.max(st.dashCdTimer, st.dashCd)
 	end
 	st.dashDurTimer = 0
+	st.humanDashVelocity = Vector3.zero
+	st.humanDashJumpArmed = true
+	st.humanSupportPoint = nil
+	st.humanSupportNormal = nil
+	st.humanSupportGap = nil
+	st.humanFollowVelocity = nil
 	st.checkForGround = true
 	st.gravityEnabled = true
 	if refreshKit then
 		st.dashCdTimer = 0
-		st.dashCharges = st.maxDashCharges or 1
-		st.dashNeedsGround = false
-		st.hasLeapt = false
-		st.remainingJumps = st.maxJumps
+		MotionController.refreshHumanResources(st)
 	end
 end
 
@@ -1156,7 +1159,7 @@ LaunchPlayerRE.OnClientEvent:Connect(function(destOrVel, flightTime)
 			clearDashAndRefreshResources(physState, true)
 			physState.isGrounded = false
 			physState.groundGap = math.huge
-			MotionController.updateGround(physState, hrp, rayParams, hrp.Position)
+			-- The next fixed tick confirms support at the new position.
 		end
 		MotionController.setAntiGravity(hrp, true)
 	elseif typeof(flightTime) == "number" and flightTime > 0 then
@@ -1416,7 +1419,9 @@ RunService.Heartbeat:Connect(function(dt)
 	-- Fixed 50 Hz stepping matching col::FIXED_DT (0.02s) identically to AI clones!
 	physState.gravity = (math.abs(workspace.Gravity - 196.2) > 0.1) and (P.DEFAULT_GRAVITY * (workspace.Gravity / 196.2)) or P.DEFAULT_GRAVITY
 	physAcc = math.min(physAcc + dt, 0.12)
+	local stepped = false
 	while physAcc >= P.FIXED_DT do
+		stepped = true
 		physAcc -= P.FIXED_DT
 		local jumpIn = jumpQueued or (not UserInputService:GetFocusedTextBox() and UserInputService:IsKeyDown(Enum.KeyCode.Space))
 		actBuf[1] = fwdIn
@@ -1428,7 +1433,10 @@ RunService.Heartbeat:Connect(function(dt)
 		actBuf[7] = leapQueued and 1 or -1
 		actBuf[8] = grappleHeld and 1 or -1
 		jumpQueued = false; dashQueued = false; leapQueued = false
-		MotionController.stepTick(physState, actBuf, hrp, rayParams, { skipYawPitch = true })
+		MotionController.stepTick(physState, actBuf, hrp, rayParams, { skipYawPitch = true, contactDt = dt })
+	end
+	if not stepped then
+		MotionController.refreshHumanGroundCommand(physState, hrp, rayParams, dt)
 	end
 
 	if physState.dashFires > lastDashCount then

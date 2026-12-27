@@ -148,6 +148,10 @@ function MotionController.newState(startPosStuds, goalPosStuds, opts)
 		maxDashCharges = optsTbl.maxDashCharges or 1,
 		dashCharges = optsTbl.maxDashCharges or 1,
 		dashNeedsGround = false,
+		humanDashVelocity = Vector3.zero,
+		humanDashJumpArmed = true,
+		humanSupportPoint = nil,
+		humanSupportNormal = nil,
 		leapVert = optsTbl.leapVert or 44.0,
 		leapHoriz = optsTbl.leapHoriz or 14.0,
 		grappleFires = 0,
@@ -202,12 +206,11 @@ function MotionController.updateGround(st, rootPart, rayParams, posStudsOpt)
 	-- Human mode uses the new gap for deadband control; preserve the original
 	-- RL comparison and operation order for trained clone observations.
 	if st.humanMode then
-		st.isGrounded = (hit ~= nil) and (st.groundGap <= 0.05)
-		st.groundNormal = (st.isGrounded and hit ~= nil and hit.Normal.Y > 0.35) and hit.Normal.Unit or Vector3.new(0, 1, 0)
+		st.isGrounded = (hit ~= nil) and (st.groundGap <= 0.45)
 	else
 		st.isGrounded = (hit ~= nil) and (orig.Y - hit.Position.Y <= st.feetOffsetStuds + 0.45)
-		st.groundNormal = Vector3.new(0, 1, 0)
 	end
+	st.groundNormal = Vector3.new(0, 1, 0)
 	return hit
 end
 
@@ -259,6 +262,144 @@ function MotionController.pushObs(st, rayParams)
 	st.oldVel = st.vel
 end
 
+-- A small actual-contact tolerance, not a predicted-position debounce. A Roblox
+-- collision that stopped the previous downward command can support a slightly
+-- larger solver skin gap without continuing to push into it.
+local HUMAN_CONTACT_EPS = 0.001
+local HUMAN_SOLVER_SKIN = 0.05
+local HUMAN_WALK_NORMAL_Y = 0.70
+local function horizontalDistance(a, b)
+	return Vector3.new(b.X - a.X, 0, b.Z - a.Z).Magnitude
+end
+
+local function sameWalkPlane(a, b)
+	return a.Normal:Dot(b.Normal) >= 0.9999
+		and math.abs((b.Position - a.Position):Dot(a.Normal)) <= HUMAN_CONTACT_EPS
+end
+
+local function planeHeight(hit, point)
+	local n = hit.Normal
+	return hit.Position.Y - (n.X * (point.X - hit.Position.X) + n.Z * (point.Z - hit.Position.Z)) / n.Y
+end
+
+-- Search only a bounded walkable height band from an observed local plane.
+local function walkSample(from, xz, rayParams)
+	local reach = horizontalDistance(from.Position, xz) * 1.1 + 0.055
+	local origin = Vector3.new(xz.X, from.Position.Y + reach, xz.Z)
+	local hit = workspace:Raycast(origin, Vector3.new(0, -2 * reach, 0), rayParams)
+	return hit and hit.Normal.Y >= HUMAN_WALK_NORMAL_Y and hit or nil
+end
+
+-- Different plane normals are not themselves a step. Locate the actual
+-- boundary by subdividing samples, then require the height lines intersect
+-- within that tiny segment (up to numerical tolerance). Parallel shifted
+-- planes and genuine discontinuities fail rather than being glued together.
+local function continuousWalkPair(a, b, rayParams, depth, observe)
+	if sameWalkPlane(a, b) then return true end
+	local distance = horizontalDistance(a.Position, b.Position)
+	if distance <= 0.004 then
+		local d0 = a.Position.Y - planeHeight(b, a.Position)
+		local d1 = planeHeight(a, b.Position) - b.Position.Y
+		return math.abs(d0) <= HUMAN_CONTACT_EPS or math.abs(d1) <= HUMAN_CONTACT_EPS or d0 * d1 < 0
+	end
+	if depth >= 8 then return false end
+	local mid = walkSample(a, a.Position:Lerp(b.Position, 0.5), rayParams)
+	if not mid then return false end
+	observe(mid)
+	return continuousWalkPair(a, mid, rayParams, depth + 1, observe)
+		and continuousWalkPair(mid, b, rayParams, depth + 1, observe)
+end
+
+local function continuousWalkPath(start, destination, rayParams, observedEnd)
+	if start.Normal.Y < HUMAN_WALK_NORMAL_Y then return nil end
+	local distance = horizontalDistance(start.Position, destination)
+	if distance > 12 then return nil end -- no speculative long travel
+	local samples = math.max(2, math.ceil(distance / 0.5))
+	local horizontal = Vector3.new(destination.X - start.Position.X, 0, destination.Z - start.Position.Z)
+	local direction = distance > 1e-6 and horizontal / distance or Vector3.zero
+	local minSlope = math.huge
+	local function observe(hit)
+		local n = hit.Normal
+		minSlope = math.min(minSlope, -(n.X * direction.X + n.Z * direction.Z) / n.Y)
+	end
+	observe(start)
+	local previous = start
+	for i = 1, samples do
+		local point = start.Position:Lerp(destination, i / samples)
+		local hit = i == samples and observedEnd or walkSample(previous, point, rayParams)
+		if not hit or hit.Normal.Y < HUMAN_WALK_NORMAL_Y or not continuousWalkPair(previous, hit, rayParams, 0, observe) then
+			return nil
+		end
+		observe(hit)
+		previous = hit
+	end
+	return previous, minSlope
+end
+
+function MotionController.refreshHumanResources(st)
+	st.coyoteTimer = 0
+	st.jumpTimer = 0
+	st.remainingJumps = st.maxJumps
+	st.hasLeapt = false
+	st.dashCharges = st.maxDashCharges
+	st.dashNeedsGround = false
+end
+
+local function cancelHumanDash(st)
+	st.dashDurTimer = 0
+	st.dashCdTimer = math.max(st.dashCdTimer, st.dashCd)
+	st.checkForGround = true
+	st.gravityEnabled = true
+	-- Match the ordinary dash exit momentum when deliberately chaining a jump.
+	st.vel = st.humanDashVelocity * 0.5
+	st.humanDashVelocity = Vector3.zero
+	st.humanDashJumpArmed = true
+end
+
+-- Recompute only the physical command on render frames without a fixed
+-- tick. No timers, resource accounting, or observed support state advance.
+local function groundFollowVelocity(st, rootPart, hit, rayParams, moveVel, contactDt)
+	if not hit or hit.Normal.Y < HUMAN_WALK_NORMAL_Y then return nil end
+	contactDt = math.clamp(contactDt, 0.001, 0.12)
+	local horizontal = Vector3.new(moveVel.X, 0, moveVel.Z)
+	local travel = horizontal * (M2S * contactDt)
+	if travel.Magnitude <= 1e-4 then return nil end
+	local endpoint, minSlope = continuousWalkPath(hit, hit.Position + travel, rayParams)
+	if not endpoint then return nil end
+	local normal = hit.Normal
+	local vy = sameWalkPlane(hit, endpoint)
+		and -(normal.X * horizontal.X + normal.Z * horizontal.Z) / normal.Y
+		or (endpoint.Position.Y - hit.Position.Y) / (M2S * contactDt)
+	-- During a facet transition the unilateral solver can push upward
+	-- but cannot pull a chord down. Bound by the sampled local tangents.
+	vy = math.min(vy, minSlope * horizontal.Magnitude)
+	local follow = Vector3.new(horizontal.X, vy, horizontal.Z)
+	if follow.Magnitude > P.VEL_LIMIT or workspace:Raycast(rootPart.Position, follow * (M2S * contactDt), rayParams) then return nil end
+	return follow
+end
+
+function MotionController.refreshHumanGroundCommand(st, rootPart, rayParams, dt)
+	if not st.humanMode or not st.isGrounded or not st.humanSupportPoint or not st.humanSupportNormal
+		or st.dashDurTimer > 0 or st.isGrappling or st.vel.Y > 0 or not rayParams then return end
+	local pos = rootPart.Position
+	local hit = workspace:Raycast(pos, Vector3.new(0, -(st.feetOffsetStuds + 0.55), 0), rayParams)
+	if not hit or hit.Normal.Y < HUMAN_WALK_NORMAL_Y then return end
+	local gap = pos.Y - hit.Position.Y - st.feetOffsetStuds
+	if gap > HUMAN_SOLVER_SKIN + HUMAN_CONTACT_EPS then return end
+	local prior = { Position = st.humanSupportPoint, Normal = st.humanSupportNormal }
+	if not sameWalkPlane(prior, hit) and not continuousWalkPath(prior, hit.Position, rayParams, hit) then return end
+	local live = rootPart.AssemblyLinearVelocity * S2M
+	local follow = groundFollowVelocity(st, rootPart, hit, rayParams, live, dt)
+	if follow then
+		st.humanFollowVelocity = follow
+		rootPart.AssemblyLinearVelocity = follow * M2S
+	elseif st.humanFollowVelocity then
+		-- Don't carry a previous slope command over a newly found edge.
+		st.humanFollowVelocity = nil
+		rootPart.AssemblyLinearVelocity = Vector3.new(live.X, 0, live.Z) * M2S
+	end
+end
+
 -- Exact single fixed physics tick (FIXED_DT = 0.02s) matching col::step_tick 1:1.
 -- opts.skipYawPitch = true for human players whose yaw/pitch come directly from Camera CFrame!
 function MotionController.stepTick(st, act, rootPart, rayParams, opts)
@@ -275,25 +416,44 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	-- Sync capsule center position (feet + 0.9m) from live Roblox rootPart
 	local rpPos = rootPart.Position
 	st.pos = Vector3.new(rpPos.X, rpPos.Y - feetOff, rpPos.Z) * S2M + Vector3.new(0, -P.BASE_OFFSET_Y, 0)
-	-- In humanMode, raycast actual current ground at rpPos BEFORE the liveVelM.Y clamp,
-	-- Step 1 (friction/turnaround), Step 4 (air-dash charge spend), Step 7 (gravity suppression),
-	-- and Step 9 (resource refresh) so grounding never lags by 1 tick or clamps downward velocity
-	-- / lets an airborne player dash for free on stale isGrounded.
-	local curHit, curGap, curGrounded = nil, math.huge, false
-	if st.humanMode and st.checkForGround and rayParams then
-		curHit = workspace:Raycast(rpPos, Vector3.new(0, -(feetOff + 0.55), 0), rayParams)
-		curGap = curHit and (rpPos.Y - curHit.Position.Y - feetOff) or math.huge
-		curGrounded = (curHit ~= nil) and (curGap <= 0.05)
-		st.groundNormal = (curGrounded and curHit ~= nil and curHit.Normal.Y > 0.35) and curHit.Normal.Unit or Vector3.new(0, 1, 0)
-	elseif st.humanMode then
-		st.groundNormal = Vector3.new(0, 1, 0)
-	end
-	local grounded = st.humanMode and curGrounded or st.isGrounded
-
 	-- Keep st.vel authoritative across ticks; only sync horizontal velocity down from liveVelM
 	-- when a real wall collision blocks motion (never let 1-tick velocity lag eat Leap/Dash bursts!).
 	local liveVelM = rootPart.AssemblyLinearVelocity * S2M
-	if grounded and liveVelM.Y > -0.5 and st.vel.Y < 0 then
+	local humanGroundHit = nil
+	local hadHumanGround = st.humanMode and st.isGrounded and st.humanSupportPoint ~= nil
+	if st.humanMode and rayParams then
+		-- The engine's current capsule position, not our predicted endpoint, owns
+		-- support and resource refresh. This is safe even for multiple fixed ticks
+		-- in one Heartbeat before Roblox has advanced the assembly.
+		humanGroundHit = MotionController.updateGround(st, rootPart, rayParams, rpPos)
+		-- Retain solver skin only on the previously confirmed support plane.
+		-- On a slope both hit Y and live Y velocity change during ordinary
+		-- grounded travel. Compare signed plane distance and normal velocity,
+		-- not height or vertical speed. Distinct lower ledges still re-acquire.
+		local normal = humanGroundHit and humanGroundHit.Normal
+		local sameSupport = normal ~= nil and st.humanSupportPoint ~= nil and st.humanSupportNormal ~= nil
+			and normal:Dot(st.humanSupportNormal) >= 0.9999
+			and math.abs((humanGroundHit.Position - st.humanSupportPoint):Dot(st.humanSupportNormal)) <= 0.001
+		local retainedSupport = false
+		if hadHumanGround and normal and st.humanSupportNormal and st.humanSupportGap ~= nil
+			and math.abs(st.groundGap - st.humanSupportGap) <= 2 * HUMAN_CONTACT_EPS then
+			local prior = { Position = st.humanSupportPoint, Normal = st.humanSupportNormal }
+			local continuous = sameSupport or continuousWalkPath(prior, humanGroundHit.Position, rayParams, humanGroundHit) ~= nil
+			-- Secant motion through a real facet boundary need not be tangent
+			-- to the final normal. Accept only actual unchanged contact skin
+			-- along the observed continuous path and solver/command evidence.
+			retainedSupport = continuous and (math.abs(liveVelM:Dot(normal)) < 0.01
+				or (st.humanFollowVelocity ~= nil and math.abs((liveVelM - st.humanFollowVelocity):Dot(normal)) < 0.02))
+		end
+		local solverSupported = normal ~= nil and st.groundGap <= HUMAN_SOLVER_SKIN + HUMAN_CONTACT_EPS
+			and (retainedSupport or (math.abs(liveVelM:Dot(normal)) < 0.01 and (st.vel.Y < -1e-4 or sameSupport)))
+		st.isGrounded = humanGroundHit ~= nil and st.checkForGround and st.vel.Y <= 0
+			and (st.groundGap <= HUMAN_CONTACT_EPS or solverSupported)
+		if st.isGrounded then
+			MotionController.refreshHumanResources(st)
+		end
+	end
+	if st.isGrounded and liveVelM.Y > -0.5 and st.vel.Y < 0 then
 		st.vel = Vector3.new(st.vel.X, 0, st.vel.Z)
 	end
 	if rayParams and st.dashDurTimer <= 0 and not st.isGrappling then
@@ -310,6 +470,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 
 	local acc = Vector3.zero
+	local grounded = st.isGrounded
 
 	-- 1. Move (exact MOVE_ACCEL + MOVE_TURNAROUND + MOVE_FRICTION!)
 	local inMag = math.sqrt(fwdIn * fwdIn + strIn * strIn)
@@ -320,17 +481,9 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	local trRight = MotionController.rightFromYaw(st.yawDeg)
 	local gn = st.groundNormal
 	local mvFwd = trRight:Cross(gn)
-	local mvStr
-	if st.humanMode then
-		if mvFwd.Magnitude > 1e-5 then mvFwd = mvFwd.Unit end
-		-- Derive human strafe from normalized mvFwd × gn so mvFwd and mvStr are
-		-- strictly orthonormal on tilted slopes while matching worldRightFromYaw on flat ground.
-		mvStr = mvFwd:Cross(gn)
-		if mvStr.Magnitude > 1e-5 then mvStr = mvStr.Unit end
-	else
-		-- RL clones (humanMode = false) retain exact colony_physics.hpp (-trFwd × gn) parity.
-		mvStr = (-trFwd):Cross(gn)
-	end
+	-- Human players use true Roblox right-handed strafe (trFwd × gn = worldRightFromYaw).
+	-- RL clones (humanMode = false) retain exact colony_physics.hpp (-trFwd × gn) parity.
+	local mvStr = st.humanMode and trFwd:Cross(gn) or (-trFwd):Cross(gn)
 	local curFwd = mvFwd:Dot(st.vel)
 	local curStr = mvStr:Dot(st.vel)
 	local moveAccel = P.MOVE_ACCEL * (st.speedMult or 1.0)
@@ -367,17 +520,21 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		end
 	end
 
+	-- A simultaneous E takes priority over Q, and Q over Jump. A later valid
+	-- Jump explicitly exits a human dash (full cooldown + gravity); it cannot
+	-- add a vertical zero-g boost to an active Q or waste a jump on dash start.
+	local humanLeapStarting = st.humanMode and leapIn and not st.hasLeapt
+	local canUseDash = st.dashDurTimer <= 0 and st.dashCdTimer <= 0 and (not st.humanMode or st.dashCharges > 0)
+		and not humanLeapStarting
+	local humanDashStarting = st.humanMode and dashIn and canUseDash
+	if st.humanMode and st.dashDurTimer > 0 and not jumpIn then
+		st.humanDashJumpArmed = true
+	end
+	local heldJumpDuringDash = st.humanMode and st.dashDurTimer > 0 and not st.humanDashJumpArmed
 	-- 3. Jump (exact JUMP_VEL + coyote time + double-jump!)
-	local jumpedThisTick = false
-	local dashCdJustStarted = false
-	if jumpIn and st.remainingJumps > 0 and st.jumpTimer <= 0 then
-		jumpedThisTick = true
+	if jumpIn and st.remainingJumps > 0 and st.jumpTimer <= 0 and not humanDashStarting and not humanLeapStarting and not heldJumpDuringDash then
 		if st.humanMode and st.dashDurTimer > 0 then
-			st.dashCdTimer = math.max(st.dashCdTimer, st.dashCd)
-			st.dashDurTimer = 0
-			st.checkForGround = true
-			st.gravityEnabled = true
-			dashCdJustStarted = true
+			cancelHumanDash(st)
 		end
 		st.jumpTimer = 0.40
 		st.remainingJumps -= 1
@@ -388,18 +545,27 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 
 	-- 4. Dash (humanMode: flat precision horizontal gap-crosser + air charge; RL clone: exact colony_physics.hpp parity)
-	-- Same-tick precedence in humanMode: Jump > Leap > Dash so simultaneous Q+E never spends both resources.
-	local willLeapThisTick = st.humanMode and leapIn and not st.hasLeapt and not jumpedThisTick
-	local canUseDash = st.dashDurTimer <= 0 and st.dashCdTimer <= 0 and (not st.humanMode or (st.dashCharges > 0 and not jumpedThisTick and not willLeapThisTick))
 	if dashIn and canUseDash then
-		st.checkForGround = false
+		-- Human Q disables gravity, not the actual support sensor. A flat
+		-- dash can remain on a floor or genuinely leave a bridge. RL keeps
+		-- the original dash grounding behavior.
+		st.checkForGround = st.humanMode
 		st.gravityEnabled = false
 		local ddir = st.humanMode
 			and MotionController.forwardFromYaw(st.yawDeg)
 			or MotionController.forwardFromPitchYaw(st.pitchDeg, st.yawDeg)
 		if st.humanMode then
-			-- Zero all vertical velocity (both rising and falling) for a crisp flat horizontal torpedo gap-crosser
-			st.vel = Vector3.new(st.vel.X, 0, st.vel.Z)
+			-- Q replaces momentum, locks its horizontal heading at launch, and
+			-- detaches any old spring. A new R latch may chain out on a later tick.
+			local bonus = st.dashCancel and st.isGrappling and 1.15 or 1.0
+			st.isGrappling = false
+			st.canUngrapple = false
+			if grappleIn then st.canGrapple = false end
+			st.humanDashVelocity = ddir * (st.dashSpeed * bonus)
+			-- A held Space on launch is not a fresh cancel, including another
+			-- fixed substep in the same physical frame. Release then press.
+			st.humanDashJumpArmed = not jumpIn
+			st.vel = st.humanDashVelocity
 			if not grounded then
 				st.dashCharges = math.max(0, st.dashCharges - 1)
 				if st.dashCharges <= 0 then
@@ -407,26 +573,27 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 				end
 			end
 		end
-		if st.dashCancel and st.isGrappling then
-			st.isGrappling = false
-			st.vel += ddir * (st.dashSpeed * 1.15)
-		else
-			st.vel += ddir * st.dashSpeed
+		-- RL policy path retains the original additive pitched dash exactly.
+		if not st.humanMode then
+			if st.dashCancel and st.isGrappling then
+				st.isGrappling = false
+				st.vel += ddir * (st.dashSpeed * 1.15)
+			else
+				st.vel += ddir * st.dashSpeed
+			end
 		end
 		st.dashDurTimer = st.dashDur
 		st.dashFires += 1
 	end
 
 	-- 5. Leap (humanMode: committed vertical ledge-vaulter parabola; RL clone: exact colony_physics.hpp parity)
-	if leapIn and not st.hasLeapt and not (st.humanMode and jumpedThisTick) then
+	if leapIn and not st.hasLeapt then
 		st.hasLeapt = true
 		if st.humanMode then
 			-- Ensure gravity stays active for a natural vertical parabola (not zero-g)
 			-- If canceling an active Dash, start full cooldown so players cannot bypass Dash CD
 			if st.dashDurTimer > 0 then
-				st.dashCdTimer = math.max(st.dashCdTimer, st.dashCd)
-				st.dashDurTimer = 0
-				dashCdJustStarted = true
+				cancelHumanDash(st)
 			end
 			st.checkForGround = true
 			st.gravityEnabled = true
@@ -451,7 +618,9 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 
 	-- 6. Grapple (exact edge-triggered raycast spring pull; humanMode always grants full chain reset on latch)
-	if not grappleIn and st.isGrappling then
+	if humanDashStarting then
+		-- Q is authoritative for its launch tick; no simultaneous R relatch.
+	elseif not grappleIn and st.isGrappling then
 		st.canUngrapple = true
 	elseif not grappleIn and not st.isGrappling then
 		st.canGrapple = true
@@ -472,13 +641,14 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 					st.hasLeapt = false
 					st.remainingJumps = st.maxJumps
 					if st.humanMode then
-						st.coyoteTimer = 0
-						st.jumpTimer = 0
+						-- A real latch grants a fresh chain, not residual
+						-- cooldown or coyote debt from a previous surface.
+						MotionController.refreshHumanResources(st)
 						st.dashDurTimer = 0
+						st.humanDashVelocity = Vector3.zero
+						st.humanDashJumpArmed = true
 						st.checkForGround = true
 						st.gravityEnabled = true
-						st.dashCharges = st.maxDashCharges
-						st.dashNeedsGround = false
 						st.dashCdTimer = 0
 					end
 				end
@@ -486,20 +656,26 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		end
 	end
 
-	-- 7. Gravity, Drag, Grapple pull (reuses curHit, curGap, curGrounded sampled before Step 1)
-	local restingGrounded = st.humanMode and curGrounded and st.vel.Y <= 0 and not st.isGrappling and acc.Y <= 0
-	if st.gravityEnabled and not restingGrounded then
-		local gBase = st.gravity or P.DEFAULT_GRAVITY
-		local g = (st.vel.Y < 0) and (gBase * P.FALL_MULT) or gBase
-		acc += Vector3.new(0, g, 0)
+	-- 7/8. Human dash heading and speed profile are independent of prior
+	-- momentum, steering, camera changes and spring force. Keep the existing
+	-- drag decay (same stationary dash range); leave the RL integration exact.
+	local humanDashActiveThisTick = st.humanMode and st.dashDurTimer > 0
+	if humanDashActiveThisTick then
+		st.humanDashVelocity *= math.max(0, 1 - P.MOVE_DRAG * P.FIXED_DT)
+		st.vel = st.humanDashVelocity
+	else
+		local restingGrounded = st.humanMode and st.isGrounded and st.vel.Y <= 0 and not st.isGrappling and acc.Y <= 0
+		if st.gravityEnabled and not restingGrounded then
+			local gBase = st.gravity or P.DEFAULT_GRAVITY
+			local g = (st.vel.Y < 0) and (gBase * P.FALL_MULT) or gBase
+			acc += Vector3.new(0, g, 0)
+		end
+		acc += st.vel * (-P.MOVE_DRAG)
+		if st.isGrappling then
+			acc += (st.grappleAnchor - st.pos) * st.grappleAccel
+		end
+		st.vel += acc * P.FIXED_DT
 	end
-	acc += st.vel * (-P.MOVE_DRAG)
-	if st.isGrappling then
-		acc += (st.grappleAnchor - st.pos) * st.grappleAccel
-	end
-
-	-- 8. Integrate velocity & capture pre-dash-end step velocity (matches col::step_tick moving pos before halving vel!)
-	st.vel += acc * P.FIXED_DT
 	local vMag = st.vel.Magnitude
 	if vMag > P.VEL_LIMIT then
 		st.vel = st.vel * (P.VEL_LIMIT / vMag)
@@ -517,60 +693,79 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	end
 	if st.dashDurTimer > 0 then
 		st.dashDurTimer -= P.FIXED_DT
-		if st.dashDurTimer <= 0 then
+		if st.dashDurTimer <= 0 or (st.humanMode and st.dashDurTimer < 1e-6) then
 			st.dashDurTimer = 0
+			if st.humanMode then
+				st.humanDashVelocity = Vector3.zero
+				st.humanDashJumpArmed = true
+			end
 			st.checkForGround = true
 			st.gravityEnabled = true
 			st.vel = st.vel * 0.5
 			st.dashCdTimer = st.dashCd
-			dashCdJustStarted = true
 		end
 	end
-	if st.dashCdTimer > 0 and not dashCdJustStarted then st.dashCdTimer = math.max(0, st.dashCdTimer - P.FIXED_DT) end
+	if st.dashCdTimer > 0 then st.dashCdTimer = math.max(0, st.dashCdTimer - P.FIXED_DT) end
 
-	-- Ground check + resource refresh
 	local nextRpPos = rpPos + moveVel * (M2S * P.FIXED_DT)
 	if st.humanMode then
-		local nextHit = (st.checkForGround and rayParams)
-			and workspace:Raycast(nextRpPos, Vector3.new(0, -(feetOff + 0.55), 0), rayParams)
-			or nil
-		local nextGap = nextHit and (nextRpPos.Y - nextHit.Position.Y - feetOff) or math.huge
-		-- A predicted hit is physically reachable only if its surface is at or below current feet (+ 0.05 tolerance).
-		-- Prevents a blocked capsule next to a higher ledge wall from clamping downward vy to 0.
-		local reachableNextHit = (nextHit ~= nil) and (nextHit.Position.Y <= (rpPos.Y - feetOff) + 0.05)
-
-		local wasGroundedBefore = st.isGrounded
-		st.isGrounded = curGrounded
-		st.groundGap = curGap
-
-		if wasGroundedBefore and not st.isGrounded and not st.isGrappling and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
-			st.coyoteTimer = st.coyoteTime
+		-- Never refresh on a projected contact. Cap this frame's descent to the
+		-- actual remaining gap, not zero at a still-floating predicted endpoint.
+		-- Measure descent below the actual footprint. A projected horizontal
+		-- endpoint can be across an impassable wall or on a raised ledge:
+		-- capping against that surface can suspend the actor above the real floor.
+		-- Roblox resolves horizontal travel and new-footprint collisions itself.
+		if st.checkForGround and rayParams and moveVel.Y <= 0 and not st.isGrappling then
+			-- Multiple fixed ticks can occur in one rendered/physics frame. Use
+			-- the caller's bounded frame horizon for this contact command only;
+			-- all gameplay timers and RL math still use FIXED_DT.
+			local contactDt = math.clamp((opts and opts.contactDt) or P.FIXED_DT, P.FIXED_DT, 0.12)
+			local down = math.max(0, -moveVel.Y * M2S * contactDt)
+			local hit = workspace:Raycast(rpPos, Vector3.new(0, -(feetOff + 0.55 + down), 0), rayParams)
+			if hit then
+				local gap = rpPos.Y - hit.Position.Y - feetOff
+				local contactVel = -math.max(0, gap) / (M2S * contactDt)
+				if moveVel.Y < contactVel then
+					moveVel = Vector3.new(moveVel.X, contactVel, moveVel.Z)
+					st.vel = Vector3.new(st.vel.X, math.max(st.vel.Y, contactVel), st.vel.Z)
+				end
+			end
 		end
-		if curGrounded and st.vel.Y <= 0 then
-			st.coyoteTimer = 0
-			st.jumpTimer = 0
-			st.remainingJumps = st.maxJumps
-			st.hasLeapt = false
-			st.dashCharges = st.maxDashCharges
-			st.dashNeedsGround = false
-			if st.vel.Y < 0 then
-				st.vel = Vector3.new(st.vel.X, 0, st.vel.Z)
-			end
-			if moveVel.Y < 0 then
-				moveVel = Vector3.new(moveVel.X, 0, moveVel.Z)
-			end
-			local targetY = curHit.Position.Y + feetOff
-			if rpPos.Y < targetY - 0.35 then
+		st.isGrounded = st.isGrounded and st.checkForGround and moveVel.Y <= 0 and not st.isGrappling
+		st.humanSupportPoint = st.isGrounded and humanGroundHit and humanGroundHit.Position or nil
+		st.humanSupportNormal = st.isGrounded and humanGroundHit and humanGroundHit.Normal or nil
+		st.humanSupportGap = st.isGrounded and st.groundGap or nil
+		st.humanFollowVelocity = nil
+		if st.isGrounded then
+			-- Only exceptional deep penetration at the *current* footprint snaps.
+			-- Small solver skin offsets never cause cyclic CFrame corrections.
+			if humanGroundHit and st.groundGap < -0.35 then
 				local _, ry, _ = rootPart.CFrame:ToOrientation()
-				rootPart.CFrame = CFrame.new(rpPos.X, targetY, rpPos.Z) * CFrame.Angles(0, ry, 0)
+				rootPart.CFrame = CFrame.new(rpPos.X, humanGroundHit.Position.Y + feetOff, rpPos.Z) * CFrame.Angles(0, ry, 0)
 				st.groundGap = 0
 			end
-		elseif st.checkForGround and moveVel.Y < 0 and reachableNextHit and nextGap < 0 then
-			local reachableTargetY = nextHit.Position.Y + feetOff
-			moveVel = Vector3.new(moveVel.X, (reachableTargetY - rpPos.Y) / (M2S * P.FIXED_DT), moveVel.Z)
+			if moveVel.Y < 0 then moveVel = Vector3.new(moveVel.X, 0, moveVel.Z) end
+			if st.vel.Y < 0 then st.vel = Vector3.new(st.vel.X, 0, st.vel.Z) end
+			MotionController.refreshHumanResources(st)
+			-- The solver does not pull a PlatformStand anti-gravity actor down
+			-- a ramp. Follow only bounded, actually sampled continuous ground,
+			-- including connected wedges/flat seams. The endpoint supplies a
+			-- secant command, never projected grounding, refresh, or snapping.
+			if rayParams and not humanDashActiveThisTick then
+				local follow = groundFollowVelocity(st, rootPart, humanGroundHit, rayParams, moveVel, (opts and opts.contactDt) or P.FIXED_DT)
+				if follow then
+					moveVel = follow
+					st.humanFollowVelocity = follow
+				end
+			end
+		elseif (hadHumanGround or grounded) and not st.isGrappling
+			and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
+			-- Coyote grace belongs to departure from actual support, not
+			-- every airborne full jump count (e.g. a grapple chain refill).
+			st.coyoteTimer = st.coyoteTime
 		end
 	else
-		-- RL clones (humanMode = false): exact original ebdd5d65 ground check & snap behavior
+		-- RL post-step contact and applied velocity remain the original policy math.
 		local gHit = MotionController.updateGround(st, rootPart, rayParams, nextRpPos)
 		if not st.isGrounded and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
 			st.coyoteTimer = st.coyoteTime
@@ -582,8 +777,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 			st.hasLeapt = false
 			if gHit and st.checkForGround then
 				local targetY = gHit.Position.Y + feetOff
-				local snapDeadband = 0.05
-				if rpPos.Y < targetY - snapDeadband then
+				if rpPos.Y < targetY - 0.05 then
 					local _, ry, _ = rootPart.CFrame:ToOrientation()
 					rootPart.CFrame = CFrame.new(rpPos.X, targetY, rpPos.Z) * CFrame.Angles(0, ry, 0)
 					st.groundGap = 0
