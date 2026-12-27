@@ -320,12 +320,16 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	local trRight = MotionController.rightFromYaw(st.yawDeg)
 	local gn = st.groundNormal
 	local mvFwd = trRight:Cross(gn)
-	-- Human players use true Roblox right-handed strafe (trFwd × gn = worldRightFromYaw).
-	-- RL clones (humanMode = false) retain exact colony_physics.hpp (-trFwd × gn) parity.
-	local mvStr = st.humanMode and trFwd:Cross(gn) or (-trFwd):Cross(gn)
+	local mvStr
 	if st.humanMode then
 		if mvFwd.Magnitude > 1e-5 then mvFwd = mvFwd.Unit end
+		-- Derive human strafe from normalized mvFwd × gn so mvFwd and mvStr are
+		-- strictly orthonormal on tilted slopes while matching worldRightFromYaw on flat ground.
+		mvStr = mvFwd:Cross(gn)
 		if mvStr.Magnitude > 1e-5 then mvStr = mvStr.Unit end
+	else
+		-- RL clones (humanMode = false) retain exact colony_physics.hpp (-trFwd × gn) parity.
+		mvStr = (-trFwd):Cross(gn)
 	end
 	local curFwd = mvFwd:Dot(st.vel)
 	local curStr = mvStr:Dot(st.vel)
@@ -535,10 +539,11 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		-- Prevents a blocked capsule next to a higher ledge wall from clamping downward vy to 0.
 		local reachableNextHit = (nextHit ~= nil) and (nextHit.Position.Y <= (rpPos.Y - feetOff) + 0.05)
 
+		local wasGroundedBefore = st.isGrounded
 		st.isGrounded = curGrounded
 		st.groundGap = curGap
 
-		if not st.isGrounded and not st.isGrappling and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
+		if wasGroundedBefore and not st.isGrounded and not st.isGrappling and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
 			st.coyoteTimer = st.coyoteTime
 		end
 		if curGrounded and st.vel.Y <= 0 then
