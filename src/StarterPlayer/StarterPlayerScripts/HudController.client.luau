@@ -296,7 +296,7 @@ infoLbl.Position = UDim2.new(0, 20, 1, -20); infoLbl.Size = UDim2.new(0, 0, 0, 3
 infoLbl.AutomaticSize = Enum.AutomaticSize.X
 infoLbl.Font = Enum.Font.GothamBold; infoLbl.TextSize = 14
 infoLbl.TextColor3 = CREAM
-infoLbl.Text = "Step on FREE yellow pad  ·  0/38 rooms"
+infoLbl.Text = "Clear rooms, earn movement gear"
 styleBox(infoLbl, BRASS, 18, 6, 0.05)
 
 local kitLbl = Instance.new("TextLabel", gui)
@@ -521,7 +521,7 @@ StateSyncRE.OnClientEvent:Connect(function(st)
 	end
 	infoLbl.Text = hasClones
 		and string.format("Clones (%s): %d/%d  ·  You: %d/%d  ·  All: %d/%d%s", st.chamberTier or "Runner", st.army or 0, st.chamberMax or 0, pClr, totalB, st.discovered or 0, totalB, goalStr)
-		or string.format("Step on FREE yellow pad  ·  You: %d/%d%s", pClr, totalB, goalStr)
+		or string.format("%s  ·  You: %d/%d%s", st.hasStarterGear and "Unlock Clone Chamber at Hub" or "Clear rooms, buy movement gear", pClr, totalB, goalStr)
 
 	local mParts = {}
 	local mt = st.masteredTiers or {}

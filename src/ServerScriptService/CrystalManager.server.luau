@@ -501,6 +501,16 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 	return true
 end
 
+-- Starter beacon belongs to the chamber purchase pad, not the world.
+local function setStarterBeaconVisible(pad, visible)
+	local sb = pad:FindFirstChild("StarterBeacon")
+	if sb then
+		for _, g in ipairs(sb:GetChildren()) do
+			if g:IsA("BasePart") then g.Transparency = visible and 0.18 or 1 end
+		end
+	end
+end
+
 local function refreshPadVisibility(st)
 	if not st.baseFolder then return end
 	local pads = st.baseFolder:FindFirstChild("Pads")
@@ -516,6 +526,7 @@ local function refreshPadVisibility(st)
 				local tr = pad:FindFirstChild("PadTrim"); if tr then tr.Transparency = shouldShow and 0.05 or 1 end
 				local gui = pad:FindFirstChild("LabelGui"); if gui then gui.Enabled = shouldShow end
 			end
+			setStarterBeaconVisible(pad, shouldShow)
 		end
 	end
 end
@@ -613,8 +624,7 @@ local function resetBaseVisuals(baseFolder, ownerSt)
 			local top = pad:FindFirstChild("BtnTop"); if top then top.Transparency = isRoot and 0 or 1 end
 			local tr = pad:FindFirstChild("PadTrim"); if tr then tr.Transparency = isRoot and 0.05 or 1 end
 			local gui = pad:FindFirstChild("LabelGui"); if gui then gui.Enabled = isRoot end
-			local sb = pad:FindFirstChild("StarterBeacon")
-			if sb then for _, g in ipairs(sb:GetChildren()) do if g:IsA("BasePart") then g.Transparency = isRoot and 0.15 or 1 end end end
+			setStarterBeaconVisible(pad, isRoot)
 		end
 	end
 	local core = baseFolder:FindFirstChild("CloneChamberCore")
@@ -750,8 +760,7 @@ local function tryBuyPad(st, padId, freeGrant)
 		local topBtn = pad:FindFirstChild("BtnTop"); if topBtn then topBtn.Transparency = 1 end
 		local tr = pad:FindFirstChild("PadTrim"); if tr then tr.Transparency = 1 end
 		local bg = pad:FindFirstChild("LabelGui"); if bg then bg.Enabled = false end
-		local sb = pad:FindFirstChild("StarterBeacon")
-		if sb then for _, g in ipairs(sb:GetChildren()) do if g:IsA("BasePart") then g.Transparency = 1 end end end
+		setStarterBeaconVisible(pad, false)
 		spawnBuiltProp(st, pad, def)
 	end
 	applyPadEffect(st, def)
@@ -1274,6 +1283,7 @@ local function pushStateSync(st)
 		relicGemAdd = st.relicGemAdd or 0,
 		gemFrac = st.gemFrac or 0,
 		hasDash = st.hasDash, hasLeap = st.hasLeap, hasGrapple = st.hasGrapple,
+		hasStarterGear = st.ownedPads.self_dash == true or st.ownedPads.self_speed == true,
 		tetherBoost = st.tetherBoost, dashCdMult = st.dashCdMult, impulseMult = st.impulseMult,
 		speedMult = (st.walkSpeedMult or 1.0) * (st.relicSpeedMult or 1.0) * stormSpd * modSpd,
 		clearedVersion = st.clearedVersion or 0,

@@ -358,6 +358,9 @@ local function makeRopeBeam(parent, pA, offA, pB, offB)
 end
 
 local REQ_ANY_HINTS = {
+	chamber_unlock = "via Dash or Strider Boots",
+	vault_tube_1 = "via Dash or Strider Boots",
+	vault_scout = "via Dash or Strider Boots",
 	launcher_t2 = "via Dash or Dasher",
 	launcher_t3 = "via Leap or Leaper",
 	launcher_t4 = "via Grapple or Grappler",
@@ -957,7 +960,7 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 				{ Vector3.new(0.44, 0.24, 8.16), CFrame.new( 4.3, 0.14, 0) },
 				{ Vector3.new(0.44, 0.24, 8.16), CFrame.new(-4.3, 0.14, 0) },
 			}) do
-				makeNoShadowPart(sbFolder, "GlowEdge", bs[1], baseCF * CFrame.new(d.pos) * bs[2], Color3.fromRGB(255, 222, 92), Enum.Material.Neon, 0.18)
+				makeNoShadowPart(sbFolder, "GlowEdge", bs[1], baseCF * CFrame.new(d.pos) * bs[2], Color3.fromRGB(255, 222, 92), Enum.Material.Neon, isRoot and 0.18 or 1)
 			end
 		end
 
