@@ -203,7 +203,7 @@ function MotionController.updateGround(st, rootPart, rayParams, posStudsOpt)
 	-- RL comparison and operation order for trained clone observations.
 	if st.humanMode then
 		st.isGrounded = (hit ~= nil) and (st.groundGap <= 0.05)
-		st.groundNormal = (hit ~= nil and hit.Normal.Y > 0.35) and hit.Normal.Unit or Vector3.new(0, 1, 0)
+		st.groundNormal = (st.isGrounded and hit ~= nil and hit.Normal.Y > 0.35) and hit.Normal.Unit or Vector3.new(0, 1, 0)
 	else
 		st.isGrounded = (hit ~= nil) and (orig.Y - hit.Position.Y <= st.feetOffsetStuds + 0.45)
 		st.groundNormal = Vector3.new(0, 1, 0)
@@ -284,7 +284,7 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 		curHit = workspace:Raycast(rpPos, Vector3.new(0, -(feetOff + 0.55), 0), rayParams)
 		curGap = curHit and (rpPos.Y - curHit.Position.Y - feetOff) or math.huge
 		curGrounded = (curHit ~= nil) and (curGap <= 0.05)
-		st.groundNormal = (curHit ~= nil and curHit.Normal.Y > 0.35) and curHit.Normal.Unit or Vector3.new(0, 1, 0)
+		st.groundNormal = (curGrounded and curHit ~= nil and curHit.Normal.Y > 0.35) and curHit.Normal.Unit or Vector3.new(0, 1, 0)
 	elseif st.humanMode then
 		st.groundNormal = Vector3.new(0, 1, 0)
 	end
@@ -323,6 +323,10 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 	-- Human players use true Roblox right-handed strafe (trFwd × gn = worldRightFromYaw).
 	-- RL clones (humanMode = false) retain exact colony_physics.hpp (-trFwd × gn) parity.
 	local mvStr = st.humanMode and trFwd:Cross(gn) or (-trFwd):Cross(gn)
+	if st.humanMode then
+		if mvFwd.Magnitude > 1e-5 then mvFwd = mvFwd.Unit end
+		if mvStr.Magnitude > 1e-5 then mvStr = mvStr.Unit end
+	end
 	local curFwd = mvFwd:Dot(st.vel)
 	local curStr = mvStr:Dot(st.vel)
 	local moveAccel = P.MOVE_ACCEL * (st.speedMult or 1.0)
@@ -464,6 +468,8 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 					st.hasLeapt = false
 					st.remainingJumps = st.maxJumps
 					if st.humanMode then
+						st.coyoteTimer = 0
+						st.jumpTimer = 0
 						st.dashDurTimer = 0
 						st.checkForGround = true
 						st.gravityEnabled = true
@@ -531,9 +537,8 @@ function MotionController.stepTick(st, act, rootPart, rayParams, opts)
 
 		st.isGrounded = curGrounded
 		st.groundGap = curGap
-		st.groundNormal = (curHit ~= nil and curHit.Normal.Y > 0.35) and curHit.Normal.Unit or Vector3.new(0, 1, 0)
 
-		if not st.isGrounded and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
+		if not st.isGrounded and not st.isGrappling and st.remainingJumps == st.maxJumps and st.coyoteTimer <= 0 then
 			st.coyoteTimer = st.coyoteTime
 		end
 		if curGrounded and st.vel.Y <= 0 then
