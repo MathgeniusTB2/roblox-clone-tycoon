@@ -182,6 +182,16 @@ _G.TryPhoenixSave = function(plr)
 	return true
 end
 
+local warnedEconomyKeys: { [string]: boolean } = {}
+
+local function warnEconomyFallback(key: string, value: any, defaultValue: any)
+	if warnedEconomyKeys[key] then
+		return
+	end
+	warnedEconomyKeys[key] = true
+	warn(string.format("[CrystalManager] Invalid GameConfig.ECONOMY.%s = %s; falling back to %s", key, tostring(value), tostring(defaultValue)))
+end
+
 local function nonnegativeFinite(value: any): boolean
 	return type(value) == "number" and value == value and value >= 0 and value < math.huge
 end
@@ -192,6 +202,9 @@ local function economyBool(key: string, defaultValue: boolean): boolean
 	if type(value) == "boolean" then
 		return value
 	end
+	if value ~= nil then
+		warnEconomyFallback(key, value, defaultValue)
+	end
 	return defaultValue
 end
 
@@ -199,9 +212,13 @@ local function economyNonnegNumber(key: string, defaultValue: number, maxValue: 
 	local econ = GameConfig.ECONOMY :: any
 	local value = econ and econ[key]
 	if not nonnegativeFinite(value) then
+		if value ~= nil then
+			warnEconomyFallback(key, value, defaultValue)
+		end
 		return defaultValue
 	end
 	if maxValue ~= nil and value > maxValue then
+		warnEconomyFallback(key, value, defaultValue)
 		return defaultValue
 	end
 	return value
@@ -209,7 +226,7 @@ end
 
 local function getSolarAuraMult(st: any): number
 	local aura = st and st.solarAura
-	if not nonnegativeFinite(aura) then
+	if not nonnegativeFinite(aura) or aura <= 0 then
 		return 1.0
 	end
 	return aura
@@ -978,9 +995,13 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 				end
 				if allDone then
 					st.masteredTiers[ti] = true
+					-- SOLAR_AURA_APPLIES_TO_GEMS governs non-mastery gem payouts;
+					-- SOLAR_AURA_APPLIES_TO_MASTERY governs both mastery cash and mastery gems once, never double-multiplied.
 					local masteryAura = economyBool("SOLAR_AURA_APPLIES_TO_MASTERY", false) and getSolarAuraMult(st) or 1.0
-					local mCash = math.floor(baseCash * (GameConfig.ECONOMY.TIER_MASTERY_CASH_MULT or 3.0) * shardMult * modCash * stormCash * masteryAura)
-					local mGems = addGemReward(st, math.max(2, baseGems * (GameConfig.ECONOMY.TIER_MASTERY_GEM_MULT or 2.0)) * modGem * stormGem * masteryAura, false, 0, masteryAura ~= 1.0)
+					local masteryCashMult = economyNonnegNumber("TIER_MASTERY_CASH_MULT", 3.0)
+					local masteryGemMult = economyNonnegNumber("TIER_MASTERY_GEM_MULT", 2.0)
+					local mCash = math.floor(baseCash * masteryCashMult * shardMult * modCash * stormCash * masteryAura)
+					local mGems = addGemReward(st, math.max(2, baseGems * masteryGemMult) * modGem * stormGem * masteryAura, false, 0, true)
 					addBalance(st, "Cash", mCash)
 					if not st.isVirtual and st.player and st.player.Parent then
 						RareAlertRE:FireClient(st.player, string.format("TIER %d MASTERED! +$%d +%d◆", ti, mCash, mGems), GameConfig.WORLD_TIERS[ti].color)
