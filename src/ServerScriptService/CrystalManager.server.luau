@@ -238,7 +238,10 @@ end
 -- Guarding only non-finite/non-positive values prevents NaN/Inf/0/-x wipeouts
 -- while remaining compatible with any positive multiplier (including (0, 1)).
 local function getSolarAuraMult(st: any): number
-	local aura = st and st.solarAura
+	if type(st) ~= "table" then
+		return 1.0
+	end
+	local aura = st.solarAura
 	if not nonnegativeFinite(aura) or aura <= 0 then
 		return 1.0
 	end
@@ -1018,8 +1021,8 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 					-- SOLAR_AURA_APPLIES_TO_GEMS governs non-mastery gem payouts;
 					-- SOLAR_AURA_APPLIES_TO_MASTERY governs both mastery cash and mastery gems once, never double-multiplied.
 					local masteryAura = economyBool("SOLAR_AURA_APPLIES_TO_MASTERY", false) and getSolarAuraMult(st) or 1.0
-					local masteryCashMult = GameConfig.ECONOMY.TIER_MASTERY_CASH_MULT or 3.0
-					local masteryGemMult = GameConfig.ECONOMY.TIER_MASTERY_GEM_MULT or 2.0
+					local masteryCashMult = economyNonnegNumber("TIER_MASTERY_CASH_MULT", 3.0)
+					local masteryGemMult = economyNonnegNumber("TIER_MASTERY_GEM_MULT", 2.0)
 					local mCash = math.floor(baseCash * masteryCashMult * shardMult * modCash * stormCash * masteryAura)
 					local mGems = addGemRewardInternal(st, math.max(2, baseGems * masteryGemMult) * modGem * stormGem * masteryAura, false, 0, false)
 					addBalance(st, "Cash", mCash)
