@@ -686,8 +686,11 @@ local function loadPlayer(plr: any, st: any)
 	end
 	loadingLocks[userId] = true
 	local loadOk, loadErr = pcall(function()
-		local ok, data, info = retryAsync(function()
-			return store:GetAsync("u_" .. tostring(userId))
+		local loadedInfo: any = nil
+		local ok, data = retryAsync(function()
+			local d, info = store:GetAsync("u_" .. tostring(userId))
+			loadedInfo = info
+			return d
 		end)
 		if not ok then
 			warn("[SaveManager] Load failed for " .. plrName .. ": " .. tostring(data))
@@ -880,7 +883,7 @@ local function loadPlayer(plr: any, st: any)
 			if st.compoundVault then st.nextInterestAt = os.clock() + 60 end
 			st.clearedVersion = (st.clearedVersion or 0) + 1
 		end
-		playerLoadedRev[userId] = readMetaRev(info)
+		playerLoadedRev[userId] = readMetaRev(loadedInfo)
 		st.dataLoaded = true
 	end)
 	loadingLocks[userId] = nil
