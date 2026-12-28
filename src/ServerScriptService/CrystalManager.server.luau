@@ -26,7 +26,7 @@ local EquipRelicRE = getRemote("EquipRelic")
 local AscendNowRE = getRemote("AscendNow")
 local BuyPerkRE = getRemote("BuyConstellationPerk")
 
-local TycoonState = {}
+local TycoonState: {[number]: TycoonStateData} = {}
 _G.TycoonState = TycoonState
 
 local RELIC_BY_ID = {}
@@ -34,30 +34,246 @@ for _, r in ipairs(GameConfig.RELICS) do RELIC_BY_ID[r.id] = r end
 local PERK_BY_ID = {}
 for _, p in ipairs(GameConfig.CONSTELLATION_PERKS) do PERK_BY_ID[p.id] = p end
 
-local function getBalance(st, currency)
+-- The server state is a record shared by real and virtual owners. Pin the
+-- actual state shape at its registry boundary rather than inferring recursive
+-- constraints from unrelated callbacks and mutation paths.
+type TycoonStateData = {
+	player: Player?, ownerName: string, baseFolder: Instance?,
+	chamber: {unlocked: boolean, archetype: string, maxClones: number, interval: number, lastSpawn: number, active: {{model: Model?}}},
+	chamberSpec: string, lastClearedRoomId: string?, lastFlowPos: Vector3?,
+	ownedPads: {[string]: boolean}, discoveredBlocks: {[string]: boolean}, playerClearedBlocks: {[string]: boolean},
+	relics: {[string]: boolean}, equippedRelics: {string}, perks: {[string]: boolean},
+	masteredTiers: {boolean}, claimsByTier: {number}, roomClearCd: {[string]: number},
+	cloneEarnLog: {{t: number, cash: number, gems: number}}, quests: {unknown}?,
+	armyCount: number,
+	ascensionCount: number,
+	astralShards: number,
+	bestStreak: number,
+	cash: number,
+	clearedVersion: number,
+	cloneBatchCash: number,
+	cloneBatchCount: number,
+	cloneBatchGems: number,
+	cloneGemFrac: number,
+	combo: number,
+	comboBonus: number,
+	comboWindowBonus: number,
+	crystals: number,
+	dashCdMult: number,
+	echoHeatProcs: number,
+	flowStacks: number,
+	gemFrac: number,
+	gemRefiner: number,
+	gems: number,
+	impulseMult: number,
+	incomeRate: number,
+	kineticUntil: number,
+	lastFlowTime: number,
+	lastManualClaim: number,
+	lastManualClear: number,
+	lastPriorityToastAt: number,
+	lastRecall: number,
+	lifeMult: number,
+	lifetimeCash: number,
+	magnetMult: number,
+	maxLauncherTier: number,
+	nextInterestAt: number,
+	playerMagnetMult: number,
+	relicExploreMult: number,
+	relicGemAdd: number,
+	relicMagnetMult: number,
+	relicRateMult: number,
+	relicSpeedMult: number,
+	solarAura: number,
+	speedMult: number,
+	totalPlayerClears: number,
+	totalShardsEarned: number,
+	unbankedHeat: number,
+	unbankedRawCash: number,
+	walkSpeedMult: number,
+	compoundVault: boolean,
+	dataLoaded: boolean,
+	echoLink: boolean,
+	hasDash: boolean,
+	hasGrapple: boolean,
+	hasLeap: boolean,
+	hasPhoenix: boolean,
+	isVirtual: boolean,
+	onHub: boolean,
+	surveyLens: boolean,
+	tetherBoost: boolean,
+	cloneBatchStart: number?,
+	flowGraceUntil: number?,
+	lastDashSrv: number?,
+	lastGrapSrv: number?,
+	lastLeapSrv: number?,
+	lastPhoenix: number?,
+	lastSpecSwap: number?,
+	savedWorldSeed: number?,
+}
+
+local function getBalance(st: TycoonStateData, currency: string): number
 	if st.isVirtual then return (currency == "Gems") and (st.gems or 0) or (st.cash or 0) end
-	local ls = st.player and st.player:FindFirstChild("leaderstats")
+	local ls = ((st.player and st.player:FindFirstChild("leaderstats")) :: unknown) :: {Cash: IntValue?, Gems: IntValue?, Crystals: IntValue?}?
 	if not ls then return 0 end
-	return (currency == "Gems") and ls.Gems.Value or ls.Cash.Value
+	local account = if currency == "Gems" then ls.Gems else ls.Cash
+	return if account then account.Value else 0
 end
 
-local function addBalance(st, currency, delta)
-	if currency == "Cash" and delta > 0 then
-		st.lifetimeCash = (st.lifetimeCash or 0) + delta
+-- Cash/Gems are integer leaderstats and Luau numbers are IEEE-754 doubles.
+-- 2^53-1 is the largest consecutive exact integer; using IntValue's wider
+-- storage range would silently lose units before the value reaches Roblox.
+local MAX_ACCOUNT_INTEGER = 9007199254740991
+
+local function isAccountInteger(value: unknown): boolean
+	return type(value) == "number" and value >= 0 and value <= MAX_ACCOUNT_INTEGER and value == math.floor(value)
+end
+
+-- A multi-currency payout must not consume a clear/drop/bank if its
+-- destination ledger is already invalid or missing. Never repair save data here.
+local function isGemFraction(value: unknown): boolean
+	return type(value) == "number" and value >= 0 and value < 1
+end
+
+local function isBoundedNonnegative(value: unknown, cap: number): boolean
+	return type(value) == "number" and value >= 0 and value <= cap
+end
+
+-- SaveManager restores raw principal and heat independently; reject invalid
+-- restored streaks rather than turning corrupt save values into a capped payout.
+-- Principal can be fractional (boss drops contribute one quarter of raw cash).
+-- Each legitimate manual clear/drop earns at least one Cash and adds no
+-- more raw principal than the largest room base reward (boss drops add
+-- one quarter of an already reduced room reward). This conservative bound
+-- remains valid with sub-unit payout multipliers. Cash/lifetime balances
+-- can saturate, so the product is clipped to the exact account domain.
+local function streakPrincipalLimit(st: TycoonStateData): number
+	local largest = 0
+	for _, base in ipairs(GameConfig.ECONOMY.ROOM_CLEAR_CASH) do
+		if type(base) == "number" and base == base and base > largest then largest = base end
 	end
+	return math.min(MAX_ACCOUNT_INTEGER, (st.lifetimeCash or 0) * largest)
+end
+
+local function hasValidStreakLedger(st: TycoonStateData): boolean
+	local cap = GameConfig.ECONOMY.STREAK_CAP or 4.0
+	return isBoundedNonnegative(cap, MAX_ACCOUNT_INTEGER)
+		and isAccountInteger(st.lifetimeCash or 0)
+		and isBoundedNonnegative(st.unbankedRawCash or 0, streakPrincipalLimit(st))
+		and isBoundedNonnegative(st.unbankedHeat or 0, cap)
+		-- Positive heat originates from actual manual clear/drop principal;
+		-- clone EchoLink only extends that chain. SaveManager can coerce
+		-- a malformed principal to zero, which must not mint Gems.
+		and (((st.unbankedHeat or 0) == 0) == ((st.unbankedRawCash or 0) == 0))
+		and isBoundedNonnegative(st.bestStreak or 0, MAX_ACCOUNT_INTEGER)
+end
+
+-- Ascension has been the only source of Astral Shards since the initial
+-- shipped configuration; lifetime entitlement and perk spending are
+-- independently persisted. A missing legacy ascension count is allowed.
+local function lifetimeShardEntitlement(lifetime: number): number
+	local minLife = GameConfig.ECONOMY.ASCEND_MIN_LIFETIME or 100000
+	if not isAccountInteger(lifetime) or type(minLife) ~= "number"
+		or minLife ~= minLife or minLife <= 0 or minLife >= math.huge then return 0 end
+	return math.floor(math.min(MAX_ACCOUNT_INTEGER, math.sqrt(lifetime / minLife)))
+end
+
+local function hasValidShardLedger(st: TycoonStateData): boolean
+	local held, earned, ascents = st.astralShards or 0, st.totalShardsEarned or 0, st.ascensionCount or 0
+	if not isAccountInteger(held) or not isAccountInteger(earned) or not isAccountInteger(ascents)
+		or held > earned or ascents > earned or earned > lifetimeShardEntitlement(st.lifetimeCash or 0) then return false end
+	-- Only the constellation perks spend shards. Do not demand equality:
+	-- older/migrated saves may omit an already-spent perk record.
+	local spent = 0
+	for _, def in ipairs(GameConfig.CONSTELLATION_PERKS) do
+		if st.perks and st.perks[def.id] then
+			if not isAccountInteger(def.cost) or def.cost > earned - held - spent then return false end
+			spent += def.cost
+		end
+	end
+	return true
+end
+
+local function hasValidLedger(st: TycoonStateData): boolean
+	if not st then return false end
+	if not st.isVirtual then
+		local ls = ((st.player and st.player:FindFirstChild("leaderstats")) :: unknown) :: {Cash: IntValue?, Gems: IntValue?, Crystals: IntValue?}?
+		if not ls or not ls.Cash or not ls.Gems then return false end
+	end
+	local cash, lifetime = getBalance(st, "Cash"), st.lifetimeCash or 0
+	-- Ordinary cash credits also advance lifetime; starting funds are the
+	-- sole exception. The initial and current shipped START_CASH are zero,
+	-- but explicitly configured starting cash must remain supported.
+	local start = GameConfig.ECONOMY.START_CASH
+	local allowance = if type(start) == "number" and start >= 0 then math.floor(math.min(MAX_ACCOUNT_INTEGER, start)) else 0
+	return isAccountInteger(cash) and isAccountInteger(getBalance(st, "Gems"))
+		and isAccountInteger(lifetime) and cash - lifetime <= allowance and isGemFraction(st.gemFrac or 0)
+		and isGemFraction(st.cloneGemFrac or 0) and hasValidShardLedger(st) and hasValidStreakLedger(st)
+end
+-- Shared preflight for external reward producers before consuming their event.
+_G.HasValidEconomyLedger = hasValidLedger
+
+-- Saturate computed positive rewards at the representable account limit.
+-- Invalid/negative arithmetic (including NaN from 0 * infinity) pays nothing.
+local function hasValidClearCounters(st: TycoonStateData): boolean
+	if not isAccountInteger(st.totalPlayerClears or 0) then return false end
+	if st.isVirtual then return isAccountInteger(st.crystals or 0) end
+	local ls = ((st.player and st.player:FindFirstChild("leaderstats")) :: unknown) :: {Crystals: IntValue?}?
+	return ls ~= nil and ls.Crystals ~= nil and isAccountInteger(ls.Crystals.Value)
+end
+
+local function boundedReward(value: number, minimum: number?): number
+	if value ~= value or value < 0 then return 0 end
+	return math.max(minimum or 0, math.floor(math.min(value, MAX_ACCOUNT_INTEGER)))
+end
+
+local function addBankPrincipal(current: number, amount: number): number
+	if amount ~= amount or amount < 0 then return current end
+	return math.min(MAX_ACCOUNT_INTEGER, current + amount)
+end
+
+local function accrueStreak(st: TycoonStateData, amount: number, heat: number)
+	if amount <= 0 or amount ~= amount or (st.lifetimeCash or 0) <= 0 then return end
+	local nextHeat = math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, (st.unbankedHeat or 0) + heat)
+	if nextHeat <= 0 then return end
+	local principal = math.min(streakPrincipalLimit(st), addBankPrincipal(st.unbankedRawCash or 0, amount))
+	if principal > 0 then
+		st.unbankedHeat = nextHeat
+		st.unbankedRawCash = principal
+	end
+end
+
+-- Return the actual credited/debited amount, not the requested amount.
+-- Reject invalid direct writes and unaffordable debits without changing either
+-- ledger. Rewards at the representable ceiling credit only available headroom.
+-- Lifetime Cash is independently saturated so spending can still free balance.
+local function addBalance(st: TycoonStateData, currency: string, delta: number): number
+	if not st or not hasValidLedger(st) or (currency ~= "Cash" and currency ~= "Gems") or type(delta) ~= "number"
+		or delta ~= delta or math.abs(delta) > MAX_ACCOUNT_INTEGER or delta ~= math.floor(delta) then return 0 end
+	local account: IntValue?
+	if not st.isVirtual then
+		local ls = ((st.player and st.player:FindFirstChild("leaderstats")) :: unknown) :: {Cash: IntValue?, Gems: IntValue?, Crystals: IntValue?}?
+		account = ls and (if currency == "Gems" then ls.Gems else ls.Cash)
+		if not account then return 0 end
+	end
+	local current = if st.isVirtual then (if currency == "Gems" then st.gems or 0 else st.cash or 0) else (account :: IntValue).Value
+	if not isAccountInteger(current) or delta < -current then return 0 end
+	local applied = math.min(delta, MAX_ACCOUNT_INTEGER - current)
+	local lifetime = st.lifetimeCash or 0
+	if currency == "Cash" and applied > 0 and not isAccountInteger(lifetime) then return 0 end
 	if st.isVirtual then
-		if currency == "Gems" then st.gems = (st.gems or 0) + delta
-		else st.cash = (st.cash or 0) + delta end
-		return
+		if currency == "Gems" then st.gems = current + applied else st.cash = current + applied end
+	else
+		(account :: IntValue).Value = current + applied
 	end
-	local ls = st.player and st.player:FindFirstChild("leaderstats")
-	if not ls then return end
-	if currency == "Gems" then ls.Gems.Value += delta
-	else ls.Cash.Value += delta end
+	if currency == "Cash" and applied > 0 then
+		st.lifetimeCash = lifetime + math.min(applied, MAX_ACCOUNT_INTEGER - lifetime)
+	end
+	return applied
 end
 _G.AddBalance = addBalance
 
-local function recomputeRelicStats(st)
+local function recomputeRelicStats(st: TycoonStateData)
 	st.relicSpeedMult = 1.0
 	st.relicGemAdd = 0.0
 	st.relicRateMult = 1.0
@@ -78,11 +294,11 @@ local function recomputeRelicStats(st)
 end
 _G.RecomputeRelicStats = recomputeRelicStats
 
-local function maxRelicSlots(st)
+local function maxRelicSlots(st: TycoonStateData)
 	return (st.perks and st.perks.perk_relic_slot) and 4 or 3
 end
 
-local function firePriorityToast(st, text: string, cash: number, gems: number, col: Color3, nowOpt: number?)
+local function firePriorityToast(st: TycoonStateData, text: string, cash: number, gems: number, col: Color3, nowOpt: number?)
 	if not st or st.isVirtual or not st.player or not st.player.Parent then return end
 	st.lastPriorityToastAt = nowOpt or os.clock()
 	ClaimPopRE:FireClient(st.player, text, cash, gems, col)
@@ -91,7 +307,7 @@ end
 -- A visitor can touch another owner's cannon before receiving a tycoon state.
 -- Keep the feedback in that case; otherwise use the same priority clock as
 -- every player toast so a deferred clone summary cannot cover it.
-local function firePlayerPriorityToast(plr, text: string, cash: number, gems: number, col: Color3)
+local function firePlayerPriorityToast(plr: Player, text: string, cash: number, gems: number, col: Color3)
 	local st = TycoonState[plr.UserId]
 	if st then
 		firePriorityToast(st, text, cash, gems, col)
@@ -104,9 +320,9 @@ end
 -- synchronously on completion. Only observe the deltas *inside* that callback:
 -- normal clone earnings are paid separately and must not delay every summary.
 -- Do not depend on the quest table's private progress/replacement structure.
-local function notifyQuestWithPriority(st, kind: string, value: number, tierOpt: number?)
+local function notifyQuestWithPriority(st: TycoonStateData, kind: string, value: number, tierOpt: number?)
 	local notify = _G.NotifyQuestEvent
-	if not notify then return end
+	if not notify or not hasValidLedger(st) then return end
 	if st.isVirtual or not st.player or not st.player.Parent then
 		notify(st, kind, value, tierOpt)
 		return
@@ -119,16 +335,16 @@ local function notifyQuestWithPriority(st, kind: string, value: number, tierOpt:
 	end
 end
 
-local function rollRelicDrop(st, sourceLabel)
-	if not st then return end
+local function rollRelicDrop(st: TycoonStateData, sourceLabel: string?)
+	if not st or not hasValidLedger(st) then return end
 	local unowned = {}
 	for _, r in ipairs(GameConfig.RELICS) do
 		if not (st.relics and st.relics[r.id]) then table.insert(unowned, r) end
 	end
 	if #unowned == 0 then
 		-- Duplicate drop turns into crisp Gem bonus
-		addBalance(st, "Gems", 6)
-		firePriorityToast(st, "RELIC DUPLICATE (" .. (sourceLabel or "Drop") .. ")", 0, 6, Color3.fromRGB(255, 224, 96))
+		local credited = addBalance(st, "Gems", 6)
+		if credited > 0 then firePriorityToast(st, "RELIC DUPLICATE (" .. (sourceLabel or "Drop") .. ")", 0, credited, Color3.fromRGB(255, 224, 96)) end
 		return
 	end
 	local chosen = unowned[math.random(1, #unowned)]
@@ -162,38 +378,187 @@ EquipRelicRE.OnServerEvent:Connect(function(plr, rid)
 	recomputeRelicStats(st)
 end)
 
-local function pendingAstralShards(st)
-	local minLife = GameConfig.ECONOMY.ASCEND_MIN_LIFETIME or 100000
-	local totalFromLife = math.floor(math.sqrt((st.lifetimeCash or 0) / minLife))
-	return math.max(0, totalFromLife - (st.totalShardsEarned or 0))
+local function pendingAstralShards(st: TycoonStateData)
+	if not isAccountInteger(st.lifetimeCash or 0) or not hasValidShardLedger(st) then return 0 end
+	local totalFromLife = lifetimeShardEntitlement(st.lifetimeCash or 0)
+	return math.min(math.max(0, totalFromLife - (st.totalShardsEarned or 0)), MAX_ACCOUNT_INTEGER - (st.astralShards or 0))
 end
 
-_G.TryPhoenixSave = function(plr)
+_G.TryPhoenixSave = function(plr: Player)
 	local st = TycoonState[plr.UserId]
 	if not st or not st.hasPhoenix then return false end
 	local now = os.clock()
 	if (now - (st.lastPhoenix or -999)) < 75 then return false end
 	st.lastPhoenix = now
 	local dest = (st.baseFolder and st.baseFolder:FindFirstChild("Spawn"))
-		and (st.baseFolder.Spawn.Position + Vector3.new(0, 12, 0))
+		and (((st.baseFolder :: unknown) :: {Spawn: BasePart}).Spawn.Position + Vector3.new(0, 12, 0))
 		or Vector3.new(0, 48, 0)
 	LaunchPlayerRE:FireClient(plr, dest, 0.9)
 	firePriorityToast(st, "PHOENIX COIL SAVED YOUR STREAK!", 0, 0, Color3.fromRGB(255, 118, 72), now)
 	return true
 end
 
-local function addGemReward(st, exactGems, useCloneFrac, flatBonus)
-	if not st then return 0 end
+type OptionalEconomyBoolKey = "SOLAR_AURA_APPLIES_TO_GEMS" | "SOLAR_AURA_APPLIES_TO_MASTERY"
+type OptionalEconomyNumberKey = "BANK_EFFICIENCY" | "SELF_COMBO_MULT_BONUS"
+type OptionalEconomyKey = OptionalEconomyBoolKey | OptionalEconomyNumberKey
+type WarnBucketName = "config" | "solarAura"
+type WarnBucket = {
+	seen: { [string]: boolean },
+	count: number,
+	capWarned: boolean,
+}
+
+local MAX_WARNED_PER_BUCKET = 32
+local MAX_WARN_VALUE_LEN = 80
+local warnBuckets: { config: WarnBucket, solarAura: WarnBucket } = {
+	config = { seen = {}, count = 0, capWarned = false },
+	solarAura = { seen = {}, count = 0, capWarned = false },
+}
+
+local function safeToString(value: unknown): string
+	local ok, str = pcall(tostring, value)
+	if not ok or type(str) ~= "string" then
+		return "<unstringifiable " .. typeof(value) .. ">"
+	end
+	if #str > MAX_WARN_VALUE_LEN then
+		return string.sub(str, 1, MAX_WARN_VALUE_LEN) .. "...(truncated)"
+	end
+	return str
+end
+
+local function shouldWarnOnce(bucketName: WarnBucketName, dedupKey: string): boolean
+	local bucket = if bucketName == "config" then warnBuckets.config else warnBuckets.solarAura
+	if bucket.seen[dedupKey] then
+		return false
+	end
+	if bucket.count >= MAX_WARNED_PER_BUCKET then
+		if not bucket.capWarned then
+			bucket.capWarned = true
+			warn(string.format("[CrystalManager] Warning dedup cap reached for %s (%d); suppressing further distinct warnings", bucketName, MAX_WARNED_PER_BUCKET))
+		end
+		return false
+	end
+	bucket.seen[dedupKey] = true
+	bucket.count += 1
+	return true
+end
+
+local function warnOnceValue(bucketName: WarnBucketName, scope: string, targetLabel: string, value: unknown, fallbackStr: string)
+	local valueType = typeof(value)
+	local valueStr = safeToString(value)
+	local dedupKey = scope .. ":" .. valueType .. ":" .. valueStr
+	if not shouldWarnOnce(bucketName, dedupKey) then
+		return
+	end
+	local displayStr = if valueType == "string" or string.match(valueStr, '[%c"\\]') ~= nil then string.format("%q", valueStr) else valueStr
+	warn(string.format("[CrystalManager] Invalid %s = %s (%s); falling back to %s", targetLabel, displayStr, valueType, fallbackStr))
+end
+
+local function warnMalformedEconomyTable(value: unknown)
+	warnOnceValue("config", "ECONOMY", "GameConfig.ECONOMY", value, "{}")
+end
+
+local function warnEconomyFallback(key: OptionalEconomyKey, value: unknown, defaultValue: unknown)
+	warnOnceValue("config", key, "GameConfig.ECONOMY." .. key, value, safeToString(defaultValue))
+end
+
+local function warnSolarAuraFallback(value: unknown)
+	warnOnceValue("solarAura", "solarAura", "st.solarAura", value, "1.0")
+end
+
+-- Only widens GameConfig.ECONOMY to { [string]: unknown } for reading the 4 optional keys
+-- not yet declared in GameConfig.luau; all other GameConfig.ECONOMY reads stay strictly typed.
+local function readOptionalEconomyKey(key: OptionalEconomyKey): unknown
+	local econ: unknown = GameConfig.ECONOMY
+	if type(econ) ~= "table" then
+		if econ ~= nil then
+			warnMalformedEconomyTable(econ)
+		end
+		return nil
+	end
+	return (econ :: { [string]: unknown })[key]
+end
+
+local function economyBool(key: OptionalEconomyBoolKey, defaultValue: boolean): boolean
+	local value = readOptionalEconomyKey(key)
+	if type(value) == "boolean" then
+		return value
+	end
+	if value ~= nil then
+		warnEconomyFallback(key, value, defaultValue)
+	end
+	return defaultValue
+end
+
+local function nonnegativeFinite(value: unknown): boolean
+	return type(value) == "number" and value == value and value >= 0 and value < math.huge
+end
+
+local function economyNonnegNumber(key: OptionalEconomyNumberKey, defaultValue: number, maxValue: number?): number
+	local value = readOptionalEconomyKey(key)
+	if not nonnegativeFinite(value) then
+		if value ~= nil then
+			warnEconomyFallback(key, value, defaultValue)
+		end
+		return defaultValue
+	end
+	local num = value :: number
+	if maxValue ~= nil and num > maxValue then
+		warnEconomyFallback(key, value, defaultValue)
+		return defaultValue
+	end
+	return num
+end
+
+-- `main` uses `st.solarAura or 1.0` without clamping finite values in (0, 1).
+-- Guarding only non-finite/non-positive values prevents NaN/Inf/0/-x wipeouts
+-- while remaining compatible with any positive multiplier (including (0, 1)).
+local function getSolarAuraMult(st: any): number
+	if type(st) ~= "table" then
+		return 1.0
+	end
+	local aura: unknown = st.solarAura
+	if aura == nil then
+		return 1.0
+	end
+	if type(aura) ~= "number" or aura ~= aura or aura <= 0 or aura >= math.huge then
+		warnSolarAuraFallback(aura)
+		return 1.0
+	end
+	return aura
+end
+
+-- When `applySolarAura` is true, `solarAura` scales `exactGems` only (not `flatBonus`).
+local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?, applySolarAura: boolean): number
+	if not st or not hasValidLedger(st) then return 0 end
 	local hasGolden = (st.perks and st.perks.perk_golden) == true
 	local mult = (1.0 + (st.gemRefiner or 0) + (st.relicGemAdd or 0)) * (hasGolden and 1.5 or 1.0)
+	if applySolarAura then
+		mult *= getSolarAuraMult(st)
+	end
 	local addExact = (exactGems or 0) * mult + (flatBonus or 0)
-	if addExact <= 0 then return 0 end
+	if addExact ~= addExact or addExact <= 0 then return 0 end
 	local key = useCloneFrac and "cloneGemFrac" or "gemFrac"
-	local total = (st[key] or 0) + addExact
-	local gain = math.floor(total + 1e-6)
-	st[key] = math.max(0, total - gain)
-	if gain > 0 then addBalance(st, "Gems", gain) end
+	local fraction = st[key] or 0
+	if not isGemFraction(fraction) then return 0 end
+	local total = math.min(MAX_ACCOUNT_INTEGER, fraction + addExact)
+	local gain = boundedReward(total + 1e-6)
+	-- Do not consume the fractional ledger on an invalid account write.
+	-- At the account ceiling excess whole gems are discarded, not deferred.
+	if not st.isVirtual then
+		local ls = ((st.player and st.player:FindFirstChild("leaderstats")) :: unknown) :: {Cash: IntValue?, Gems: IntValue?, Crystals: IntValue?}?
+		if not ls or not ls.Gems then return 0 end
+	end
+	if not isAccountInteger(getBalance(st, "Gems")) then return 0 end
+	local remainder = math.max(0, total - gain)
+	if gain > 0 then gain = addBalance(st, "Gems", gain) end
+	st[key] = remainder
 	return gain
+end
+
+local function addGemReward(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?): number
+	if not st then return 0 end
+	return addGemRewardInternal(st, exactGems, useCloneFrac, flatBonus, economyBool("SOLAR_AURA_APPLIES_TO_GEMS", false))
 end
 _G.AddGemReward = addGemReward
 
@@ -218,7 +583,7 @@ local function fmtRateCash(n: number): string
 	return "$0/s"
 end
 
-local function recordCloneEarning(st, cashGain, gemGain, now)
+local function recordCloneEarning(st: TycoonStateData, cashGain: number?, gemGain: number?, now: number?)
 	local t = now or os.clock()
 	if st.cloneBatchStart == nil then
 		st.cloneBatchStart = t
@@ -230,7 +595,7 @@ local function recordCloneEarning(st, cashGain, gemGain, now)
 	st.cloneBatchCount = (st.cloneBatchCount or 0) + 1
 end
 
-local function pruneCloneEarnings(st, now)
+local function pruneCloneEarnings(st: TycoonStateData, now: number)
 	local log = st.cloneEarnLog
 	if not log or #log == 0 then
 		return 0, 0
@@ -255,7 +620,7 @@ local function pruneCloneEarnings(st, now)
 	return sumCash / CLONE_SUMMARY_WINDOW, sumGems * (60.0 / CLONE_SUMMARY_WINDOW)
 end
 
-local function flushCloneSummaryToast(st, now)
+local function flushCloneSummaryToast(st: TycoonStateData, now: number)
 	if not st or st.isVirtual or not st.player or not st.player.Parent then return end
 	local bCount = st.cloneBatchCount or 0
 	if bCount <= 0 or st.cloneBatchStart == nil then return end
@@ -277,7 +642,7 @@ local function flushCloneSummaryToast(st, now)
 	end
 end
 
-local function expireFlow(st, now)
+local function expireFlow(st: TycoonStateData, now: number)
 	if (st.flowStacks or 0) <= 0 then
 		st.flowGraceUntil = nil
 		return
@@ -295,14 +660,14 @@ local function expireFlow(st, now)
 	end
 end
 
-local function armFlowGrace(st, now)
+local function armFlowGrace(st: TycoonStateData, now: number)
 	if (st.flowStacks or 0) > 0 then
 		st.lastFlowTime = now
 		st.flowGraceUntil = now + FLOW_POST_BANK_GRACE
 	end
 end
 
-local function padReqMet(st, def: GameConfig.PadDef)
+local function padReqMet(st: TycoonStateData, def: GameConfig.PadDef)
 	-- A mandatory prerequisite and an alternative group are independent gates.
 	if def.req and st.ownedPads[def.req] ~= true then return false end
 	if def.reqAny then
@@ -316,16 +681,12 @@ end
 
 -- lastManualClaim is set only by a server-accepted different-room player clear.
 -- Unlike lastManualClear (EchoLink chain state), banking leaves it intact.
-local function nonnegativeFinite(value)
-	return type(value) == "number" and value == value and value >= 0 and value < math.huge
-end
-
-local function economyActivityWithin(st, now, window)
+local function economyActivityWithin(st: TycoonStateData, now, window)
 	local last = st.lastManualClaim
 	return nonnegativeFinite(window) and nonnegativeFinite(last) and last <= now and now - last <= window
 end
 
-local function cloneEconomyMultiplier(st, now)
+local function cloneEconomyMultiplier(st: TycoonStateData, now)
 	local econ = GameConfig.ECONOMY
 	local grace, floor = econ.CLONE_AFK_GRACE_SEC, econ.CLONE_AFK_DECAY_FLOOR
 	if grace == nil and floor == nil then return 1.0 end
@@ -335,13 +696,16 @@ local function cloneEconomyMultiplier(st, now)
 	return floor
 end
 
-local function bankStreak(st, viaRecall, nowOpt: number?)
+local function bankStreak(st: TycoonStateData, viaRecall, nowOpt: number?)
+	if not hasValidLedger(st) then return end
 	local heat = st.unbankedHeat or 0
 	if heat < 0.14 then return end
 	local bonusMult = 1.0 + math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, heat)
 	local exploreMult = st.relicExploreMult or 1.0
 	local shardMult = 1.0 + (st.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
-	local bankCash = math.floor((st.unbankedRawCash or 0) * (bonusMult - 1.0) * 0.65 * exploreMult * shardMult)
+	-- BANK_EFFICIENCY is a [0, 1] ratio; values outside [0, 1] warn once per distinct invalid value and fall back to 0.65.
+	local bankEff = economyNonnegNumber("BANK_EFFICIENCY", 0.65, 1.0)
+	local bankCash = boundedReward((st.unbankedRawCash or 0) * (bonusMult - 1.0) * bankEff * exploreMult * shardMult)
 	local bankGems = (heat >= 0.9) and addGemReward(st, heat * 0.75, false, 0) or 0
 	st.bestStreak = math.max(st.bestStreak or 0, bonusMult)
 	local now = nowOpt or os.clock()
@@ -351,7 +715,7 @@ local function bankStreak(st, viaRecall, nowOpt: number?)
 	st.unbankedRawCash = 0
 	st.lastManualClear = -999
 	st.echoHeatProcs = 0
-	if bankCash > 0 then addBalance(st, "Cash", bankCash) end
+	if bankCash > 0 then bankCash = addBalance(st, "Cash", bankCash) end
 	notifyQuestWithPriority(st, "bank_streak", math.floor(bonusMult))
 	if bankCash > 0 or bankGems > 0 then
 		firePriorityToast(st, string.format("VAULT BANKED x%.2f STREAK%s", bonusMult, viaRecall and "!" or " @ HUB!"), bankCash, bankGems, Color3.fromRGB(255, 224, 96), now)
@@ -359,9 +723,9 @@ local function bankStreak(st, viaRecall, nowOpt: number?)
 end
 _G.BankPlayerStreak = bankStreak
 
-_G.OnPlayerAbyssDeath = function(plr)
+_G.OnPlayerAbyssDeath = function(plr: Player)
 	local st = TycoonState[plr.UserId]
-	if not st then return end
+	if not st or not hasValidStreakLedger(st) then return end
 	if (st.unbankedHeat or 0) > 0.05 then
 		st.unbankedHeat = st.unbankedHeat * 0.5
 		st.unbankedRawCash = (st.unbankedRawCash or 0) * 0.5
@@ -379,13 +743,13 @@ local function rebuildSocketCache()
 end
 _G.RefillWorldCrystals = rebuildSocketCache
 
-local function getSpec(st)
+local function getSpec(st: TycoonStateData)
 	local sid = (st and st.chamberSpec) or "balanced"
 	return GameConfig.CHAMBER_SPECS[sid] or GameConfig.CHAMBER_SPECS.balanced
 end
 _G.GetChamberSpec = getSpec
 
-local function getMaxPlayerTier(st)
+local function getMaxPlayerTier(st: TycoonStateData)
 	local t = st.maxLauncherTier or 1
 	if st.tetherBoost == true then t = math.max(t, 5)
 	elseif st.hasGrapple == true then t = math.max(t, 4)
@@ -395,7 +759,7 @@ local function getMaxPlayerTier(st)
 end
 _G.GetMaxPlayerTier = getMaxPlayerTier
 
-local function getMaxCloneTier(st)
+local function getMaxCloneTier(st: TycoonStateData)
 	if st.chamber and st.chamber.unlocked and st.chamber.archetype then
 		local arch = GameConfig.ARCHETYPES[st.chamber.archetype]
 		return arch and arch.tierAccess or 1
@@ -404,13 +768,13 @@ local function getMaxCloneTier(st)
 end
 _G.GetMaxCloneTier = getMaxCloneTier
 
-local function resolveState(ownerOrSt)
-	if typeof(ownerOrSt) == "table" and ownerOrSt.ownedPads then return ownerOrSt end
+local function resolveState(ownerOrSt: unknown): TycoonStateData?
+	if typeof(ownerOrSt) == "table" and (ownerOrSt :: {ownedPads: unknown}).ownedPads then return ownerOrSt :: TycoonStateData end
 	if typeof(ownerOrSt) == "Instance" and ownerOrSt:IsA("Player") then return TycoonState[ownerOrSt.UserId] end
 	return nil
 end
 
-local function serverAddFlow(userId, amount)
+local function serverAddFlow(userId: number, amount: number?)
 	local st = TycoonState[userId]
 	if not st then return end
 	local now = os.clock()
@@ -442,7 +806,7 @@ end)
 
 _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 	local st = resolveState(ownerOrSt)
-	if not st or not st.dataLoaded or not crystal or not crystal.Parent or crystal:GetAttribute("Claimed") then return false end
+	if not st or not st.dataLoaded or not hasValidLedger(st) or not hasValidClearCounters(st) or not crystal or not crystal.Parent or crystal:GetAttribute("Claimed") then return false end
 	crystal:SetAttribute("Claimed", true)
 	local baseCash = crystal:GetAttribute("Cash") or 20
 	local baseGems = crystal:GetAttribute("Gems") or 0
@@ -466,31 +830,32 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 		if st.ownedPads and st.ownedPads.vault_tube_2 then
 			st.kineticUntil = now + 20.0
 		end
-		local heatAdd = (GameConfig.ECONOMY.STREAK_BOSS_DROP_HEAT_PER_TIER or 0.01) * cTier
-		st.unbankedHeat = math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, (st.unbankedHeat or 0) + heatAdd)
-		st.unbankedRawCash = (st.unbankedRawCash or 0) + baseCash * 0.25
-
 		local aura = st.solarAura or 1.0
 		local flowBonus = (st.flowStacks or 0) * (GameConfig.EVENTS.FLOW_BONUS_PER_STACK or 0.10)
 		local rawCash = baseCash * (1.0 + (st.combo or 0) + (st.comboBonus or 0) + flowBonus) * aura * modCash * stormCash
-		cashGain = math.max(1, math.floor(rawCash * shardMult))
+		cashGain = boundedReward(rawCash * shardMult, 1)
 		gemGain = addGemReward(st, baseGems * modGem * stormGem, false, 0)
 
-		local flTag = ((st.flowStacks or 0) > 0) and string.format(" FLOW%d", st.flowStacks) or ""
-		multTag = string.format("DROP (x%.2f)%s", (cashGain / math.max(1, baseCash)), flTag)
+		multTag = "DROP"
 	else
 		local spec = getSpec(st)
 		local activityMult = cloneEconomyMultiplier(st, now)
-		cashGain = math.max(activityMult == 1.0 and 1 or 0, math.floor(baseCash * GameConfig.ECONOMY.CLONE_CLEAR_MULT * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult * activityMult))
+		cashGain = boundedReward(baseCash * GameConfig.ECONOMY.CLONE_CLEAR_MULT * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult * activityMult, activityMult == 1.0 and 1 or 0)
 		gemGain = addGemReward(st, baseGems * GameConfig.ECONOMY.CLONE_GEM_MULT * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
 		multTag = sourceLabel or "Clone"
 	end
 
-	addBalance(st, "Cash", cashGain)
+	cashGain = addBalance(st, "Cash", cashGain)
+	if sourceLabel == "player" then
+		accrueStreak(st, baseCash * 0.25, (GameConfig.ECONOMY.STREAK_BOSS_DROP_HEAT_PER_TIER or 0.01) * cTier)
+		local flTag = ((st.flowStacks or 0) > 0) and string.format(" FLOW%d", st.flowStacks) or ""
+		multTag = string.format("DROP (x%.2f)%s", cashGain / math.max(1, baseCash), flTag)
+	end
 	if st.claimsByTier then st.claimsByTier[cTier] = (st.claimsByTier[cTier] or 0) + 1 end
-	if st.isVirtual then st.crystals = (st.crystals or 0) + 1
+	if st.isVirtual then st.crystals = math.min(MAX_ACCOUNT_INTEGER, (st.crystals or 0) + 1)
 	elseif st.player and st.player.Parent then
-		st.player.leaderstats.Crystals.Value += 1
+		local counter = ((st.player :: unknown) :: {leaderstats: {Crystals: IntValue}}).leaderstats.Crystals
+		counter.Value = math.min(MAX_ACCOUNT_INTEGER, counter.Value + 1)
 		if sourceLabel == "player" then
 			firePriorityToast(st, multTag .. " grabbed " .. rar, cashGain, gemGain, crystal.Color, now)
 		else
@@ -511,7 +876,7 @@ local function setStarterBeaconVisible(pad: Instance, visible: boolean)
 	end
 end
 
-local function refreshPadVisibility(st)
+local function refreshPadVisibility(st: TycoonStateData)
 	if not st.baseFolder then return end
 	local pads = st.baseFolder:FindFirstChild("Pads")
 	if not pads then return end
@@ -520,11 +885,11 @@ local function refreshPadVisibility(st)
 		if pad and not pad:GetAttribute("Purchased") then
 			local shouldShow = padReqMet(st, d)
 			if pad:GetAttribute("Visible") ~= shouldShow then
-				pad:SetAttribute("Visible", shouldShow)
-				pad.Transparency = shouldShow and 0 or 1
-				local topBtn = pad:FindFirstChild("BtnTop"); if topBtn then topBtn.Transparency = shouldShow and 0 or 1 end
-				local tr = pad:FindFirstChild("PadTrim"); if tr then tr.Transparency = shouldShow and 0.05 or 1 end
-				local gui = pad:FindFirstChild("LabelGui"); if gui then gui.Enabled = shouldShow end
+				pad:SetAttribute("Visible", shouldShow);
+				(pad :: BasePart).Transparency = shouldShow and 0 or 1
+				local topBtn = pad:FindFirstChild("BtnTop"); if topBtn then (topBtn :: BasePart).Transparency = shouldShow and 0 or 1 end
+				local tr = pad:FindFirstChild("PadTrim"); if tr then (tr :: BasePart).Transparency = shouldShow and 0.05 or 1 end
+				local gui = pad:FindFirstChild("LabelGui"); if gui then (gui :: BillboardGui).Enabled = shouldShow end
 			end
 			setStarterBeaconVisible(pad, shouldShow)
 		end
@@ -532,7 +897,7 @@ local function refreshPadVisibility(st)
 end
 _G.RefreshPadVisibility = refreshPadVisibility
 
-local function updateSpecVisual(st)
+local function updateSpecVisual(st: TycoonStateData)
 	if not st.baseFolder then return end
 	local sc = st.baseFolder:FindFirstChild("SpecConsole")
 	if not sc then return end
@@ -546,30 +911,30 @@ local function updateSpecVisual(st)
 	end
 end
 
-local function updateChamberVisual(st)
+local function updateChamberVisual(st: TycoonStateData)
 	if not st.baseFolder then return end
 	local core = st.baseFolder:FindFirstChild("CloneChamberCore")
 	local vat = st.baseFolder:FindFirstChild("CloneChamberVat")
 	if not vat then return end
 	local ch = st.chamber
 	if not ch or not ch.unlocked then
-		if core then core.Color = Color3.fromRGB(90, 96, 112); core.Transparency = 0.55 end
+		if core then (core :: BasePart).Color = Color3.fromRGB(90, 96, 112); (core :: BasePart).Transparency = 0.55 end
 		local gui = vat:FindFirstChild("VatGui")
 		local frame = gui and gui:FindFirstChildOfClass("Frame")
 		if frame and frame:FindFirstChild("Title") then
-			frame.Title.Text = "CLONE CHAMBER\nLOCKED"
-			frame.Title.TextColor3 = Color3.fromRGB(185, 195, 212)
+			((frame :: unknown) :: {Title: TextLabel}).Title.Text = "CLONE CHAMBER\nLOCKED";
+			((frame :: unknown) :: {Title: TextLabel}).Title.TextColor3 = Color3.fromRGB(185, 195, 212)
 		end
 		return
 	end
 	local arch = GameConfig.ARCHETYPES[ch.archetype] or GameConfig.ARCHETYPES.jumper
-	if core then core.Color = arch.color; core.Transparency = 0.08 end
+	if core then (core :: BasePart).Color = arch.color; (core :: BasePart).Transparency = 0.08 end
 	local gui = vat:FindFirstChild("VatGui")
 	local frame = gui and gui:FindFirstChildOfClass("Frame")
 	if frame then
 		if frame:FindFirstChild("Title") then
-			frame.Title.Text = string.format("%s CHAMBER\nMax %d · %.1fs", string.upper(arch.displayName), ch.maxClones, ch.interval)
-			frame.Title.TextColor3 = arch.color
+			((frame :: unknown) :: {Title: TextLabel}).Title.Text = string.format("%s CHAMBER\nMax %d · %.1fs", string.upper(arch.displayName), ch.maxClones, ch.interval);
+			((frame :: unknown) :: {Title: TextLabel}).Title.TextColor3 = arch.color
 		end
 		local stroke = frame:FindFirstChildOfClass("UIStroke")
 		if stroke then stroke.Color = arch.color end
@@ -577,7 +942,7 @@ local function updateChamberVisual(st)
 end
 _G.UpdateChamberVisual = updateChamberVisual
 
-local function spawnBuiltProp(st, pad, def)
+local function spawnBuiltProp(st: TycoonStateData, pad, def)
 	if not st.baseFolder or not pad or def.kind == "launcher" then return end
 	local built = st.baseFolder:FindFirstChild("BuiltProps")
 	if not built then return end
@@ -594,7 +959,7 @@ local function disconnectBaseConns(baseFolder)
 	end
 end
 
-local function resetBaseVisuals(baseFolder, ownerSt)
+local function resetBaseVisuals(baseFolder: Instance?, ownerSt: TycoonStateData?)
 	if ownerSt and ownerSt.chamber and ownerSt.chamber.active then
 		for _, c in ipairs(ownerSt.chamber.active) do
 			if c.model then c.model:Destroy() end
@@ -619,26 +984,26 @@ local function resetBaseVisuals(baseFolder, ownerSt)
 				if d.id == pid then isRoot = (d.req == nil and d.reqAny == nil); break end
 			end
 			pad:SetAttribute("Purchased", false)
-			pad:SetAttribute("Visible", isRoot)
-			pad.Transparency = isRoot and 0 or 1
-			local top = pad:FindFirstChild("BtnTop"); if top then top.Transparency = isRoot and 0 or 1 end
-			local tr = pad:FindFirstChild("PadTrim"); if tr then tr.Transparency = isRoot and 0.05 or 1 end
-			local gui = pad:FindFirstChild("LabelGui"); if gui then gui.Enabled = isRoot end
+			pad:SetAttribute("Visible", isRoot);
+			(pad :: BasePart).Transparency = isRoot and 0 or 1
+			local top = pad:FindFirstChild("BtnTop"); if top then (top :: BasePart).Transparency = isRoot and 0 or 1 end
+			local tr = pad:FindFirstChild("PadTrim"); if tr then (tr :: BasePart).Transparency = isRoot and 0.05 or 1 end
+			local gui = pad:FindFirstChild("LabelGui"); if gui then (gui :: BillboardGui).Enabled = isRoot end
 			setStarterBeaconVisible(pad :: Instance, isRoot)
 		end
 	end
 	local core = baseFolder:FindFirstChild("CloneChamberCore")
-	if core then core.Color = Color3.fromRGB(90, 96, 112); core.Transparency = 0.55 end
+	if core then (core :: BasePart).Color = Color3.fromRGB(90, 96, 112); (core :: BasePart).Transparency = 0.55 end
 	local vat = baseFolder:FindFirstChild("CloneChamberVat")
 	local gui = vat and vat:FindFirstChild("VatGui")
 	local frame = gui and gui:FindFirstChildOfClass("Frame")
 	if frame and frame:FindFirstChild("Title") then
-		frame.Title.Text = "CLONE CHAMBER\nLOCKED"
-		frame.Title.TextColor3 = Color3.fromRGB(185, 195, 212)
+		((frame :: unknown) :: {Title: TextLabel}).Title.Text = "CLONE CHAMBER\nLOCKED";
+		((frame :: unknown) :: {Title: TextLabel}).Title.TextColor3 = Color3.fromRGB(185, 195, 212)
 	end
 end
 
-local function resetBase(baseFolder, ownerSt)
+local function resetBase(baseFolder: Instance?, ownerSt: TycoonStateData?)
 	resetBaseVisuals(baseFolder, ownerSt)
 	if not baseFolder then return end
 	disconnectBaseConns(baseFolder)
@@ -700,7 +1065,7 @@ end
 _G.BuildLauncherPad = buildLauncherPad
 
 local ARCHETYPE_RANK = { jumper = 1, dasher = 2, leaper = 3, grappler = 4, apex = 5 }
-local function applyPadEffect(st, def)
+local function applyPadEffect(st: TycoonStateData, def: GameConfig.PadDef)
 	if def.kind == "chamber" then
 		local ch = st.chamber; ch.unlocked = true
 		if def.archetype and (ARCHETYPE_RANK[def.archetype] or 0) >= (ARCHETYPE_RANK[ch.archetype] or 0) then
@@ -712,7 +1077,7 @@ local function applyPadEffect(st, def)
 		if def.speedMult then st.speedMult *= def.speedMult end
 		if def.magnetMult then st.magnetMult *= def.magnetMult end
 		updateChamberVisual(st)
-	elseif def.kind == "income" then st.incomeRate += def.rate
+	elseif def.kind == "income" then st.incomeRate += (def.rate :: number)
 	elseif def.kind == "selfGear" then
 		if def.gear == "dash" then st.hasDash = true
 		elseif def.gear == "leap" then st.hasLeap = true
@@ -721,7 +1086,12 @@ local function applyPadEffect(st, def)
 		elseif def.gear == "speed" then st.walkSpeedMult = (st.walkSpeedMult or 1.0) * 1.30
 		elseif def.gear == "cooldown" then st.dashCdMult = (st.dashCdMult or 1.0) * 0.65
 		elseif def.gear == "magnet" then st.playerMagnetMult = (st.playerMagnetMult or 1.0) * 1.55
-		elseif def.gear == "combo" then st.comboBonus = (st.comboBonus or 0) + 0.30; st.comboWindowBonus = (st.comboWindowBonus or 0) + 6.0
+		elseif def.gear == "combo" then
+			-- A bonus bigger than the exact currency domain cannot be represented
+			-- by even a one-unit payout. Reject that tuning; keep fractional tuning.
+			local bonus = economyNonnegNumber("SELF_COMBO_MULT_BONUS", 0.30, MAX_ACCOUNT_INTEGER)
+			st.comboBonus = math.min(MAX_ACCOUNT_INTEGER, (st.comboBonus or 0) + bonus)
+			st.comboWindowBonus = (st.comboWindowBonus or 0) + 6.0
 		elseif def.gear == "impulse" then st.impulseMult = (st.impulseMult or 1.0) * 1.20 end
 	elseif def.kind == "utility" then
 		if def.effect == "gemRefiner" then st.gemRefiner = (st.gemRefiner or 0) + (def.mult or 0.30)
@@ -730,38 +1100,38 @@ local function applyPadEffect(st, def)
 		elseif def.effect == "surveyLens" then st.surveyLens = true
 		elseif def.effect == "compound" then st.compoundVault = true; st.nextInterestAt = os.clock() + 60 end
 	elseif def.kind == "launcher" then
-		st.maxLauncherTier = math.max(st.maxLauncherTier or 1, def.targetTier)
+		st.maxLauncherTier = math.max(st.maxLauncherTier or 1, def.targetTier :: number)
 		if st.baseFolder then
 			local pads = st.baseFolder:FindFirstChild("Pads")
 			local pad = pads and pads:FindFirstChild(def.id)
-			if pad then buildLauncherPad(st.baseFolder, pad, def.targetTier) end
+			if pad then buildLauncherPad(st.baseFolder, pad :: BasePart, def.targetTier :: number) end
 		end
 	end
 end
 _G.ApplyPadEffect = applyPadEffect
 
-local function tryBuyPad(st, padId, freeGrant)
+local function tryBuyPad(st: TycoonStateData, padId, freeGrant)
 	if not st or not st.baseFolder then return false end
-	if not freeGrant and not st.dataLoaded then return false end
+	if not freeGrant and (not st.dataLoaded or not hasValidLedger(st)) then return false end
 	local def = nil
 	for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do if d.id == padId then def = d; break end end
 	if not def or st.ownedPads[def.id] then return false end
 	if not freeGrant and not padReqMet(st, def) then return false end
 	if not freeGrant then
-		if getBalance(st, def.currency) < def.cost then return false end
-		addBalance(st, def.currency, -def.cost)
+		if not isAccountInteger(def.cost) or getBalance(st, def.currency) < def.cost then return false end
+		if addBalance(st, def.currency, -def.cost) ~= -def.cost then return false end
 	end
 	st.ownedPads[def.id] = true
 	local pads = st.baseFolder:FindFirstChild("Pads")
 	local pad = pads and pads:FindFirstChild(def.id)
 	if pad then
-		pad:SetAttribute("Purchased", true); pad:SetAttribute("Visible", false)
-		pad.Transparency = 1
-		local topBtn = pad:FindFirstChild("BtnTop"); if topBtn then topBtn.Transparency = 1 end
-		local tr = pad:FindFirstChild("PadTrim"); if tr then tr.Transparency = 1 end
-		local bg = pad:FindFirstChild("LabelGui"); if bg then bg.Enabled = false end
+		pad:SetAttribute("Purchased", true); pad:SetAttribute("Visible", false);
+		(pad :: BasePart).Transparency = 1
+		local topBtn = pad:FindFirstChild("BtnTop"); if topBtn then (topBtn :: BasePart).Transparency = 1 end
+		local tr = pad:FindFirstChild("PadTrim"); if tr then (tr :: BasePart).Transparency = 1 end
+		local bg = pad:FindFirstChild("LabelGui"); if bg then (bg :: BillboardGui).Enabled = false end
 		setStarterBeaconVisible(pad, false)
-		spawnBuiltProp(st, pad, def)
+		spawnBuiltProp(st, pad :: BasePart, def)
 	end
 	applyPadEffect(st, def)
 	refreshPadVisibility(st)
@@ -772,7 +1142,7 @@ _G.BuyPad = tryBuyPad
 
 AscendNowRE.OnServerEvent:Connect(function(plr)
 	local st = TycoonState[plr.UserId]
-	if not st or not st.dataLoaded then return end
+	if not st or not st.dataLoaded or not hasValidLedger(st) or st.ascensionCount >= MAX_ACCOUNT_INTEGER then return end
 	local gain = pendingAstralShards(st)
 	if gain <= 0 then
 		firePriorityToast(st, "Reach $100K lifetime Cash to Ascend!", 0, 0, Color3.fromRGB(255, 132, 92))
@@ -818,20 +1188,20 @@ end)
 BuyPerkRE.OnServerEvent:Connect(function(plr, perkId)
 	local st = TycoonState[plr.UserId]
 	local def = typeof(perkId) == "string" and PERK_BY_ID[perkId] or nil
-	if not st or not st.dataLoaded or not def then return end
+	if not st or not st.dataLoaded or not def or not hasValidLedger(st) or not isAccountInteger(def.cost) then return end
 	st.perks = st.perks or {}
 	if st.perks[perkId] then return end
 	if (st.astralShards or 0) < def.cost then return end
+	if perkId == "perk_dash" and not st.ownedPads.self_dash then
+		if not tryBuyPad(st, "self_dash", true) then return end
+	end
 	st.astralShards -= def.cost
 	st.perks[perkId] = true
-	if perkId == "perk_dash" and not st.ownedPads.self_dash then
-		tryBuyPad(st, "self_dash", true)
-	end
 	if _G.SavePlayerData then _G.SavePlayerData(plr, true) end
 	firePriorityToast(st, "PERK UNLOCKED: " .. def.name, 0, 0, def.color)
 end)
 
-local function newTycoonState(plrOrNil, ownerName, baseFolder, isVirtual)
+local function newTycoonState(plrOrNil: Player?, ownerName: string, baseFolder: Instance?, isVirtual: boolean?): TycoonStateData
 	return {
 		player = plrOrNil, ownerName = ownerName, isVirtual = isVirtual or false, baseFolder = baseFolder,
 		ownedPads = {},
@@ -848,13 +1218,13 @@ local function newTycoonState(plrOrNil, ownerName, baseFolder, isVirtual)
 		gemFrac = 0, cloneGemFrac = 0,
 		discoveredBlocks = {}, playerClearedBlocks = {},
 		masteredTiers = { false, false, false, false, false },
-		roomClearCd = {}, clearedVersion = 0, savedWorldSeed = nil,
+		roomClearCd = {}, clearedVersion = 0, savedWorldSeed = nil, lastDashSrv = nil, lastGrapSrv = nil, lastLeapSrv = nil, lastPhoenix = nil, lastSpecSwap = nil,
 		dataLoaded = (isVirtual == true),
 		totalPlayerClears = 0, bestStreak = 0, ascensionCount = 0,
 		relics = {}, equippedRelics = {},
 		relicSpeedMult = 1.0, relicGemAdd = 0.0, relicRateMult = 1.0, relicMagnetMult = 1.0, relicExploreMult = 1.0, hasPhoenix = false,
 		astralShards = 0, totalShardsEarned = 0, lifetimeCash = 0, perks = {},
-		cash = GameConfig.ECONOMY.START_CASH, gems = 0, crystals = 0,
+		cash = boundedReward(GameConfig.ECONOMY.START_CASH), gems = 0, crystals = 0,
 		claimsByTier = { 0, 0, 0, 0, 0 },
 	}
 end
@@ -866,7 +1236,7 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 	local st = resolveState(ownerOrSt)
 	local cw = _G.CurrentWorld
 	local bm = cw and cw.blocks and cw.blocks[roomId]
-	if not st or not st.dataLoaded or not bm then return false end
+	if not st or not st.dataLoaded or not hasValidLedger(st) or not hasValidClearCounters(st) or not bm then return false end
 	local now = os.clock()
 	local nowEpoch = os.time()
 	local isPlayer = (sourceLabel == "player")
@@ -892,6 +1262,7 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 	local hasGolden = (st.perks and st.perks.perk_golden) == true
 
 	local cashGain, gemGain, tag
+	local advanceStreak = false
 	if isPlayer then
 		expireFlow(st, now)
 		st.discoveredBlocks[roomId] = true
@@ -913,15 +1284,13 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 			st.lastManualClaim = now
 			st.lastManualClear = now
 			st.echoHeatProcs = 0
-			local heatAdd = (GameConfig.ECONOMY.STREAK_PER_GRAB or 0.25) + (ti - 1) * (GameConfig.ECONOMY.STREAK_TIER_BONUS or 0.25)
-			st.unbankedHeat = math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, (st.unbankedHeat or 0) + heatAdd)
-			st.unbankedRawCash = (st.unbankedRawCash or 0) + baseCash
+			advanceStreak = true
 			st.lastClearedRoomId = roomId
 		else
 			effCombo = 0
 			st.combo = 0
 		end
-		st.totalPlayerClears = (st.totalPlayerClears or 0) + 1
+		st.totalPlayerClears = math.min(MAX_ACCOUNT_INTEGER, (st.totalPlayerClears or 0) + 1)
 		if st.ownedPads and st.ownedPads.vault_tube_2 then st.kineticUntil = now + 20.0 end
 
 		local firstMult = firstClear and (GameConfig.ECONOMY.FIRST_CLEAR_MULT or 2.2) or 1.0
@@ -929,7 +1298,7 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 		local exploreMult = firstClear and (st.relicExploreMult or 1.0) or 1.0
 		local flowBonus = (st.flowStacks or 0) * (GameConfig.EVENTS.FLOW_BONUS_PER_STACK or 0.10)
 		local mult = (1.0 + effCombo + (st.comboBonus or 0) + flowBonus) * (st.solarAura or 1.0) * modCash * stormCash * shardMult * firstMult * surveyMult * exploreMult
-		cashGain = math.max(1, math.floor(baseCash * mult))
+		cashGain = boundedReward(baseCash * mult, 1)
 		local exactGems = baseGems * (firstClear and 1.5 or 1.0) * modGem * stormGem
 		local flatBonus = (firstClear and hasGolden) and 1.0 or 0
 		gemGain = addGemReward(st, exactGems, false, flatBonus)
@@ -945,9 +1314,12 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 				end
 				if allDone then
 					st.masteredTiers[ti] = true
-					local mCash = math.floor(baseCash * (GameConfig.ECONOMY.TIER_MASTERY_CASH_MULT or 3.0) * shardMult * modCash * stormCash)
-					local mGems = addGemReward(st, math.max(2, baseGems * (GameConfig.ECONOMY.TIER_MASTERY_GEM_MULT or 2.0)) * modGem * stormGem, false, 0)
-					addBalance(st, "Cash", mCash)
+					-- SOLAR_AURA_APPLIES_TO_GEMS governs non-mastery gem payouts;
+					-- SOLAR_AURA_APPLIES_TO_MASTERY governs both mastery cash and mastery gems once, never double-multiplied.
+					local masteryAura = economyBool("SOLAR_AURA_APPLIES_TO_MASTERY", false) and getSolarAuraMult(st) or 1.0
+					local mCash = boundedReward(baseCash * (GameConfig.ECONOMY.TIER_MASTERY_CASH_MULT or 3.0) * shardMult * modCash * stormCash * masteryAura)
+					local mGems = addGemRewardInternal(st, math.max(2, baseGems * (GameConfig.ECONOMY.TIER_MASTERY_GEM_MULT or 2.0)) * modGem * stormGem * masteryAura, false, 0, false)
+					mCash = addBalance(st, "Cash", mCash)
 					if not st.isVirtual and st.player and st.player.Parent then
 						RareAlertRE:FireClient(st.player, string.format("TIER %d MASTERED! +$%d +%d◆", ti, mCash, mGems), GameConfig.WORLD_TIERS[ti].color)
 					end
@@ -959,23 +1331,27 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 		st.discoveredBlocks[roomId] = true
 		local spec = getSpec(st)
 		local activityMult = cloneEconomyMultiplier(st, now)
-		cashGain = math.max(activityMult == 1.0 and 1 or 0, math.floor(baseCash * (GameConfig.ECONOMY.CLONE_CLEAR_MULT or 0.25) * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult * activityMult))
+		cashGain = boundedReward(baseCash * (GameConfig.ECONOMY.CLONE_CLEAR_MULT or 0.25) * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult * activityMult, activityMult == 1.0 and 1 or 0)
 		gemGain = addGemReward(st, baseGems * (GameConfig.ECONOMY.CLONE_GEM_MULT or 0.20) * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
-		if st.echoLink and not st.onHub and (now - (st.lastManualClear or -999)) <= 45.0 and (st.echoHeatProcs or 0) < 4 then
+		if st.echoLink and (st.unbankedRawCash or 0) > 0 and not st.onHub and (now - (st.lastManualClear or -999)) <= 45.0 and (st.echoHeatProcs or 0) < 4 then
 			st.unbankedHeat = math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, (st.unbankedHeat or 0) + 0.05)
 			st.echoHeatProcs = (st.echoHeatProcs or 0) + 1
 		end
 		tag = (sourceLabel or "Clone") .. " cleared " .. bm.name
 	end
 
-	addBalance(st, "Cash", cashGain)
+	cashGain = addBalance(st, "Cash", cashGain)
+	if advanceStreak then
+		accrueStreak(st, baseCash, (GameConfig.ECONOMY.STREAK_PER_GRAB or 0.25) + (ti - 1) * (GameConfig.ECONOMY.STREAK_TIER_BONUS or 0.25))
+	end
 	if st.claimsByTier then st.claimsByTier[ti] = (st.claimsByTier[ti] or 0) + 1 end
 	notifyQuestWithPriority(st, "clear_rooms", 1, ti)
 	notifyQuestWithPriority(st, "clear_tier", 1, ti)
 	if st.isVirtual then
-		st.crystals = (st.crystals or 0) + 1
+		st.crystals = math.min(MAX_ACCOUNT_INTEGER, (st.crystals or 0) + 1)
 	elseif st.player and st.player.Parent then
-		st.player.leaderstats.Crystals.Value += 1
+		local counter = ((st.player :: unknown) :: {leaderstats: {Crystals: IntValue}}).leaderstats.Crystals
+		counter.Value = math.min(MAX_ACCOUNT_INTEGER, counter.Value + 1)
 		if isPlayer then
 			firePriorityToast(st, tag, cashGain, gemGain, firstClear and Color3.fromRGB(98, 255, 162) or GameConfig.WORLD_TIERS[ti].color, now)
 		else
@@ -1035,7 +1411,7 @@ end)
 
 local function setupPlayer(plr)
 	local ls = Instance.new("Folder", plr); ls.Name = "leaderstats"
-	local cash = Instance.new("IntValue", ls); cash.Name = "Cash"; cash.Value = GameConfig.ECONOMY.START_CASH
+	local cash = Instance.new("IntValue", ls); cash.Name = "Cash"; cash.Value = boundedReward(GameConfig.ECONOMY.START_CASH)
 	local gems = Instance.new("IntValue", ls); gems.Name = "Gems"; gems.Value = 0
 	local cr = Instance.new("IntValue", ls); cr.Name = "Crystals"; cr.Value = 0
 
@@ -1157,7 +1533,7 @@ end
 RecallToBaseRE.OnServerEvent:Connect(function(plr)
 	local st = TycoonState[plr.UserId]
 	local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-	if not st or not st.dataLoaded or not st.baseFolder or not hrp then return end
+	if not st or not st.dataLoaded or not st.baseFolder or not hrp or not hasValidLedger(st) then return end
 	local now = os.clock()
 	if (now - (st.lastRecall or -999)) < 3.0 then return end
 	local cloneWorld = workspace:FindFirstChild("CloneWorld")
@@ -1180,7 +1556,7 @@ RecallToBaseRE.OnServerEvent:Connect(function(plr)
 	if (st.unbankedHeat or 0) >= 0.14 then
 		bankStreak(st, true, now)
 	end
-	LaunchPlayerRE:FireClient(plr, st.baseFolder.Spawn.CFrame + Vector3.new(0, 4, 0), -1)
+	(LaunchPlayerRE :: RemoteEvent):FireClient(plr, ((st.baseFolder :: unknown) :: {Spawn: BasePart}).Spawn.CFrame + Vector3.new(0, 4, 0), -1)
 end)
 
 SetChamberSpecRE.OnServerEvent:Connect(function(plr, sid)
@@ -1208,7 +1584,7 @@ Players.PlayerRemoving:Connect(function(plr)
 	TycoonState[plr.UserId] = nil
 end)
 
-local function pushStateSync(st)
+local function pushStateSync(st: TycoonStateData)
 	if not st or st.isVirtual or not st.player or not st.player.Parent then return end
 	local now = os.clock()
 	local isStudio = RunService:IsStudio()
@@ -1231,9 +1607,8 @@ local function pushStateSync(st)
 	end
 	local discCount = 0
 	for _, ok in pairs(st.discoveredBlocks or {}) do if ok then discCount += 1 end end
-	local ls = st.player:FindFirstChild("leaderstats")
-	local cashBal = ls and ls.Cash.Value or 0
-	local gemBal = ls and ls.Gems.Value or 0
+	local cashBal = getBalance(st, "Cash")
+	local gemBal = getBalance(st, "Gems")
 	local affordablePads = 0
 	local nextUpgrade = nil
 	local bestSort = math.huge
@@ -1248,8 +1623,6 @@ local function pushStateSync(st)
 			end
 		end
 	end
-	local modSpd = (cw and cw.modifier and cw.modifier.speedMult) or 1.0
-	local stormSpd = (ev and ev.stormSpeedMult) or 1.0
 	local cloneCashPerSec, cloneGemsPerMin = pruneCloneEarnings(st, now)
 	StateSyncRE:FireClient(st.player, {
 		cash = cashBal,
@@ -1285,7 +1658,7 @@ local function pushStateSync(st)
 		hasDash = st.hasDash, hasLeap = st.hasLeap, hasGrapple = st.hasGrapple,
 		hasStarterGear = st.ownedPads.self_dash == true or st.ownedPads.self_speed == true,
 		tetherBoost = st.tetherBoost, dashCdMult = st.dashCdMult, impulseMult = st.impulseMult,
-		speedMult = (st.walkSpeedMult or 1.0) * (st.relicSpeedMult or 1.0) * stormSpd * modSpd,
+		speedMult = (st.walkSpeedMult or 1.0) * (st.relicSpeedMult or 1.0),
 		clearedVersion = st.clearedVersion or 0,
 		clearedRooms = clearedRooms,
 		playerCleared = playerCleared,
@@ -1332,8 +1705,9 @@ task.spawn(function()
 			local onHub = false
 			if hrp and hubFloor then
 				-- Floor is centered at baseCF local Z=+2, Y=-1.8! Shift back to baseCF datum!
-				local baseCF = hubFloor.CFrame * CFrame.new(0, hubFloor.Size.Y * 0.5, -2)
-				local loc = baseCF:PointToObjectSpace(hrp.Position)
+				local floorPart = hubFloor :: BasePart
+				local baseCF = floorPart.CFrame * CFrame.new(0, floorPart.Size.Y * 0.5, -2)
+				local loc = baseCF:PointToObjectSpace((hrp :: BasePart).Position)
 				local mp = GameConfig.MAP
 				local inMain = (loc.X >= mp.BASE_X_MIN and loc.X <= mp.BASE_X_MAX and loc.Z >= mp.BASE_Z_MIN and loc.Z <= mp.BASE_Z_MAX)
 				local inBelv = (loc.X >= mp.BELV_X_MIN and loc.X <= mp.BELV_X_MAX and loc.Z > mp.BASE_Z_MAX and loc.Z <= mp.BELV_Z_MAX)
@@ -1368,7 +1742,7 @@ task.spawn(function()
 						nb.Size = Vector3.new(12.0, 2.2, 2.2); nb.Anchored = true; nb.CanCollide = false; nb.CastShadow = false
 						nb.Material = Enum.Material.Neon; nb.Color = Color3.fromRGB(255, 224, 96); nb.Transparency = 0.58
 					end
-					nb.CFrame = bestPad.CFrame * CFrame.new(0, 6.2, 0) * CFrame.Angles(0, 0, math.rad(90))
+					(nb :: BasePart).CFrame = (bestPad :: BasePart).CFrame * CFrame.new(0, 6.2, 0) * CFrame.Angles(0, 0, math.rad(90))
 				elseif nb then
 					nb:Destroy()
 				end
@@ -1386,8 +1760,8 @@ end)
 
 -- Passive income policy. Existing GameConfig retains the legacy kinetic boost and
 -- interest behavior until the explicit redesigned economy fields are introduced.
-local function tickPassiveEconomy(st, now, modCash)
-	if not st.dataLoaded then return end
+local function tickPassiveEconomy(st: TycoonStateData, now: number, modCash: number)
+	if not st.dataLoaded or not hasValidLedger(st) then return end
 	local econ = GameConfig.ECONOMY
 	local shardMult = 1.0 + (st.astralShards or 0) * (econ.SHARD_MULT or 0.5)
 	local tubeWindow = econ.TUBE_KINETIC_WINDOW_SEC
@@ -1396,7 +1770,7 @@ local function tickPassiveEconomy(st, now, modCash)
 		-- New pad rates are labelled as active rates; no extra legacy 2x multiplier.
 		local kinetic = (not tubeNewPolicy and now < (st.kineticUntil or 0)) and 2.0 or 1.0
 		local mult = kinetic * (st.solarAura or 1.0) * shardMult * modCash
-		addBalance(st, "Cash", math.floor(st.incomeRate * mult))
+		addBalance(st, "Cash", boundedReward(st.incomeRate * mult))
 	end
 	if st.compoundVault and now >= (st.nextInterestAt or math.huge) then
 		-- Advance even while inactive: no catch-up interest for AFK time.
@@ -1414,7 +1788,7 @@ local function tickPassiveEconomy(st, now, modCash)
 		local roomCash = econ.ROOM_CLEAR_CASH[maxTier] or 60
 		local cap = legacy and math.max(2500, math.floor(roomCash * 1.5)) or math.floor(roomCash * capMult * shardMult)
 		local rate = legacy and 0.05 or configuredRate
-		local interest = math.min(cap, math.floor(bal * rate))
+		local interest = boundedReward(math.min(cap, bal * rate))
 		if interest > 0 then addBalance(st, "Cash", interest) end
 	end
 end

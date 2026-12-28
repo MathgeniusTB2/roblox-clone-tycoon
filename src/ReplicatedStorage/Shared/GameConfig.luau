@@ -45,10 +45,8 @@ GameConfig.WORLD_GEN = {
 	CELL_STUDS = 48,          -- 48 studs/cell (13.45m) -> 4x4 room = 192x192 studs!
 	ROTATION_SECONDS = 600,   -- Entire world randomly swaps every 10 minutes!
 	MODIFIERS = {
-		{ id = "golden_tide",   label = "Golden Tide (+25% Cash)",      cashMult = 1.25, gemMult = 1.00, speedMult = 1.00, grav = 196.2, col = Color3.fromRGB(246, 206, 86) },
-		{ id = "aether_gust",   label = "Aether Gust (+20% Speed)",     cashMult = 1.05, gemMult = 1.05, speedMult = 1.20, grav = 196.2, col = Color3.fromRGB(92, 224, 248) },
-		{ id = "starlight",     label = "Starlight Shift (+35% ◆)",     cashMult = 1.00, gemMult = 1.35, speedMult = 1.00, grav = 196.2, col = Color3.fromRGB(186, 142, 255) },
-		{ id = "low_grav_gale", label = "Low-Gravity Squall",           cashMult = 1.10, gemMult = 1.10, speedMult = 1.10, grav = 132.0, col = Color3.fromRGB(132, 242, 184) },
+		{ id = "golden_tide",   label = "Golden Tide (+25% Cash)",      cashMult = 1.25, gemMult = 1.00, col = Color3.fromRGB(246, 206, 86) },
+		{ id = "starlight",     label = "Starlight Shift (+35% ◆)",     cashMult = 1.00, gemMult = 1.35, col = Color3.fromRGB(186, 142, 255) },
 	},
 	NAME_A = { "Amber", "Zephyr", "Azure", "Solar", "Gilded", "Sunken", "Clockwork", "Radiant" },
 	NAME_B = { "Tide", "Belfry", "Crown", "Viaduct", "Orrery", "Spire", "Compass", "Archipelago" },
