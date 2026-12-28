@@ -59,18 +59,30 @@ local function safeCurrencyInt(value: number, minValue: number?): number
 end
 
 local function addCurrencyClamped(current: number, delta: number): number
+	local base = current
+	if base ~= base or base < 0 then
+		base = 0
+	elseif base >= MAX_SAFE_CURRENCY then
+		base = MAX_SAFE_CURRENCY
+	end
+	if delta ~= delta then
+		return base
+	end
 	if delta > 0 then
-		if current >= MAX_SAFE_CURRENCY - delta then
+		if base >= MAX_SAFE_CURRENCY or delta >= MAX_SAFE_CURRENCY then
 			return MAX_SAFE_CURRENCY
 		end
-		local sum = current + delta
-		if sum ~= sum or sum >= MAX_SAFE_CURRENCY then
+		local sum = base + delta
+		if sum >= MAX_SAFE_CURRENCY then
 			return MAX_SAFE_CURRENCY
 		end
 		return sum
 	end
-	local sum = current + delta
-	if sum ~= sum or sum <= -math.huge then
+	if delta <= -base then
+		return 0
+	end
+	local sum = base + delta
+	if sum ~= sum or sum <= 0 then
 		return 0
 	end
 	if sum >= MAX_SAFE_CURRENCY then
@@ -372,17 +384,22 @@ local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: b
 	local key = useCloneFrac and "cloneGemFrac" or "gemFrac"
 	local curFrac = st[key] or 0
 	if curFrac ~= curFrac or curFrac < 0 or curFrac >= math.huge then curFrac = 0 end
-	if addExact >= MAX_SAFE_CURRENCY or curFrac >= MAX_SAFE_CURRENCY - addExact then
+	if addExact >= MAX_SAFE_CURRENCY or curFrac >= MAX_SAFE_CURRENCY then
+		local before = getBalance(st, "Gems")
 		st[key] = 0
 		addBalance(st, "Gems", MAX_SAFE_CURRENCY)
-		return MAX_SAFE_CURRENCY
+		return getBalance(st, "Gems") - before
 	end
 	local total = curFrac + addExact
 	local gain = safeCurrencyInt(total + 1e-6, 0)
 	local rem = total - gain
 	st[key] = (rem == rem and rem > 0 and rem < math.huge) and rem or 0
-	if gain > 0 then addBalance(st, "Gems", gain) end
-	return gain
+	if gain > 0 then
+		local before = getBalance(st, "Gems")
+		addBalance(st, "Gems", gain)
+		return getBalance(st, "Gems") - before
+	end
+	return 0
 end
 
 local function addGemReward(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?): number
