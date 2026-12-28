@@ -85,39 +85,372 @@ local function count(set)
     for _, v in pairs(set) do if v then n += 1 end end
     return n
 end
-local function fakeRemote()
-    local r = { calls = 0 }
-    r.OnServerEvent = { Connect = function(_, handler)
-        assert(not r.handler, "Unexpected duplicate event handler")
-        r.handler = handler
-    end }
-    r.FireClient = function(self, ...) self.calls += 1 end
-    r.FireAllClients = r.FireClient
-    return r
+local forbiddenDependencies = {}
+local function rejectDependency(name)
+    -- Production routinely catches errors with pcall. Record before raising,
+    -- so even caught attempts cannot silently pass the trusted QA.
+    table.insert(forbiddenDependencies, name)
+    error("Unsupported SaveManager QA dependency: " .. name)
 end
-local function fakeBase()
-    return { FindFirstChild = function() return nil end, GetChildren = function() return {} end }
+-- Synthetic instance boundaries are deliberately narrow, not Roblox
+-- emulation. Keep one proxy per fixture so TycoonState.player and all other
+-- handler arguments retain identity; Value writes update the same fixture.
+local function auditedFixture(name, fields, writable, optionalReads)
+    return setmetatable({}, {
+        __index = function(_, key)
+            if fields[key] ~= nil or (optionalReads and optionalReads[key]) then return fields[key] end
+            rejectDependency(name .. "." .. tostring(key))
+        end,
+        __newindex = function(_, key, value)
+            local allowedType = writable and writable[key]
+            if allowedType and type(value) == (if allowedType == true then "number" else allowedType) then
+                fields[key] = value
+                return
+            end
+            rejectDependency(name .. " write " .. tostring(key))
+        end,
+    })
 end
-local function fakePlayer(id)
-    local ls = { Cash = { Value = 0 }, Gems = { Value = 0 }, Crystals = { Value = 0 } }
-    return {
-        UserId = id, Name = "SyntheticQA", Parent = true, leaderstats = ls,
-        FindFirstChild = function(_, n) return if n == "leaderstats" then ls else nil end,
-    }, ls
+-- Proxy implementation uses host tables, but the modeled engine objects
+-- report Instance via Roblox typeof() and userdata via native type().
+-- Only explicitly registered fixtures use these results; ordinary game data
+-- and library tables keep their real Luau types.
+local engineInstances = setmetatable({}, { __mode = "k" })
+local function engineFixture(name, fields, writable, optionalReads)
+    local proxy = auditedFixture(name, fields, writable, optionalReads)
+    engineInstances[proxy] = true
+    -- Lune's real Roblox Instance rejects table iteration and length, and
+    -- stringifies to its Name. Do not silently use host-table semantics.
+    local mt = getmetatable(proxy)
+    mt.__len = function()
+        rejectDependency("length of Instance " .. name)
+    end
+    mt.__iter = function()
+        rejectDependency("iteration of Instance " .. name)
+    end
+    mt.__tostring = function()
+        if type(fields.Name) ~= "string" then
+            rejectDependency("tostring of Instance with unmodeled Name: " .. name)
+        end
+        return fields.Name
+    end
+    return proxy
+end
+local function fixtureType(value)
+    if type(value) == "table" and engineInstances[value] then return "userdata" end
+    return type(value)
+end
+local function fixtureTypeof(value)
+    if type(value) == "table" and engineInstances[value] then return "Instance" end
+    return typeof(value)
+end
+local function rejectInstanceTableOperation(operation, value)
+    if type(value) == "table" and engineInstances[value] then
+        rejectDependency(operation .. " on Instance")
+    end
+end
+local function fixturePairs(...)
+    rejectInstanceTableOperation("pairs", ...)
+    return pairs(...)
+end
+local function fixtureIpairs(...)
+    rejectInstanceTableOperation("ipairs", ...)
+    return ipairs(...)
+end
+local function fixtureNext(...)
+    rejectInstanceTableOperation("next", ...)
+    return next(...)
+end
+-- The standard table library consumes ordinary tables, not Instances.
+-- Guard only its table operands (not values such as table.find's needle or
+-- table.insert's value, which may legitimately be Instances).
+local function guardFirstTable(operation, builtin)
+    return function(...)
+        rejectInstanceTableOperation(operation, ...)
+        return builtin(...)
+    end
+end
+local saveTable = table.clone(table)
+for _, name in ipairs({
+    "clear", "clone", "concat", "find", "foreach", "foreachi", "freeze",
+    "getn", "insert", "isfrozen", "maxn", "remove", "sort", "unpack",
+}) do
+    saveTable[name] = guardFirstTable("table." .. name, table[name])
+end
+saveTable.move = function(...)
+    rejectInstanceTableOperation("table.move source", ...)
+    if select("#", ...) >= 5 then
+        rejectInstanceTableOperation("table.move destination", select(5, ...))
+    end
+    return table.move(...)
+end
+-- table.create and table.pack do not consume table operands; keep them
+-- untouched. The standard library is read-only, as is this modeled copy.
+table.freeze(saveTable)
+local saveUnpack = guardFirstTable("unpack", unpack)
+local function validateReceiver(method, actual, expected)
+    if actual ~= expected then rejectDependency(method .. " (invalid receiver)") end
+end
+local function fakeRemote(name)
+    -- Keep test counters/handlers out of the modeled RemoteEvent itself.
+    -- The signal is an audited connection surface, not an Instance.
+    local record = { calls = 0 }
+    local signal
+    signal = auditedFixture(name .. ".OnServerEvent", {
+        Connect = function(self, handler)
+            validateReceiver(name .. ".OnServerEvent.Connect", self, signal)
+            assert(type(handler) == "function" and not record.handler, "Unexpected duplicate/invalid event handler")
+            record.handler = handler
+        end,
+    })
+    local remote
+    remote = engineFixture(name, {
+        Name = name:gsub("RE$", ""),
+        OnServerEvent = signal,
+        FireClient = function(self, ...)
+            validateReceiver(name .. ".FireClient", self, remote)
+            record.calls += 1
+        end,
+        FireAllClients = function(self, ...)
+            validateReceiver(name .. ".FireAllClients", self, remote)
+            record.calls += 1
+        end,
+    }, { Name = "string" })
+    return remote, record
+end
+local function directChildName(method, ...)
+    local n = select("#", ...)
+    local name, recursive = ...
+    if n < 1 or n > 2 or type(name) ~= "string" or (recursive ~= nil and recursive ~= false) then
+        rejectDependency(method .. " (unsupported arguments or recursive search)")
+    end
+    return name
+end
+local function modeledChild(method, children, knownNames, ...)
+    local name = directChildName(method, ...)
+    if not knownNames[name] then
+        rejectDependency(method .. " (unmodeled child " .. name .. ")")
+    end
+    -- Nil is meaningful only for an explicitly modeled name whose fixture
+    -- is absent. Never interpret an unsupported engine child as missing.
+    return children[name]
+end
+local function fakeBase(ownerId)
+    -- The geometry-free CrystalManager fixtures intentionally lack these
+    -- visual children used by the extracted production handlers. Real
+    -- connected players have OwnerUserId assigned by CrystalManager.
+    local knownAbsent = {
+        Spawn = true, Pads = true, SpecConsole = true,
+        CloneChamberCore = true, CloneChamberVat = true,
+        BuiltProps = true, NextAffBeacon = true,
+    }
+    local base
+    base = engineFixture("baseFolder", {
+        FindFirstChild = function(self, ...)
+            validateReceiver("baseFolder.FindFirstChild", self, base)
+            return modeledChild("baseFolder.FindFirstChild", {}, knownAbsent, ...)
+        end,
+        GetChildren = function(self, ...)
+            validateReceiver("baseFolder.GetChildren", self, base)
+            if select("#", ...) ~= 0 then rejectDependency("baseFolder.GetChildren (arguments)") end
+            return {}
+        end,
+        GetAttribute = function(self, ...)
+            validateReceiver("baseFolder.GetAttribute", self, base)
+            local name = ...
+            if select("#", ...) ~= 1 or name ~= "OwnerUserId" or ownerId == nil then
+                rejectDependency("baseFolder.GetAttribute (unmodeled attribute " .. tostring(name) .. ")")
+            end
+            return ownerId
+        end,
+    })
+    return base
+end
+-- Connected players are children of the one shared Players service, not
+-- a boolean stand-in. Fixture backing fields build the real relationships
+-- without allowing candidate code to reparent simulated Instances.
+local playersFields = { Name = "Players" }
+local mockPlayers = engineFixture("Players", playersFields)
+local statNames = { Cash = true, Gems = true, Crystals = true }
+local playerChildNames = { leaderstats = true }
+local function fakePlayer(id, connected, missing)
+    missing = missing or {}
+    local playerFields = {
+        UserId = id, Name = "SyntheticQA",
+        Parent = if connected == false then nil else mockPlayers,
+    }
+    local player = engineFixture("Player", playerFields, nil, { Character = true, Parent = true })
+    local ls
+    if not missing.leaderstats then
+        local lsFields = { Name = "leaderstats", Parent = player }
+        ls = engineFixture("leaderstats", lsFields)
+        local statFields = {}
+        for _, stat in ipairs({"Cash", "Gems", "Crystals"}) do
+            if not missing[stat] then
+                statFields[stat] = engineFixture("leaderstats." .. stat,
+                    { Name = stat, Value = 0, Parent = ls }, { Value = true })
+                lsFields[stat] = statFields[stat]
+            end
+        end
+        lsFields.FindFirstChild = function(self, ...)
+            validateReceiver("leaderstats.FindFirstChild", self, ls)
+            return modeledChild("leaderstats.FindFirstChild", statFields, statNames, ...)
+        end
+    end
+    local playerChildren = { leaderstats = ls }
+    playerFields.leaderstats = ls
+    playerFields.FindFirstChild = function(self, ...)
+        validateReceiver("Player.FindFirstChild", self, player)
+        return modeledChild("Player.FindFirstChild", playerChildren, playerChildNames, ...)
+    end
+    return player, ls
 end
 
 local G, states = {}, {}
 G.TycoonState = states
-local remotes = {}
+local remotes, remoteRecords = {}, {}
 for _, name in ipairs({"ClaimPopRE", "RareAlertRE", "EquipRelicRE", "LaunchPlayerRE", "AscendNowRE", "BuyPerkRE", "QuestSyncRE"}) do
-    remotes[name] = fakeRemote()
+    remotes[name], remoteRecords[name] = fakeRemote(name)
 end
-local stored = {}
+-- This offline fixture accepts the lossless JSON-compatible subset used
+-- by Tycoon profiles. Roblox also documents buffers, numeric-key conversion,
+-- and discouraged non-finite numbers; those behaviors are not modeled here.
+-- The traversal bounds are fixture safety budgets, not Roblox service limits.
+local function serializationError(value)
+    local active = {}
+    local visited = 0
+    local function walk(v, depth)
+        visited += 1
+        if depth > 64 or visited > 100000 then
+            return "payload exceeds QA serialization traversal budget"
+        end
+        local kind = type(v)
+        if kind == "boolean" then return nil end
+        if kind == "number" then
+            if v ~= v or math.abs(v) == math.huge then return "non-finite number outside QA payload subset" end
+            return nil
+        end
+        if kind == "string" then
+            return if utf8.len(v) == nil then "invalid UTF-8 string" else nil
+        end
+        if kind ~= "table" then return "unsupported payload type: " .. kind end
+        if getmetatable(v) ~= nil then return "table with metatable outside QA payload subset" end
+        if active[v] then return "cyclic payload table" end
+        active[v] = true
+        local countKeys, maxIndex = 0, 0
+        local arrayKeys, mapKeys = false, false
+        for key, entry in pairs(v) do
+            countKeys += 1
+            if type(key) == "string" then
+                if utf8.len(key) == nil then return "invalid UTF-8 table key" end
+                mapKeys = true
+            elseif type(key) == "number" and key >= 1 and key % 1 == 0 and key < math.huge then
+                arrayKeys = true
+                maxIndex = math.max(maxIndex, key)
+            else
+                return "table key outside QA payload subset"
+            end
+            if mapKeys and arrayKeys then return "mixed table keys outside QA payload subset" end
+            local reason = walk(entry, depth + 1)
+            if reason then return reason end
+        end
+        if arrayKeys and maxIndex ~= countKeys then return "sparse numeric table outside QA payload subset" end
+        active[v] = nil
+        return nil
+    end
+    return walk(value, 0)
+end
+local function requireSerializable(value, label)
+    local reason = serializationError(value)
+    if reason then rejectDependency(label .. ": " .. reason) end
+end
+local stored, storedInfo = {}, {}
+local transformActive = false
+-- Model the documented existing-key snapshot and simple metadata/user-ID
+-- returns. No claim of network, concurrent retries, real versions or limits.
+local function keyInfo(key)
+    if stored[key] == nil then return nil end
+    local info = assert(storedInfo[key], "QA existing key has no key info")
+    local snapshot = copy(info)
+    local proxy
+    proxy = engineFixture("DataStoreKeyInfo", {
+        CreatedTime = snapshot.created,
+        UpdatedTime = snapshot.updated,
+        Version = snapshot.version,
+        GetUserIds = function(self, ...)
+            validateReceiver("DataStoreKeyInfo.GetUserIds", self, proxy)
+            if select("#", ...) ~= 0 then rejectDependency("DataStoreKeyInfo.GetUserIds (arguments)") end
+            return copy(snapshot.userIds)
+        end,
+        GetMetadata = function(self, ...)
+            validateReceiver("DataStoreKeyInfo.GetMetadata", self, proxy)
+            if select("#", ...) ~= 0 then rejectDependency("DataStoreKeyInfo.GetMetadata (arguments)") end
+            return copy(snapshot.metadata)
+        end,
+    })
+    return proxy
+end
+local function validatedUserIds(value)
+    if value == nil then return {} end
+    if type(value) ~= "table" then rejectDependency("UpdateAsync user IDs must be an array") end
+    local countIds = 0
+    for index, id in pairs(value) do
+        if type(index) ~= "number" or index < 1 or index % 1 ~= 0 or
+            type(id) ~= "number" or id <= 0 or id % 1 ~= 0 or id == math.huge then
+            rejectDependency("UpdateAsync unsupported user-ID array")
+        end
+        countIds += 1
+    end
+    if countIds ~= #value then rejectDependency("UpdateAsync sparse user-ID array") end
+    requireSerializable(value, "UpdateAsync user IDs")
+    return copy(value)
+end
+local function validatedMetadata(value)
+    if value == nil then return {} end
+    if type(value) ~= "table" then rejectDependency("UpdateAsync metadata must be a table") end
+    for key, entry in pairs(value) do
+        local kind = type(entry)
+        if type(key) ~= "string" or (kind ~= "string" and kind ~= "boolean" and kind ~= "number")
+            or (kind == "number" and (entry ~= entry or math.abs(entry) == math.huge)) then
+            rejectDependency("UpdateAsync unsupported metadata entry")
+        end
+    end
+    requireSerializable(value, "UpdateAsync metadata")
+    return copy(value)
+end
 local store = {
-    GetAsync = function(_, k) return copy(stored[k]) end,
-    UpdateAsync = function(_, k, update)
-        stored[k] = copy(update(copy(stored[k])))
-        return copy(stored[k])
+    GetAsync = function(_, key)
+        if transformActive then rejectDependency("DataStore.GetAsync inside UpdateAsync transform") end
+        return copy(stored[key]), keyInfo(key)
+    end,
+    UpdateAsync = function(_, key, update)
+        if transformActive then rejectDependency("DataStore.UpdateAsync inside UpdateAsync transform") end
+        local previous, previousInfo = copy(stored[key]), keyInfo(key)
+        local violationsBefore = #forbiddenDependencies
+        transformActive = true
+        local result = table.pack(pcall(update, previous, previousInfo))
+        transformActive = false
+        if not result[1] then error(result[2]) end
+        if #forbiddenDependencies ~= violationsBefore then error("Unsupported dependency inside UpdateAsync transform") end
+        if result.n > 4 then rejectDependency("UpdateAsync unsupported transform return values") end
+        local nextValue = result[2]
+        -- A nil transform cancels both the value and metadata update.
+        if nextValue == nil then return nil end
+        -- Reject unsupported data before recursively copying or changing either
+        -- the value or its metadata/version. Candidate pcall cannot hide it.
+        requireSerializable(nextValue, "DataStore UpdateAsync payload")
+        local userIds = validatedUserIds(result[3])
+        local metadata = validatedMetadata(result[4])
+        local oldInfo = storedInfo[key]
+        local now = math.floor(clock * 1000)
+        local revision = if oldInfo then oldInfo.revision + 1 else 1
+        stored[key] = copy(nextValue)
+        storedInfo[key] = {
+            created = if oldInfo then oldInfo.created else now,
+            updated = now, revision = revision, version = "qa-" .. tostring(revision),
+            userIds = userIds, metadata = metadata,
+        }
+        return copy(stored[key]), keyInfo(key)
     end,
 }
 local configModule = {}
@@ -130,7 +463,6 @@ local env = {
     buildLauncherPad = function() end,
     task = { wait = function(dt) clock += dt or 0 end },
     os = { clock = function() return clock end, time = function() return math.floor(clock) end },
-    store = store, savingLocks = {}, activeSaveCount = 0,
     game = { GetService = function(_, name)
         assert(name == "ReplicatedStorage", "Unexpected engine service in QA: " .. tostring(name))
         return { Shared = { GameConfig = configModule } }
@@ -146,23 +478,341 @@ local sections = {
     throughLine(crystal, "tier/flow helpers", "local function getSpec(", "_G.ServerAddFlow = serverAddFlow"),
     between(crystal, "reset visual/chamber cleanup", "local function resetBaseVisuals(", "local function resetBase("),
     beforeScheduler(crystal, "purchase/ascension/clear callbacks", "local ARCHETYPE_RANK =", "_G.ClearRoom = function("),
-    beforeScheduler(quest, "quest callbacks", "local function rollQuest(", "_G.NotifyQuestEvent = function("),
-    between(save, "save/load callbacks", "local function retryAsync(", "game:BindToClose(function("),
+    -- Start at the last remote binding so lexical declarations before rollQuest
+    -- are included. The already-injected ClaimPopRE mock accepts its Name assignment.
+    beforeScheduler(quest, "quest callbacks", 'ClaimPopRE.Name = "ClaimPop"', "_G.NotifyQuestEvent = function("),
 }
 local api = luau.load(table.concat(sections, "\n") .. [[
 return {new=newTycoonState,buy=tryBuyPad,balance=getBalance,add=addBalance,
     bank=bankStreak,relic=rollRelicDrop,req=padReqMet,playerTier=getMaxPlayerTier,
     cloneTier=getMaxCloneTier,gem=addGemReward,ensureQuests=ensureQuests,
-    save=savePlayer,load=loadPlayer,pending=pendingAstralShards}
+    pending=pendingAstralShards}
 ]], { environment = env, debugName = "candidate gameplay handlers (named boundaries)" })()
-for _, name in ipairs({"new", "buy", "balance", "add", "bank", "relic", "req", "playerTier", "cloneTier", "gem", "ensureQuests", "save", "load", "pending"}) do
+-- Keep the complete lexical prefix of this module, including its own local
+-- store, locks and any helpers preceding retryAsync. Stop before shutdown
+-- registration; neither that callback nor the following scheduler is run.
+-- A separate lexical chunk prevents accidental coupling to other modules.
+-- This is the SaveManager runtime contract exercised by this offline suite,
+-- not a universal Roblox sandbox or protection against hostile candidate code.
+-- Only modeled hooks are exposed; shared state references remain live.
+local saveGlobalKeys = {
+    TycoonState = true, CurrentWorld = true, BuyPad = true,
+    SavePlayerData = true, LoadPlayerData = true,
+}
+local saveGlobals = setmetatable({}, {
+    __index = function(_, key)
+        if saveGlobalKeys[key] then return G[key] end
+        rejectDependency("_G." .. tostring(key))
+    end,
+    __newindex = function(_, key, value)
+        if (key == "SavePlayerData" or key == "LoadPlayerData") and type(value) == "function" then
+            G[key] = value
+            return
+        end
+        rejectDependency("_G write " .. tostring(key))
+    end,
+})
+local saveEnv = {
+    _G = saveGlobals,
+    os = auditedFixture("os", {
+        clock = function(...)
+            if select("#", ...) ~= 0 then rejectDependency("os.clock (arguments)") end
+            return env.os.clock()
+        end,
+        time = function(...)
+            if select("#", ...) ~= 0 then rejectDependency("os.time (arguments)") end
+            return env.os.time()
+        end,
+    }),
+}
+local storeRequests = {}
+local function strictMock(name, methods)
+    -- Keep methods behind the proxy as well: writes to existing members must
+    -- pass through the same read-only audit as writes to unknown members.
+    return engineFixture(name, methods)
+end
+local function validateStoreKey(key)
+    if type(key) ~= "string" or not key:match("^u_%-?%d+$") then
+        rejectDependency("DataStore key outside player namespace: " .. tostring(key))
+    end
+end
+local mockStore
+mockStore = strictMock("DataStore", {
+    GetAsync = function(self, ...)
+        validateReceiver("DataStore.GetAsync", self, mockStore)
+        if select("#", ...) ~= 1 then rejectDependency("DataStore.GetAsync (argument count/options)") end
+        local key = ...
+        validateStoreKey(key)
+        return store.GetAsync(self, key)
+    end,
+    UpdateAsync = function(self, ...)
+        validateReceiver("DataStore.UpdateAsync", self, mockStore)
+        if select("#", ...) ~= 2 then rejectDependency("DataStore.UpdateAsync (argument count/options)") end
+        local key, transform = ...
+        validateStoreKey(key)
+        if type(transform) ~= "function" then rejectDependency("DataStore.UpdateAsync (non-function transform)") end
+        return store.UpdateAsync(self, key, transform)
+    end,
+})
+-- Prove the synthetic store's nil transform mimics Roblox cancellation, using
+-- an isolated fixture key that is removed before loading candidate handlers.
+local abortKey = "u_-987654321"
+assert(stored[abortKey] == nil, "QA abort fixture key already in use")
+local emptyValue, emptyInfo = mockStore:GetAsync(abortKey)
+assert(emptyValue == nil and emptyInfo == nil, "QA missing key must return nil value and key info")
+local initialValue, initialInfo = mockStore:UpdateAsync(abortKey, function(previous, info)
+    assert(previous == nil and info == nil, "QA new-key transform must receive nil value and key info")
+    return { cash = 113 }, { 123 }, { fixture = "retained" }
+end)
+assert(initialValue.cash == 113 and initialInfo:GetUserIds()[1] == 123 and initialInfo:GetMetadata().fixture == "retained",
+    "QA updated value and metadata must be returned")
+assert(fixtureType(initialInfo) == "userdata" and fixtureTypeof(initialInfo) == "Instance"
+    and fixtureType(initialValue) == "table" and fixtureTypeof(initialValue) == "table",
+    "QA DataStoreKeyInfo and stored value must expose their distinct types")
+assert(mockStore:UpdateAsync(abortKey, function(previous, info)
+    assert(previous.cash == 113 and info:GetUserIds()[1] == 123 and info:GetMetadata().fixture == "retained",
+        "QA existing transform must receive value and key info")
+    return nil
+end) == nil, "QA cancelled update must return nil")
+local cancelledValue, cancelledInfo = mockStore:GetAsync(abortKey)
+assert(cancelledValue.cash == 113 and cancelledInfo.Version == initialInfo.Version
+    and cancelledInfo:GetMetadata().fixture == "retained" and cancelledInfo:GetUserIds()[1] == 123,
+    "QA cancelled update must preserve value and metadata")
+assert(not pcall(function() mockStore:UpdateAsync(abortKey, function() error("QA transform failure") end) end),
+    "QA transform failure must propagate")
+local afterError = mockStore:GetAsync(abortKey)
+assert(afterError.cash == 113, "QA transform failure must preserve record and clear transform guard")
+-- Exercise the exact validator on representative valid/invalid values and
+-- prove a failed write does not partially modify the prior key or metadata.
+local sharedLeaf = { nested = { true, "valid café" } }
+assert(serializationError({ array = { 1, false, "é" }, a = sharedLeaf, b = sharedLeaf }) == nil,
+    "QA serializer must accept nested dense arrays/maps and repeated noncyclic tables")
+local cyclicPayload = {}; cyclicPayload.self = cyclicPayload
+local invalidPayloads = {
+    { bad = function() end }, { bad = math.huge }, { bad = 0 / 0 },
+    { bad = string.char(255) }, { [string.char(255)] = 1 },
+    cyclicPayload, { [true] = 1 }, { [1] = 1, [3] = 3 },
+    { 1, named = 2 }, setmetatable({}, {}),
+}
+for _, invalid in ipairs(invalidPayloads) do
+    assert(serializationError(invalid) ~= nil, "QA serializer accepted unsupported fixture data")
+end
+local probeLedgerSize = #forbiddenDependencies
+local invalidOk = pcall(function()
+    mockStore:UpdateAsync(abortKey, function() return { cash = math.huge }, { 777 }, { fixture = "changed" } end)
+end)
+assert(not invalidOk and #forbiddenDependencies == probeLedgerSize + 1
+    and forbiddenDependencies[#forbiddenDependencies]:find("DataStore UpdateAsync payload", 1, true),
+    "QA invalid payload must fail and record its rejection")
+local invalidValue, invalidInfo = mockStore:GetAsync(abortKey)
+assert(invalidValue.cash == 113 and invalidInfo.Version == initialInfo.Version
+    and invalidInfo:GetMetadata().fixture == "retained" and invalidInfo:GetUserIds()[1] == 123,
+    "QA invalid payload must preserve existing value, version, user IDs and metadata")
+-- This is the one known harness self-test rejection, before candidate code
+-- executes. Consume only that verified ledger entry; candidate failures remain.
+table.remove(forbiddenDependencies)
+local _, replacedInfo = mockStore:UpdateAsync(abortKey, function(previous) return previous end)
+assert(next(replacedInfo:GetMetadata()) == nil and next(replacedInfo:GetUserIds()) == nil,
+    "QA omitted transform metadata and user IDs must clear existing associations")
+stored[abortKey], storedInfo[abortKey] = nil, nil
+local mockDataStoreService
+local dataStoreServiceFields = {
+    Name = "DataStoreService",
+    GetDataStore = function(self, storeName, scope, ...)
+        validateReceiver("DataStoreService.GetDataStore", self, mockDataStoreService)
+        local optionsCount = select("#", ...)
+        table.insert(storeRequests, { name = storeName, scope = scope, optionsCount = optionsCount })
+        if storeName ~= "ApexCloneTycoon_v2" or (scope ~= nil and scope ~= "global") or optionsCount ~= 0 then
+            rejectDependency("DataStoreService.GetDataStore(" .. tostring(storeName) .. ", " .. tostring(scope) .. ", options=" .. tostring(optionsCount) .. ")")
+        end
+        return mockStore
+    end,
+}
+mockDataStoreService = strictMock("DataStoreService", dataStoreServiceFields)
+local mockConfigModule
+local configModuleFields = {
+    Name = "GameConfig",
+    IsA = function(self, ...)
+        validateReceiver("GameConfig.IsA", self, mockConfigModule)
+        local className = ...
+        if select("#", ...) ~= 1 or type(className) ~= "string" then rejectDependency("GameConfig.IsA (arguments)") end
+        return className == "ModuleScript" or className == "LuaSourceContainer" or className == "Instance"
+    end,
+}
+mockConfigModule = strictMock("GameConfig ModuleScript", configModuleFields)
+local mockShared
+local sharedFields = {
+    Name = "Shared",
+    GameConfig = mockConfigModule,
+    FindFirstChild = function(self, ...)
+        validateReceiver("Shared.FindFirstChild", self, mockShared)
+        return modeledChild("Shared.FindFirstChild", { GameConfig = mockConfigModule }, { GameConfig = true }, ...)
+    end,
+}
+mockShared = strictMock("ReplicatedStorage.Shared", sharedFields)
+configModuleFields.Parent = mockShared
+local mockReplicatedStorage
+local replicatedStorageFields = {
+    Name = "ReplicatedStorage",
+    Shared = mockShared,
+    FindFirstChild = function(self, ...)
+        validateReceiver("ReplicatedStorage.FindFirstChild", self, mockReplicatedStorage)
+        return modeledChild("ReplicatedStorage.FindFirstChild", { Shared = mockShared }, { Shared = true }, ...)
+    end,
+}
+mockReplicatedStorage = strictMock("ReplicatedStorage", replicatedStorageFields)
+sharedFields.Parent = mockReplicatedStorage
+local mockGame
+mockGame = strictMock("game", { GetService = function(self, ...)
+    validateReceiver("game.GetService", self, mockGame)
+    local name = ...
+    if select("#", ...) ~= 1 or type(name) ~= "string" then rejectDependency("game.GetService (arguments)") end
+    if name == "DataStoreService" then return mockDataStoreService end
+    if name == "Players" then return mockPlayers end
+    if name == "ReplicatedStorage" then return mockReplicatedStorage end
+    rejectDependency("game.GetService(" .. tostring(name) .. ")")
+end })
+saveEnv.game = mockGame
+playersFields.Parent = mockGame
+dataStoreServiceFields.Parent = mockGame
+replicatedStorageFields.Parent = mockGame
+-- Other engine relationships (including the script global and DataStore
+-- object parenting) are deliberately not modeled and fail closed if used.
+-- Only synchronous deterministic waits are supported. Any access to spawn,
+-- defer, delay, cancel, BindToClose, or another unmodeled method is rejected
+-- and recorded even if the candidate catches the exception.
+saveEnv.task = auditedFixture("task", { wait = function(...)
+    if transformActive then rejectDependency("task.wait inside UpdateAsync transform") end
+    local dt = ...
+    if select("#", ...) > 1 or (dt ~= nil and (type(dt) ~= "number" or dt ~= dt or dt < 0 or dt == math.huge)) then
+        rejectDependency("task.wait (unsupported arguments)")
+    end
+    -- Approximate the next Heartbeat at 60 Hz. Roblox returns elapsed
+    -- seconds, including for zero/default waits; do not return a fake nil.
+    local elapsed = math.max(dt or 0, 1 / 60)
+    clock += elapsed
+    return elapsed
+end })
+local clockBeforeWaitProbe = clock
+assert(saveEnv.task.wait() == 1 / 60 and saveEnv.task.wait(0) == 1 / 60 and saveEnv.task.wait(0.1) == 0.1,
+    "QA task.wait must return elapsed seconds")
+assert(math.abs(clock - clockBeforeWaitProbe - (2 / 60 + 0.1)) < 1e-8, "QA task.wait must advance the synthetic clock")
+clock = clockBeforeWaitProbe
+saveEnv.require = function(...)
+    local module = ...
+    if select("#", ...) ~= 1 or module ~= mockConfigModule then rejectDependency("require (unexpected module or arguments)") end
+    return GameConfig
+end
+-- Type probes use real proxy identity, including nested leaderstats and
+-- service objects; they do not alter gameplay RNG, state or store contents.
+local typeProbePlayer, typeProbeStats = fakePlayer(-987654321)
+local baseProbe = fakeBase(typeProbePlayer.UserId)
+assert(fixtureTypeof(baseProbe) == "Instance" and fixtureType(baseProbe) == "userdata"
+    and baseProbe:GetAttribute("OwnerUserId") == typeProbePlayer.UserId
+    and #baseProbe:GetChildren() == 0 and baseProbe:FindFirstChild("Pads") == nil,
+    "QA owned geometry-free base must be an Instance with its real owner and explicitly absent visual children")
+for _, instance in ipairs({typeProbePlayer, typeProbeStats, typeProbeStats.Cash,
+        mockGame, mockStore, mockDataStoreService, mockPlayers, mockConfigModule, mockShared, mockReplicatedStorage}) do
+    assert(fixtureType(instance) == "userdata" and fixtureTypeof(instance) == "Instance", "QA engine fixture type mismatch")
+end
+assert(fixtureTypeof(typeProbePlayer.Character) == "nil" and fixtureTypeof(typeProbePlayer.UserId) == "number",
+    "QA characterless player properties must retain their real scalar/nil types")
+assert(tostring(typeProbePlayer) == typeProbePlayer.Name and tostring(typeProbeStats) == "leaderstats"
+    and tostring(typeProbeStats.Cash) == "Cash" and tostring(mockPlayers) == "Players"
+    and tostring(mockShared) == "Shared" and tostring(mockConfigModule) == "GameConfig",
+    "QA known Instance names must match Roblox tostring semantics")
+local ordinaryIterationProbe = { 4, 8 }
+local ordinaryTotal = 0
+for _, value in fixturePairs(ordinaryIterationProbe) do ordinaryTotal += value end
+for _, value in fixtureIpairs(ordinaryIterationProbe) do ordinaryTotal += value end
+assert(ordinaryTotal == 24 and fixtureNext(ordinaryIterationProbe) ~= nil and #ordinaryIterationProbe == 2,
+    "QA ordinary tables must retain real iteration and length semantics")
+local ordinaryTableProbe = saveTable.create(1, typeProbePlayer)
+saveTable.insert(ordinaryTableProbe, typeProbePlayer)
+local ordinaryMoved = {}
+saveTable.move(ordinaryTableProbe, 1, 2, 1, ordinaryMoved)
+assert(saveTable.find(ordinaryMoved, typeProbePlayer) == 1 and saveTable.clone(ordinaryMoved)[2] == typeProbePlayer
+    and saveTable.pack(typeProbePlayer).n == 1 and saveUnpack(ordinaryMoved) == typeProbePlayer
+    and saveTable.isfrozen(saveTable), "QA normal table operations must allow Instance element values")
+local disconnectedProbe = fakePlayer(-987654322, false)
+local missingFolder = fakePlayer(-987654323, true, { leaderstats = true })
+local missingStatPlayer, missingStatFolder = fakePlayer(-987654324, true, { Cash = true })
+assert(missingFolder:FindFirstChild("leaderstats") == nil
+    and missingStatPlayer:FindFirstChild("leaderstats") == missingStatFolder
+    and missingStatFolder:FindFirstChild("Cash") == nil
+    and missingStatFolder:FindFirstChild("Gems") ~= nil,
+    "QA known missing folder/stat must return nil without treating unmodeled children as absent")
+assert(typeProbePlayer.Parent == mockPlayers and fixtureTypeof(typeProbePlayer.Parent) == "Instance"
+    and disconnectedProbe.Parent == nil,
+    "QA connected player parent must be the shared Players service; disconnected parent must be nil")
+assert(typeProbeStats.Parent == typeProbePlayer and typeProbeStats.Cash.Parent == typeProbeStats
+    and typeProbeStats.Gems.Parent == typeProbeStats and typeProbeStats.Crystals.Parent == typeProbeStats,
+    "QA player, leaderstats and stat fixtures must preserve parent identity")
+assert(mockPlayers.Parent == mockGame and mockDataStoreService.Parent == mockGame
+    and mockReplicatedStorage.Parent == mockGame and mockShared.Parent == mockReplicatedStorage
+    and mockConfigModule.Parent == mockShared, "QA known service and configuration hierarchy must preserve parent identity")
+for _, value in ipairs({{}, saveEnv.task, saveEnv.os, saveGlobals, GameConfig}) do
+    assert(fixtureType(value) == "table" and fixtureTypeof(value) == "table", "QA plain table incorrectly tagged as Instance")
+end
+local function assertSaveDependencies()
+    assert(#forbiddenDependencies == 0, "Unexpected SaveManager QA dependencies: " .. table.concat(forbiddenDependencies, ", "))
+    assert(#storeRequests == 1 and storeRequests[1].name == "ApexCloneTycoon_v2"
+        and (storeRequests[1].scope == nil or storeRequests[1].scope == "global")
+        and storeRequests[1].optionsCount == 0, "QA SaveManager DataStore initialization changed")
+end
+local shutdown = anchor(save, "save/load callbacks", "game:BindToClose(function(")
+local saveChunk = luau.load(save:sub(1, shutdown - 1) .. [[
+
+return {save=savePlayer,load=loadPlayer}
+]], { environment = {}, debugName = "candidate SaveManager (module prefix)" })
+-- Lune copies the supplied environment and gives the loaded chunk its own
+-- builtin fallback. Install the guard on that actual lexical environment
+-- (not the input table) to catch unknown globals even inside pcall. Only
+-- ordinary Luau helpers and the explicit SaveManager fixtures are available.
+local saveBuiltins = {
+    assert = assert, error = error, ipairs = fixtureIpairs, pairs = fixturePairs, next = fixtureNext,
+    pcall = pcall, xpcall = xpcall, type = fixtureType, typeof = fixtureTypeof,
+    tonumber = tonumber, tostring = tostring, select = select, unpack = saveUnpack,
+    math = math, string = string, table = saveTable, bit32 = bit32,
+    print = print, warn = warn,
+}
+-- Lune also installs raw entries such as _G in a loaded environment.
+-- Remove them: otherwise an assignment to an existing modeled global would
+-- bypass __newindex. Keep every supported binding in the separate backing
+-- tables so both existing and unknown global writes are audited.
+local loadedSaveEnv = getfenv(saveChunk)
+table.clear(loadedSaveEnv)
+setmetatable(loadedSaveEnv, {
+    __index = function(_, name)
+        local fixture = saveEnv[name]
+        if fixture ~= nil then return fixture end
+        local builtin = saveBuiltins[name]
+        if builtin ~= nil then return builtin end
+        rejectDependency("global " .. tostring(name))
+    end,
+    __newindex = function(_, name)
+        rejectDependency("global write " .. tostring(name))
+    end,
+})
+local persistence = saveChunk()
+-- Initialization uses pcall in production; assert the mock was successfully
+-- acquired even if the production code would otherwise swallow a mismatch.
+assertSaveDependencies()
+local function assertPersistenceHooks()
+    assert(type(persistence.save) == "function" and G.SavePlayerData == persistence.save,
+        "QA SaveManager did not register the actual SavePlayerData handler")
+    assert(type(persistence.load) == "function" and G.LoadPlayerData == persistence.load,
+        "QA SaveManager did not register the actual LoadPlayerData handler")
+end
+assertPersistenceHooks()
+for _, name in ipairs({"new", "buy", "balance", "add", "bank", "relic", "req", "playerTier", "cloneTier", "gem", "ensureQuests", "pending"}) do
     assert(type(api[name]) == "function", "QA missing extracted function: " .. name)
 end
-assert(type(remotes.AscendNowRE.handler) == "function" and type(G.ClearRoom) == "function" and type(G.NotifyQuestEvent) == "function", "QA source callbacks not captured")
+assert(type(remoteRecords.AscendNowRE.handler) == "function" and type(G.ClearRoom) == "function" and type(G.NotifyQuestEvent) == "function", "QA source callbacks not captured")
 
 local function fresh(id, isVirtual)
     local player, ls = fakePlayer(id)
-    local st = api.new(player, "SyntheticQA", fakeBase(), isVirtual)
+    local st = api.new(player, "SyntheticQA", fakeBase(if isVirtual then nil else id), isVirtual)
     st.dataLoaded = true
     states[id] = st
     return st, player, ls
@@ -248,16 +898,26 @@ api.add(st, "Cash", ascendMin)
 buyFixture(st, assert(pads.chamber_unlock))
 check(st.chamber.unlocked, "Unlock initial chamber")
 local oldChamber = st.chamber
-local model = { Parent = true, destroyed = 0 }
-local root = { Parent = model }
-function model:Destroy() self.destroyed += 1; self.Parent = nil; root.Parent = nil end
+-- Model/root are live engine fixtures too, but their actual container is
+-- not relevant to this reset regression: preserve nonnil parent identity.
+local modelFields = { Parent = engineFixture("clone model container", {}) }
+local model = engineFixture("clone Model", modelFields, nil, { Parent = true })
+local rootFields = { Parent = model }
+local root = engineFixture("clone root Part", rootFields, nil, { Parent = true })
+local destroyed = 0
+modelFields.Destroy = function(self, ...)
+    validateReceiver("clone Model.Destroy", self, model)
+    if select("#", ...) ~= 0 then rejectDependency("clone Model.Destroy (arguments)") end
+    destroyed += 1
+    modelFields.Parent, rootFields.Parent = nil, nil
+end
 oldChamber.active = { { st = st, model = model, root = root } }
 st.armyCount = 1
-remotes.AscendNowRE.handler(player)
+remoteRecords.AscendNowRE.handler(player)
 check(not st.chamber.unlocked and st.chamber.maxClones == 0 and #st.chamber.active == 0, "Ascension must reset chamber")
 check(st.astralShards >= 1 and ls.Cash.Value == 0 and ls.Gems.Value == 0, "Ascension balances/shards")
-assert(model.destroyed == 1 and not model.Parent and not root.Parent and #oldChamber.active == 0 and st.armyCount == 0,
-    string.format("ASCENSION_REGRESSION FAIL: previous model destroys=%d old active=%d armyCount=%d", model.destroyed, #oldChamber.active, st.armyCount))
+assert(destroyed == 1 and not model.Parent and not root.Parent and #oldChamber.active == 0 and st.armyCount == 0,
+    string.format("ASCENSION_REGRESSION FAIL: previous model destroys=%d old active=%d armyCount=%d", destroyed, #oldChamber.active, st.armyCount))
 checks += 1
 print("ASCENSION_REGRESSION PASS: previous live model destroyed; old active list and HUD count cleared")
 
@@ -267,7 +927,7 @@ prior.totalShardsEarned = 1
 prior.perks.perk_dash = true
 buyFixture(prior, assert(pads.self_dash)); buyFixture(prior, assert(pads.chamber_unlock))
 check(prior.ownedPads.self_dash and prior.chamber.unlocked, "Previous prestige purchase setup")
-remotes.AscendNowRE.handler(priorPlayer)
+remoteRecords.AscendNowRE.handler(priorPlayer)
 check(prior.ownedPads.self_dash and prior.hasDash and count(prior.ownedPads) == 1 and not prior.chamber.unlocked and priorLs.Cash.Value == 0, "Prestige perk retention and reset")
 
 -- All configured pad prices/prerequisites are tested as data, not fixed to
@@ -374,15 +1034,57 @@ check(pstate.ownedPads.self_dash and pstate.chamber.unlocked, "Save fixture pads
 pstate.savedWorldSeed = 42
 check(G.ClearRoom(pstate, "T1R1", "player"), "Save fixture clear")
 local savedCash = pls.Cash.Value
-api.save(pp, true)
+G.SavePlayerData(pp, true)
+local firstKey, secondKey = "u_103", "u_10003"
+local firstRecord = stored[firstKey]
+check(type(firstRecord) == "table" and firstRecord.cash == savedCash and firstRecord.gems == pls.Gems.Value,
+    "First player saved at their own key")
+local second, sp, sls = fresh(10003, false)
+api.add(second, "Cash", savedCash + 1234)
+api.add(second, "Gems", 77)
+second.astralShards = 17
+second.savedWorldSeed = 42
+local secondCash, secondGems = sls.Cash.Value, sls.Gems.Value
+G.SavePlayerData(sp, true)
+check(type(stored[secondKey]) == "table" and stored[secondKey].cash == secondCash and stored[secondKey].gems == secondGems
+    and stored[secondKey].astralShards == 17 and stored[firstKey].cash == savedCash,
+    "Second player saves independently without overwriting the first")
+local function loadFixture(player, state)
+    state.dataLoaded = false
+    G.LoadPlayerData(player, state)
+    check(state.dataLoaded == true, "Successful load must mark player ready")
+end
 local restored, rp, rls = fresh(103, false)
-api.load(rp, restored)
+loadFixture(rp, restored)
 check(restored.ownedPads.self_dash and restored.hasDash and restored.ownedPads.chamber_unlock and restored.chamber.unlocked and rls.Cash.Value == savedCash, "Save replay pads/effects/balance")
 check(restored.playerClearedBlocks.T1R1 and not G.ClearRoom(restored, "T1R1", "player"), "Same-world cooldown restored")
+local secondRestored, srp, srls = fresh(10003, false)
+loadFixture(srp, secondRestored)
+check(secondRestored.dataLoaded and srls.Cash.Value == secondCash and srls.Gems.Value == secondGems
+    and secondRestored.astralShards == 17 and not secondRestored.ownedPads.self_dash
+    and not secondRestored.playerClearedBlocks.T1R1, "Second player loads only their own progress")
+api.add(secondRestored, "Cash", 77)
+G.SavePlayerData(srp, true)
+check(stored[secondKey].cash == srls.Cash.Value and stored[firstKey].cash == savedCash
+    and stored[firstKey].gems == firstRecord.gems, "Updating one player leaves the other record unchanged")
+-- A future timestamp makes a subsequent older save stale. Old production
+-- preserves the record by returning old; newer production cancels via nil.
+-- Both must preserve the record and leave the second player untouched.
+stored[firstKey].ts = math.floor(clock) + 60
+local newerTimestamp = stored[firstKey].ts
+api.add(restored, "Cash", 999)
+G.SavePlayerData(rp, true)
+check(stored[firstKey].cash == savedCash and stored[firstKey].ts == newerTimestamp
+    and stored[secondKey].cash == srls.Cash.Value, "Stale save cannot overwrite either player's current data")
 G.CurrentWorld = makeWorld(43)
 local rotated, rotp = fresh(103, false)
-api.load(rotp, rotated)
+loadFixture(rotp, rotated)
 check(not rotated.playerClearedBlocks.T1R1 and not next(rotated.roomClearCd) and G.ClearRoom(rotated, "T1R1", "player"), "New world resets cooldown/mastery")
+local missing, mp, mls = fresh(10004, false)
+loadFixture(mp, missing)
+check(stored["u_10004"] == nil and mls.Cash.Value == 0 and mls.Gems.Value == 0
+    and not missing.ownedPads.self_dash and not next(missing.playerClearedBlocks),
+    "Successful missing-key load leaves default player data and no stored record")
 print("GAMEPLAY_QA save/load passed (synthetic store)")
 
 local fstate = fresh(104, true)
@@ -478,5 +1180,7 @@ for seed = 1, 12 do
         end
     end
 end
+assertSaveDependencies()
+assertPersistenceHooks()
 print(string.format("GAMEPLAY_QA PASS: %d assertions, %d mixed events across 12 seeds", checks, totals.actions), totals)
 return true
