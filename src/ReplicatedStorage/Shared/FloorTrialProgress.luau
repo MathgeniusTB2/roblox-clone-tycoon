@@ -120,7 +120,8 @@ local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
 
 	local keyCount = 0
 	local maxKey = 0
-	for k in pairs(raw) do
+	local tbl = raw :: { [unknown]: unknown }
+	for k in pairs(tbl) do
 		if type(k) ~= "number" or not isFiniteInt(k, 1) then
 			return false, 0, "invalid_checkpoint_keys"
 		end
@@ -137,8 +138,9 @@ local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
 	end
 
 	local seen: { [string]: boolean } = {}
+	local arr = raw :: { unknown }
 	for i = 1, maxKey do
-		local id = raw[i]
+		local id = arr[i]
 		if type(id) ~= "string" or #id == 0 or string.match(id, "%S") == nil then
 			return false, 0, "invalid_checkpoint_id"
 		end
@@ -163,7 +165,7 @@ local function isValidState(state: unknown): boolean
 		return false
 	end
 	for k, v in pairs(s.usedSessionIds) do
-		if not isNonEmptyString(k) or type(v) ~= "boolean" then
+		if not isNonEmptyString(k) or v ~= true then
 			return false
 		end
 	end
@@ -462,9 +464,6 @@ function FloorTrialProgress.finishTrial(state: State, req: FinishRequest): (bool
 	if state.unlockedFloor ~= session.fromFloor then
 		return false, "state_tier_drift"
 	end
-	if session.targetFloor ~= session.fromFloor + 1 or session.targetFloor > MAX_FLOOR then
-		return false, "invalid_target_floor"
-	end
 
 	local tick = req.tick
 	if type(tick) ~= "number" or not isValidTick(tick) or tick <= session.lastTick then
@@ -500,9 +499,12 @@ local function cancelSessionInternal(state: State, reason: unknown): (boolean, s
 	if session == nil then
 		return false, "no_active_session"
 	end
+	if session.completed then
+		return false, "session_completed"
+	end
 	state.usedSessionIds[session.sessionId] = true
 	state.activeSession = nil
-	if type(reason) == "string" and #reason > 0 and string.match(reason, "%S") ~= nil then
+	if type(reason) == "string" and isNonEmptyString(reason) then
 		state.lastCancelReason = reason
 	else
 		state.lastCancelReason = "explicit_cancel"

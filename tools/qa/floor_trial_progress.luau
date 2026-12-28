@@ -432,7 +432,12 @@ expectFailReason(
 
 -- 8. Invalid beginSession arguments (tier skip, wrong fromFloor, bad checkpoints, bad startTick)
 local badState = FloorTrialProgress.newState(1)
-local function tryBegin(overrides: { [string]: unknown }, expectedReason: string, label: string)
+local function tryBegin(
+	overrides: { [string]: unknown },
+	expectedReason: string,
+	label: string,
+	removeKeys: { string }?
+)
 	local req: { [string]: unknown } = {
 		sessionId = "bad_" .. label,
 		playerId = "p1",
@@ -445,6 +450,11 @@ local function tryBegin(overrides: { [string]: unknown }, expectedReason: string
 	}
 	for k, v in pairs(overrides) do
 		req[k] = v
+	end
+	if removeKeys ~= nil then
+		for _, key in ipairs(removeKeys) do
+			req[key] = nil
+		end
 	end
 	local ok, err = FloorTrialProgress.beginSession(badState, req)
 	expectFailReason(ok, err, expectedReason, label)
@@ -465,7 +475,7 @@ tryBegin({ startTick = math.huge }, "invalid_start_tick", "inf_start_tick")
 tryBegin({ startTick = "10" }, "invalid_start_tick", "string_start_tick")
 tryBegin({ sessionId = "" }, "invalid_session_id", "empty_session_id")
 tryBegin({ playerId = "  " }, "invalid_player_id", "whitespace_player_id")
-tryBegin({ characterId = nil }, "invalid_character_id", "nil_character_id")
+tryBegin({}, "invalid_character_id", "nil_character_id", { "characterId" })
 tryBegin({ worldId = 99 }, "invalid_world_id", "number_world_id")
 
 -- 9. Active session duplicate begin, identity mismatches, out-of-order/skip/duplicate/unknown checkpoint, ticks, booleans, early finish
@@ -620,6 +630,13 @@ for _, entry in ipairs(badBools) do
 end
 check(badBoolCount == 5, "all 5 badBool cases executed")
 
+-- Rejected recordCheckpoint calls must not mutate lastTick or nextCheckpointIndex
+local snapAfterBadCp = FloorTrialProgress.getActiveSessionSnapshot(s)
+check(
+	snapAfterBadCp ~= nil and snapAfterBadCp.lastTick == 50 and snapAfterBadCp.nextCheckpointIndex == 1,
+	"rejected recordCheckpoint calls left lastTick and nextCheckpointIndex unchanged"
+)
+
 -- Accept cp1, then reject duplicate cp1 and early finish
 check(FloorTrialProgress.recordCheckpoint(s, {
 	sessionId = "active_1",
@@ -693,55 +710,95 @@ local doneCpOk, doneCpErr = FloorTrialProgress.recordCheckpoint(s, {
 })
 expectFailReason(doneCpOk, doneCpErr, "route_already_complete", "recordCheckpoint after all checkpoints done")
 
-local wrongLandedOk, wrongLandedErr = FloorTrialProgress.finishTrial(s, {
+local badLandedFloors: { { label: string, value: unknown } } = {
+	{ label = "zero", value = 0 },
+	{ label = "floor_1", value = 1 },
+	{ label = "floor_3", value = 3 },
+	{ label = "floor_6", value = 6 },
+	{ label = "float", value = 2.5 },
+	{ label = "nan", value = 0 / 0 },
+	{ label = "pos_inf", value = math.huge },
+	{ label = "string", value = "2" },
+	{ label = "nil", value = nil },
+	{ label = "table", value = {} },
+}
+local badLandedCount = 0
+for _, entry in ipairs(badLandedFloors) do
+	badLandedCount += 1
+	local wrongLandedOk, wrongLandedErr = FloorTrialProgress.finishTrial(s, {
+		sessionId = "active_1",
+		playerId = "p1",
+		characterId = "c1",
+		worldId = "w1",
+		landedFloor = entry.value,
+		tick = 55,
+		grounded = true,
+		routeSupported = true,
+	})
+	expectFailReason(wrongLandedOk, wrongLandedErr, "invalid_landed_floor", "invalid landedFloor on finish: " .. entry.label)
+end
+check(badLandedCount == 10, "all 10 badLandedFloors cases executed")
+
+local badFinishTicks: { unknown } = { 54, 53, -1, 0 / 0, math.huge, "55", 9007199254740992 }
+local badFinishTickCount = 0
+for _, badTick in ipairs(badFinishTicks) do
+	badFinishTickCount += 1
+	local finTickOk, finTickErr = FloorTrialProgress.finishTrial(s, {
+		sessionId = "active_1",
+		playerId = "p1",
+		characterId = "c1",
+		worldId = "w1",
+		landedFloor = 2,
+		tick = badTick,
+		grounded = true,
+		routeSupported = true,
+	})
+	expectFailReason(finTickOk, finTickErr, "invalid_tick", "bad finish tick " .. tostring(badTick))
+end
+check(badFinishTickCount == 7, "all 7 badFinishTicks cases executed")
+
+local badFinishBoolCount = 0
+for _, entry in ipairs(badBools) do
+	badFinishBoolCount += 1
+	local finGroundOk, finGroundErr = FloorTrialProgress.finishTrial(s, {
+		sessionId = "active_1",
+		playerId = "p1",
+		characterId = "c1",
+		worldId = "w1",
+		landedFloor = 2,
+		tick = 55,
+		grounded = entry.value,
+		routeSupported = true,
+	})
+	expectFailReason(finGroundOk, finGroundErr, "not_grounded", "non-true grounded on finish: " .. entry.label)
+
+	local finSupportOk, finSupportErr = FloorTrialProgress.finishTrial(s, {
+		sessionId = "active_1",
+		playerId = "p1",
+		characterId = "c1",
+		worldId = "w1",
+		landedFloor = 2,
+		tick = 55,
+		grounded = true,
+		routeSupported = entry.value,
+	})
+	expectFailReason(finSupportOk, finSupportErr, "route_not_supported", "non-true routeSupported on finish: " .. entry.label)
+end
+check(badFinishBoolCount == 5, "all 5 badFinishBool cases executed")
+
+local finMisPlayerOk, finMisPlayerErr = FloorTrialProgress.finishTrial(s, {
 	sessionId = "active_1",
-	playerId = "p1",
+	playerId = "p_other",
 	characterId = "c1",
 	worldId = "w1",
-	landedFloor = 3,
+	landedFloor = 2,
 	tick = 55,
 	grounded = true,
 	routeSupported = true,
 })
-expectFailReason(wrongLandedOk, wrongLandedErr, "invalid_landed_floor", "wrong landedFloor 3 rejected")
+expectFailReason(finMisPlayerOk, finMisPlayerErr, "identity_mismatch", "playerId mismatch on finish rejected")
 
-local finTickOk, finTickErr = FloorTrialProgress.finishTrial(s, {
-	sessionId = "active_1",
-	playerId = "p1",
-	characterId = "c1",
-	worldId = "w1",
-	landedFloor = 2,
-	tick = 54,
-	grounded = true,
-	routeSupported = true,
-})
-expectFailReason(finTickOk, finTickErr, "invalid_tick", "non-monotone finish tick rejected")
-
-local finGroundOk, finGroundErr = FloorTrialProgress.finishTrial(s, {
-	sessionId = "active_1",
-	playerId = "p1",
-	characterId = "c1",
-	worldId = "w1",
-	landedFloor = 2,
-	tick = 55,
-	grounded = 1,
-	routeSupported = true,
-})
-expectFailReason(finGroundOk, finGroundErr, "not_grounded", "truthy non-boolean grounded on finish rejected")
-
-local finSupportOk, finSupportErr = FloorTrialProgress.finishTrial(s, {
-	sessionId = "active_1",
-	playerId = "p1",
-	characterId = "c1",
-	worldId = "w1",
-	landedFloor = 2,
-	tick = 55,
-	grounded = true,
-	routeSupported = "true",
-})
-expectFailReason(finSupportOk, finSupportErr, "route_not_supported", "truthy non-boolean routeSupported on finish rejected")
-
-local finIdOk, finIdErr = FloorTrialProgress.finishTrial(s, {
+local finMisCharOk, finMisCharErr = FloorTrialProgress.finishTrial(s, {
 	sessionId = "active_1",
 	playerId = "p1",
 	characterId = "c_other",
@@ -751,7 +808,19 @@ local finIdOk, finIdErr = FloorTrialProgress.finishTrial(s, {
 	grounded = true,
 	routeSupported = true,
 })
-expectFailReason(finIdOk, finIdErr, "identity_mismatch", "identity mismatch on finish rejected")
+expectFailReason(finMisCharOk, finMisCharErr, "identity_mismatch", "characterId mismatch on finish rejected")
+
+local finMisWorldOk, finMisWorldErr = FloorTrialProgress.finishTrial(s, {
+	sessionId = "active_1",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w_other",
+	landedFloor = 2,
+	tick = 55,
+	grounded = true,
+	routeSupported = true,
+})
+expectFailReason(finMisWorldOk, finMisWorldErr, "identity_mismatch", "worldId mismatch on finish rejected")
 
 local finSessOk, finSessErr = FloorTrialProgress.finishTrial(s, {
 	sessionId = "wrong_session",
@@ -764,6 +833,13 @@ local finSessOk, finSessErr = FloorTrialProgress.finishTrial(s, {
 	routeSupported = true,
 })
 expectFailReason(finSessOk, finSessErr, "session_mismatch", "session mismatch on finish rejected")
+
+-- Rejected finishTrial calls must not mutate lastTick or nextCheckpointIndex
+local snapAfterBadFin = FloorTrialProgress.getActiveSessionSnapshot(s)
+check(
+	snapAfterBadFin ~= nil and snapAfterBadFin.lastTick == 54 and snapAfterBadFin.nextCheckpointIndex == 3,
+	"rejected finishTrial calls left lastTick and nextCheckpointIndex unchanged"
+)
 
 -- Valid finish completes cleanly
 check(FloorTrialProgress.finishTrial(s, {
@@ -875,6 +951,12 @@ local compFinOk, compFinErr = FloorTrialProgress.finishTrial(completedTamperStat
 expectFailReason(compFinOk, compFinErr, "session_completed", "finishTrial on tampered completed session")
 local compRecOk, compRecErr = FloorTrialProgress.reconcileIdentity(completedTamperState, "p2", "c1", "w1")
 expectFailReason(compRecOk, compRecErr, "session_completed", "reconcileIdentity on tampered completed session")
+local compCancelOk, compCancelErr = FloorTrialProgress.cancelSession(completedTamperState, "late_cancel")
+expectFailReason(compCancelOk, compCancelErr, "session_completed", "cancelSession on tampered completed session")
+check(
+	FloorTrialProgress.getActiveSessionSnapshot(completedTamperState) ~= nil,
+	"activeSession preserved after rejected cancelSession on completed session"
+)
 
 -- 10. reconcileIdentity invalidates session on playerId, characterId, or worldId change
 local function testReconcile(changeField: string, label: string)
@@ -1128,6 +1210,30 @@ local badStates: { { label: string, value: unknown } } = {
 		},
 	},
 	{
+		label = "usedSessionIds_empty_string_key",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = { [""] = true },
+		},
+	},
+	{
+		label = "usedSessionIds_whitespace_string_key",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = { ["   "] = true },
+		},
+	},
+	{
+		label = "usedSessionIds_inactive_false_value",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = { old_unused = false },
+		},
+	},
+	{
 		label = "activeSession_whitespace_checkpointIds",
 		value = {
 			unlockedFloor = 1,
@@ -1224,7 +1330,9 @@ local badStates: { { label: string, value: unknown } } = {
 	},
 }
 
+local badStatesCount = 0
 for _, entry in ipairs(badStates) do
+	badStatesCount += 1
 	local st: unknown = entry.value
 	local label = entry.label
 	local bOk, bErr = FloorTrialProgress.beginSession(st, {})
@@ -1251,6 +1359,7 @@ for _, entry in ipairs(badStates) do
 	check(FloorTrialProgress.getActiveSessionSnapshot(st) == nil, "getActiveSessionSnapshot nil " .. label)
 	check(FloorTrialProgress.getLastCancelReason(st) == nil, "getLastCancelReason nil " .. label)
 end
+check(badStatesCount == #badStates and badStatesCount >= 23, "all " .. tostring(#badStates) .. " badStates cases executed")
 
 -- Non-table req arguments on valid state
 local reqState = FloorTrialProgress.newState(1)
