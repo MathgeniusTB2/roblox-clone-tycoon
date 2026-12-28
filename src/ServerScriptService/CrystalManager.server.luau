@@ -712,7 +712,7 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 		local spec = getSpec(st)
 		local activityMult = cloneEconomyMultiplier(st, now)
 		cashGain = safeCurrencyInt(baseCash * (GameConfig.ECONOMY.CLONE_CLEAR_MULT or 0.25) * spec.payout * getSolarAuraMult(st) * modCash * stormCash * shardMult * activityMult, activityMult == 1.0 and 1 or 0)
-		gemGain = addGemReward(st, baseGems * GameConfig.ECONOMY.CLONE_GEM_MULT * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
+		gemGain = addGemReward(st, baseGems * (GameConfig.ECONOMY.CLONE_GEM_MULT or 0.20) * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
 		multTag = sourceLabel or "Clone"
 	end
 
