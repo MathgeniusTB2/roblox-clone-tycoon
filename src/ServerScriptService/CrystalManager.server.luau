@@ -234,7 +234,7 @@ local function warnOnceValue(bucketName: WarnBucketName, scope: string, targetLa
 	if not shouldWarnOnce(bucketName, dedupKey) then
 		return
 	end
-	local displayStr = if valueType == "string" or string.match(valueStr, '[%c"]') ~= nil then string.format("%q", valueStr) else valueStr
+	local displayStr = if valueType == "string" or string.match(valueStr, '[%c"\\]') ~= nil then string.format("%q", valueStr) else valueStr
 	warn(string.format("[CrystalManager] Invalid %s = %s (%s); falling back to %s", targetLabel, displayStr, valueType, fallbackStr))
 end
 
@@ -274,19 +274,24 @@ local function economyBool(key: OptionalEconomyBoolKey, defaultValue: boolean): 
 	return defaultValue
 end
 
+local function nonnegativeFinite(value: unknown): boolean
+	return type(value) == "number" and value == value and value >= 0 and value < math.huge
+end
+
 local function economyNonnegNumber(key: OptionalEconomyNumberKey, defaultValue: number, maxValue: number?): number
 	local value = readOptionalEconomyKey(key)
-	if type(value) ~= "number" or value ~= value or value < 0 or value >= math.huge then
+	if not nonnegativeFinite(value) then
 		if value ~= nil then
 			warnEconomyFallback(key, value, defaultValue)
 		end
 		return defaultValue
 	end
-	if maxValue ~= nil and value > maxValue then
+	local num = value :: number
+	if maxValue ~= nil and num > maxValue then
 		warnEconomyFallback(key, value, defaultValue)
 		return defaultValue
 	end
-	return value
+	return num
 end
 
 -- `main` uses `st.solarAura or 1.0` without clamping finite values in (0, 1).
@@ -446,10 +451,6 @@ local function padReqMet(st, def: GameConfig.PadDef)
 		return false
 	end
 	return true
-end
-
-local function nonnegativeFinite(value)
-	return type(value) == "number" and value == value and value >= 0 and value < math.huge
 end
 
 -- lastManualClaim is set only by a server-accepted different-room player clear.
