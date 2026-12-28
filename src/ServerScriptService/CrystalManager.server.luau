@@ -220,9 +220,14 @@ EquipRelicRE.OnServerEvent:Connect(function(plr, rid)
 end)
 
 local function pendingAstralShards(st)
-	local minLife = GameConfig.ECONOMY.ASCEND_MIN_LIFETIME or 100000
-	local totalFromLife = math.floor(math.sqrt((st.lifetimeCash or 0) / minLife))
-	return math.max(0, totalFromLife - (st.totalShardsEarned or 0))
+	local rawMin = GameConfig.ECONOMY.ASCEND_MIN_LIFETIME
+	local minLife = if type(rawMin) == "number" and rawMin == rawMin and rawMin > 0 and rawMin < math.huge then rawMin else 100000
+	local rawLife = st.lifetimeCash
+	local life = if type(rawLife) == "number" and rawLife == rawLife and rawLife > 0 then rawLife else 0
+	local rawEarned = st.totalShardsEarned
+	local earned = if type(rawEarned) == "number" and rawEarned == rawEarned and rawEarned > 0 then rawEarned else 0
+	local totalFromLife = safeCurrencyInt(math.sqrt(life / minLife), 0)
+	return math.max(0, totalFromLife - earned)
 end
 
 _G.TryPhoenixSave = function(plr)
@@ -1043,7 +1048,7 @@ AscendNowRE.OnServerEvent:Connect(function(plr)
 	refreshPadVisibility(st); updateChamberVisual(st); updateSpecVisual(st)
 	if _G.PushStateSync then _G.PushStateSync(st) end
 	if _G.SavePlayerData then _G.SavePlayerData(plr, true) end
-	RareAlertRE:FireAllClients(string.format("%s ASCENDED! +%d Astral Shards (Global x%.1f!)", plr.Name, gain, 1 + st.astralShards * 0.5), Color3.fromRGB(255, 224, 108))
+	RareAlertRE:FireAllClients(string.format("%s ASCENDED! +%d Astral Shards (Global x%.1f!)", plr.Name, gain, 1 + st.astralShards * (GameConfig.ECONOMY.SHARD_MULT or 0.5)), Color3.fromRGB(255, 224, 108))
 end)
 
 BuyPerkRE.OnServerEvent:Connect(function(plr, perkId)
