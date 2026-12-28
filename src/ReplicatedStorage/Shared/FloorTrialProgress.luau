@@ -28,6 +28,7 @@ type ActiveSession = {
 export type State = {
 	unlockedFloor: number,
 	activeSession: ActiveSession?,
+	-- Note: grows with each unique sessionId; callers persisting state should account for lifetime size.
 	usedSessionIds: { [string]: boolean },
 	lastCancelReason: string?,
 }
@@ -123,6 +124,41 @@ local function isValidTick(tick: unknown): boolean
 	return true
 end
 
+local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
+	if type(raw) ~= "table" then
+		return false, 0, "invalid_checkpoints"
+	end
+	local count = #raw
+	if count < 1 then
+		return false, 0, "empty_checkpoints"
+	end
+
+	local keyCount = 0
+	for k in pairs(raw) do
+		if not isFiniteInt(k, 1, count) then
+			return false, 0, "invalid_checkpoint_keys"
+		end
+		keyCount += 1
+	end
+	if keyCount ~= count then
+		return false, 0, "sparse_checkpoints"
+	end
+
+	for i = 1, count do
+		local id = raw[i]
+		if type(id) ~= "string" or #id == 0 or string.match(id, "%S") == nil then
+			return false, 0, "invalid_checkpoint_id"
+		end
+		for j = 1, i - 1 do
+			if raw[j] == id then
+				return false, 0, "duplicate_checkpoint_id"
+			end
+		end
+	end
+
+	return true, count, nil
+end
+
 local function isValidState(state: unknown): boolean
 	if type(state) ~= "table" then
 		return false
@@ -132,6 +168,9 @@ local function isValidState(state: unknown): boolean
 		return false
 	end
 	if type(s.usedSessionIds) ~= "table" then
+		return false
+	end
+	if s.lastCancelReason ~= nil and type(s.lastCancelReason) ~= "string" then
 		return false
 	end
 	local session = s.activeSession
@@ -157,13 +196,17 @@ local function isValidState(state: unknown): boolean
 		if not isValidFloor(session.targetFloor) then
 			return false
 		end
-		if type(session.checkpointIds) ~= "table" then
+		if session.targetFloor ~= session.fromFloor + 1 then
+			return false
+		end
+		local cpOk, cpCount = validateCheckpointIds(session.checkpointIds)
+		if not cpOk then
 			return false
 		end
 		if not isValidTick(session.lastTick) then
 			return false
 		end
-		if not isFiniteInt(session.nextCheckpointIndex, 1) then
+		if not isFiniteInt(session.nextCheckpointIndex, 1, cpCount + 1) then
 			return false
 		end
 		if type(session.completed) ~= "boolean" then
@@ -174,39 +217,15 @@ local function isValidState(state: unknown): boolean
 end
 
 local function copyAndValidateCheckpoints(raw: unknown): ({ string }?, string?)
-	if type(raw) ~= "table" then
-		return nil, "invalid_checkpoints"
+	local ok, count, err = validateCheckpointIds(raw)
+	if not ok then
+		return nil, err
 	end
-	local count = #raw
-	if count < 1 then
-		return nil, "empty_checkpoints"
-	end
-
-	local keyCount = 0
-	for k in pairs(raw) do
-		if not isFiniteInt(k, 1, count) then
-			return nil, "invalid_checkpoint_keys"
-		end
-		keyCount += 1
-	end
-	if keyCount ~= count then
-		return nil, "sparse_checkpoints"
-	end
-
-	local seen: { [string]: boolean } = {}
+	local list = raw :: { string }
 	local copied: { string } = table.create(count)
 	for i = 1, count do
-		local id = raw[i]
-		if type(id) ~= "string" or #id == 0 or string.match(id, "%S") == nil then
-			return nil, "invalid_checkpoint_id"
-		end
-		if seen[id] then
-			return nil, "duplicate_checkpoint_id"
-		end
-		seen[id] = true
-		copied[i] = id
+		copied[i] = list[i]
 	end
-
 	return copied, nil
 end
 

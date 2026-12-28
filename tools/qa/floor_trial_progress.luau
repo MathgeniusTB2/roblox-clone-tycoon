@@ -109,13 +109,26 @@ for unlocked = 1, 5 do
 	end
 end
 
-local invalidCaps: { unknown } = { -1, 1.5, 0 / 0, math.huge, -math.huge, "3", nil, true, {} }
-for i, bad in ipairs(invalidCaps) do
-	local cap1, err1 = FloorTrialProgress.getEffectiveCloneCap(defaultState, bad, 5)
-	check(cap1 == 0 and type(err1) == "string", "clone cap rejects invalid owned case " .. i)
-	local cap2, err2 = FloorTrialProgress.getEffectiveCloneCap(defaultState, 5, bad)
-	check(cap2 == 0 and type(err2) == "string", "clone cap rejects invalid archCap case " .. i)
+local invalidCaps: { { label: string, value: unknown } } = {
+	{ label = "negative", value = -1 },
+	{ label = "float", value = 1.5 },
+	{ label = "nan", value = 0 / 0 },
+	{ label = "pos_inf", value = math.huge },
+	{ label = "neg_inf", value = -math.huge },
+	{ label = "string", value = "3" },
+	{ label = "nil", value = nil },
+	{ label = "bool", value = true },
+	{ label = "table", value = {} },
+}
+local invalidCapsCount = 0
+for _, entry in ipairs(invalidCaps) do
+	invalidCapsCount += 1
+	local cap1, err1 = FloorTrialProgress.getEffectiveCloneCap(defaultState, entry.value, 5)
+	check(cap1 == 0 and type(err1) == "string", "clone cap rejects invalid owned case " .. entry.label)
+	local cap2, err2 = FloorTrialProgress.getEffectiveCloneCap(defaultState, 5, entry.value)
+	check(cap2 == 0 and type(err2) == "string", "clone cap rejects invalid archCap case " .. entry.label)
 end
+check(invalidCapsCount == 9, "all 9 invalidCaps cases executed")
 
 -- 5. Legal end-to-end progression 1 -> 2 -> 3 -> 4 -> 5
 local progState = FloorTrialProgress.newState(1)
@@ -286,6 +299,20 @@ check(FloorTrialProgress.beginSession(replayState, {
 check(FloorTrialProgress.getLastCancelReason(replayState) == nil, "lastCancelReason cleared on second beginSession")
 check(FloorTrialProgress.cancelSession(replayState, "   ") == true, "cancelSession('   ') succeeds")
 check(FloorTrialProgress.getLastCancelReason(replayState) == "explicit_cancel", "cancelSession('   ') defaults to explicit_cancel")
+
+check(FloorTrialProgress.beginSession(replayState, {
+	sessionId = "after_cancel_non_string_reason",
+	playerId = "p",
+	characterId = "c",
+	worldId = "w",
+	fromFloor = 1,
+	targetFloor = 2,
+	startTick = 23,
+	checkpointIds = { "a" },
+}) == true, "beginSession after ws cancel succeeds")
+check(FloorTrialProgress.getLastCancelReason(replayState) == nil, "lastCancelReason cleared on third beginSession")
+check(FloorTrialProgress.cancelSession(replayState, 123) == true, "cancelSession(123) succeeds")
+check(FloorTrialProgress.getLastCancelReason(replayState) == "explicit_cancel", "cancelSession(123) defaults to explicit_cancel")
 
 -- 7b. Direct state.activeSession = nil tamper after beginSession still rejects replaying the same sessionId
 local tamperState = FloorTrialProgress.newState(1)
@@ -472,7 +499,16 @@ for _, badTick in ipairs({ 50, 49, -1, 0 / 0, math.huge, "55" }) do
 end
 
 -- Strict boolean checks for grounded and routeSupported on checkpoint
-for _, badBool in ipairs({ false, nil, 1, "true", {} }) do
+local badBools: { { label: string, value: unknown } } = {
+	{ label = "false", value = false },
+	{ label = "nil", value = nil },
+	{ label = "number_1", value = 1 },
+	{ label = "string_true", value = "true" },
+	{ label = "table", value = {} },
+}
+local badBoolCount = 0
+for _, entry in ipairs(badBools) do
+	badBoolCount += 1
 	local gOk, gErr = FloorTrialProgress.recordCheckpoint(s, {
 		sessionId = "active_1",
 		playerId = "p1",
@@ -480,10 +516,10 @@ for _, badBool in ipairs({ false, nil, 1, "true", {} }) do
 		worldId = "w1",
 		checkpointId = "cp1",
 		tick = 51,
-		grounded = badBool,
+		grounded = entry.value,
 		routeSupported = true,
 	})
-	expectFail(gOk, gErr, "non-true grounded on checkpoint")
+	expectFail(gOk, gErr, "non-true grounded on checkpoint: " .. entry.label)
 	local rsOk, rsErr = FloorTrialProgress.recordCheckpoint(s, {
 		sessionId = "active_1",
 		playerId = "p1",
@@ -492,10 +528,11 @@ for _, badBool in ipairs({ false, nil, 1, "true", {} }) do
 		checkpointId = "cp1",
 		tick = 51,
 		grounded = true,
-		routeSupported = badBool,
+		routeSupported = entry.value,
 	})
-	expectFail(rsOk, rsErr, "non-true routeSupported on checkpoint")
+	expectFail(rsOk, rsErr, "non-true routeSupported on checkpoint: " .. entry.label)
 end
+check(badBoolCount == 5, "all 5 badBool cases executed")
 
 -- Accept cp1, then reject duplicate cp1 and early finish
 check(FloorTrialProgress.recordCheckpoint(s, {
@@ -767,6 +804,110 @@ local badStates: { { label: string, value: unknown } } = {
 			usedSessionIds = {},
 		},
 	},
+	{
+		label = "non_string_lastCancelReason",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = {},
+			lastCancelReason = 42,
+		},
+	},
+	{
+		label = "activeSession_targetFloor_skip",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_skip",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 3,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = {},
+		},
+	},
+	{
+		label = "activeSession_nextCheckpointIndex_oob",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_oob",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 3,
+				completed = false,
+			},
+			usedSessionIds = {},
+		},
+	},
+	{
+		label = "activeSession_empty_checkpointIds",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_empty_cp",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = {},
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = {},
+		},
+	},
+	{
+		label = "activeSession_duplicate_checkpointIds",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_dup_cp",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1", "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = {},
+		},
+	},
+	{
+		label = "activeSession_non_string_checkpointIds",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_badtype_cp",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1", 42 },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = {},
+		},
+	},
 }
 
 for _, entry in ipairs(badStates) do
@@ -799,16 +940,25 @@ end
 
 -- Non-table req arguments on valid state
 local reqState = FloorTrialProgress.newState(1)
-for _, badReq in ipairs({ nil, "bad", 123, true }) do
-	local bOk, bErr = FloorTrialProgress.beginSession(reqState, badReq)
-	expectFailReason(bOk, bErr, "invalid_request", "beginSession non-table req")
+local badReqs: { { label: string, value: unknown } } = {
+	{ label = "nil", value = nil },
+	{ label = "string", value = "bad" },
+	{ label = "number", value = 123 },
+	{ label = "bool", value = true },
+}
+local badReqCount = 0
+for _, entry in ipairs(badReqs) do
+	badReqCount += 1
+	local bOk, bErr = FloorTrialProgress.beginSession(reqState, entry.value)
+	expectFailReason(bOk, bErr, "invalid_request", "beginSession non-table req: " .. entry.label)
 
-	local cOk, cErr = FloorTrialProgress.recordCheckpoint(reqState, badReq)
-	expectFailReason(cOk, cErr, "invalid_request", "recordCheckpoint non-table req")
+	local cOk, cErr = FloorTrialProgress.recordCheckpoint(reqState, entry.value)
+	expectFailReason(cOk, cErr, "invalid_request", "recordCheckpoint non-table req: " .. entry.label)
 
-	local fOk, fErr = FloorTrialProgress.finishTrial(reqState, badReq)
-	expectFailReason(fOk, fErr, "invalid_request", "finishTrial non-table req")
+	local fOk, fErr = FloorTrialProgress.finishTrial(reqState, entry.value)
+	expectFailReason(fOk, fErr, "invalid_request", "finishTrial non-table req: " .. entry.label)
 end
+check(badReqCount == 4, "all 4 badReq cases executed")
 
 print(string.format("FLOOR_TRIAL_PROGRESS_QA PASS: %d assertions (authority contract only, not Roblox physics)", passed))
 return true
