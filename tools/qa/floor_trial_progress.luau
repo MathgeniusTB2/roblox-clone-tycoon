@@ -294,6 +294,7 @@ local replayCancelOk, replayCancelErr = FloorTrialProgress.beginSession(replaySt
 	checkpointIds = { "a" },
 })
 expectFailReason(replayCancelOk, replayCancelErr, "session_id_replayed", "replaying cancelled sessionId")
+check(FloorTrialProgress.getLastCancelReason(replayState) == "test_cancel", "failed beginSession preserves lastCancelReason")
 
 -- Beginning a new session clears stale lastCancelReason
 check(FloorTrialProgress.beginSession(replayState, {
@@ -494,6 +495,7 @@ tryBegin({ checkpointIds = { [-1] = "cp" } }, "invalid_checkpoint_keys", "negati
 tryBegin({ checkpointIds = { [1.5] = "cp" } }, "invalid_checkpoint_keys", "fractional_key_checkpoints")
 tryBegin({ checkpointIds = { "   " } }, "invalid_checkpoint_id", "whitespace_checkpoint_id")
 tryBegin({ startTick = 9007199254740992 }, "invalid_start_tick", "max_safe_int_plus_1_start_tick")
+tryBegin({ startTick = 9007199254740991 }, "invalid_start_tick", "max_safe_int_start_tick")
 tryBegin({ checkpointIds = setmetatable({ "cp1", "cp2" }, {}) }, "invalid_checkpoints", "metatable_checkpoint_ids")
 
 -- 9. Active session duplicate begin, identity mismatches, out-of-order/skip/duplicate/unknown checkpoint, ticks, booleans, early finish
@@ -596,6 +598,31 @@ local unkOk, unkErr = FloorTrialProgress.recordCheckpoint(s, {
 	routeSupported = true,
 })
 expectFailReason(unkOk, unkErr, "unexpected_checkpoint", "unknown checkpoint")
+
+-- Non-string / nil checkpointId rejected
+local nilCpOk, nilCpErr = FloorTrialProgress.recordCheckpoint(s, {
+	sessionId = "active_1",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	checkpointId = nil,
+	tick = 51,
+	grounded = true,
+	routeSupported = true,
+})
+expectFailReason(nilCpOk, nilCpErr, "unexpected_checkpoint", "nil checkpointId")
+
+local numCpOk, numCpErr = FloorTrialProgress.recordCheckpoint(s, {
+	sessionId = "active_1",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	checkpointId = 123,
+	tick = 51,
+	grounded = true,
+	routeSupported = true,
+})
+expectFailReason(numCpOk, numCpErr, "unexpected_checkpoint", "number checkpointId")
 
 -- Non-monotone / equal / invalid ticks rejected
 for _, badTick in ipairs({ 50, 49, -1, 0 / 0, math.huge, "55", 9007199254740992 }) do
@@ -969,6 +996,21 @@ local compFinOk, compFinErr = FloorTrialProgress.finishTrial(completedTamperStat
 expectFailReason(compFinOk, compFinErr, "session_completed", "finishTrial on tampered completed session")
 local compRecOk, compRecErr = FloorTrialProgress.reconcileIdentity(completedTamperState, "p2", "c1", "w1")
 expectFailReason(compRecOk, compRecErr, "session_completed", "reconcileIdentity on tampered completed session")
+local compBeginOk, compBeginErr = FloorTrialProgress.beginSession(completedTamperState, {
+	sessionId = "completed_tamper_2",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	fromFloor = 1,
+	targetFloor = 2,
+	startTick = 13,
+	checkpointIds = { "cp1" },
+})
+expectFailReason(compBeginOk, compBeginErr, "session_completed", "beginSession on tampered completed session")
+check(
+	FloorTrialProgress.getActiveSessionSnapshot(completedTamperState) ~= nil,
+	"activeSession preserved after rejected beginSession on completed session"
+)
 local compCancelOk, compCancelErr = FloorTrialProgress.cancelSession(completedTamperState, "late_cancel")
 expectFailReason(compCancelOk, compCancelErr, "session_completed", "cancelSession on tampered completed session")
 check(
@@ -1453,6 +1495,101 @@ local badStates: { { label: string, value: unknown } } = {
 			usedSessionIds = { s_meta_cp = true },
 		},
 	},
+	{
+		label = "activeSession_completed_non_boolean",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_comp_nonbool",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = "true",
+			},
+			usedSessionIds = { s_comp_nonbool = true },
+		},
+	},
+	{
+		label = "activeSession_lastTick_negative",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_tick_neg",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = -1,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_tick_neg = true },
+		},
+	},
+	{
+		label = "activeSession_lastTick_nan",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_tick_nan",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 0 / 0,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_tick_nan = true },
+		},
+	},
+	{
+		label = "activeSession_lastTick_string",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_tick_str",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = "10",
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_tick_str = true },
+		},
+	},
+	{
+		label = "activeSession_lastTick_max_safe_int_plus_1",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_tick_maxp1",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 9007199254740992,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_tick_maxp1 = true },
+		},
+	},
 }
 
 local badStatesCount = 0
@@ -1484,7 +1621,7 @@ for _, entry in ipairs(badStates) do
 	check(FloorTrialProgress.getActiveSessionSnapshot(st) == nil, "getActiveSessionSnapshot nil " .. label)
 	check(FloorTrialProgress.getLastCancelReason(st) == nil, "getLastCancelReason nil " .. label)
 end
-check(badStatesCount == #badStates and badStatesCount >= 30, "all " .. tostring(#badStates) .. " badStates cases executed")
+check(badStatesCount == #badStates and badStatesCount >= 35, "all " .. tostring(#badStates) .. " badStates cases executed")
 
 -- Non-table req arguments on valid state
 local reqState = FloorTrialProgress.newState(1)

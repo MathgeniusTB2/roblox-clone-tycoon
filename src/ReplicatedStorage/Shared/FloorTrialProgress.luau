@@ -146,7 +146,7 @@ local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
 	local arr = raw :: { unknown }
 	for i = 1, maxKey do
 		local id = arr[i]
-		if type(id) ~= "string" or #id == 0 or string.match(id, "%S") == nil then
+		if not isNonEmptyString(id) then
 			return false, 0, "invalid_checkpoint_id"
 		end
 		if seen[id] then
@@ -333,6 +333,9 @@ function FloorTrialProgress.beginSession(state: State, req: BeginRequest): (bool
 		return false, "invalid_request"
 	end
 	if state.activeSession ~= nil then
+		if state.activeSession.completed then
+			return false, "session_completed"
+		end
 		return false, "session_already_active"
 	end
 	if state.unlockedFloor >= MAX_FLOOR then
@@ -370,7 +373,7 @@ function FloorTrialProgress.beginSession(state: State, req: BeginRequest): (bool
 	end
 
 	local startTick = req.startTick
-	if type(startTick) ~= "number" or not isValidTick(startTick) then
+	if type(startTick) ~= "number" or not isValidTick(startTick) or startTick >= MAX_SAFE_INT then
 		return false, "invalid_start_tick"
 	end
 
