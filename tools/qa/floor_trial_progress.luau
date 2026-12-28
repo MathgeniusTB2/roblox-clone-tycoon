@@ -494,6 +494,7 @@ tryBegin({ checkpointIds = { [-1] = "cp" } }, "invalid_checkpoint_keys", "negati
 tryBegin({ checkpointIds = { [1.5] = "cp" } }, "invalid_checkpoint_keys", "fractional_key_checkpoints")
 tryBegin({ checkpointIds = { "   " } }, "invalid_checkpoint_id", "whitespace_checkpoint_id")
 tryBegin({ startTick = 9007199254740992 }, "invalid_start_tick", "max_safe_int_plus_1_start_tick")
+tryBegin({ checkpointIds = setmetatable({ "cp1", "cp2" }, {}) }, "invalid_checkpoints", "metatable_checkpoint_ids")
 
 -- 9. Active session duplicate begin, identity mismatches, out-of-order/skip/duplicate/unknown checkpoint, ticks, booleans, early finish
 local s = FloorTrialProgress.newState(1)
@@ -1345,6 +1346,113 @@ local badStates: { { label: string, value: unknown } } = {
 			usedSessionIds = { s_false_used = false },
 		},
 	},
+	{
+		label = "activeSession_nextCheckpointIndex_zero",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_idx_zero",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 0,
+				completed = false,
+			},
+			usedSessionIds = { s_idx_zero = true },
+		},
+	},
+	{
+		label = "activeSession_nextCheckpointIndex_fractional",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_idx_frac",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1.5,
+				completed = false,
+			},
+			usedSessionIds = { s_idx_frac = true },
+		},
+	},
+	{
+		label = "activeSession_fromFloor_5_targetFloor_6",
+		value = {
+			unlockedFloor = 5,
+			activeSession = {
+				sessionId = "s_floor_6",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 5,
+				targetFloor = 6,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_floor_6 = true },
+		},
+	},
+	{
+		label = "metatable_state",
+		value = setmetatable({ unlockedFloor = 1, activeSession = nil, usedSessionIds = {} }, {}),
+	},
+	{
+		label = "metatable_usedSessionIds",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = setmetatable({}, {}),
+		},
+	},
+	{
+		label = "metatable_activeSession",
+		value = {
+			unlockedFloor = 1,
+			activeSession = setmetatable({
+				sessionId = "s_meta_sess",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			}, {}),
+			usedSessionIds = { s_meta_sess = true },
+		},
+	},
+	{
+		label = "metatable_checkpointIds",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_meta_cp",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = setmetatable({ "cp1" }, {}),
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_meta_cp = true },
+		},
+	},
 }
 
 local badStatesCount = 0
@@ -1376,7 +1484,7 @@ for _, entry in ipairs(badStates) do
 	check(FloorTrialProgress.getActiveSessionSnapshot(st) == nil, "getActiveSessionSnapshot nil " .. label)
 	check(FloorTrialProgress.getLastCancelReason(st) == nil, "getLastCancelReason nil " .. label)
 end
-check(badStatesCount == #badStates and badStatesCount >= 23, "all " .. tostring(#badStates) .. " badStates cases executed")
+check(badStatesCount == #badStates and badStatesCount >= 30, "all " .. tostring(#badStates) .. " badStates cases executed")
 
 -- Non-table req arguments on valid state
 local reqState = FloorTrialProgress.newState(1)
@@ -1385,6 +1493,7 @@ local badReqs: { { label: string, value: unknown } } = {
 	{ label = "string", value = "bad" },
 	{ label = "number", value = 123 },
 	{ label = "bool", value = true },
+	{ label = "metatable", value = setmetatable({}, {}) },
 }
 local badReqCount = 0
 for _, entry in ipairs(badReqs) do
@@ -1398,7 +1507,7 @@ for _, entry in ipairs(badReqs) do
 	local fOk, fErr = FloorTrialProgress.finishTrial(reqState, entry.value)
 	expectFailReason(fOk, fErr, "invalid_request", "finishTrial non-table req: " .. entry.label)
 end
-check(badReqCount == 4, "all 4 badReq cases executed")
+check(badReqCount == 5, "all 5 badReq cases executed")
 
 print(string.format("FLOOR_TRIAL_PROGRESS_QA PASS: %d assertions (authority contract only, not Roblox physics)", passed))
 return true

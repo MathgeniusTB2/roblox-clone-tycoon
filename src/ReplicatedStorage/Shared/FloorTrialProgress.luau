@@ -29,6 +29,7 @@ export type State = {
 	unlockedFloor: number,
 	activeSession: ActiveSession?,
 	-- Note: grows with each unique sessionId; callers persisting state should account for lifetime size.
+	-- Full validation of usedSessionIds in isValidState is intentional for tamper resistance on plain serializable state.
 	usedSessionIds: { [string]: boolean },
 	lastCancelReason: string?,
 }
@@ -113,8 +114,12 @@ local function isValidTick(tick: unknown): boolean
 	return true
 end
 
+local function isPlainTable(value: unknown): boolean
+	return type(value) == "table" and getmetatable(value :: { [unknown]: unknown }) == nil
+end
+
 local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
-	if type(raw) ~= "table" then
+	if not isPlainTable(raw) then
 		return false, 0, "invalid_checkpoints"
 	end
 
@@ -154,14 +159,14 @@ local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
 end
 
 local function isValidState(state: unknown): boolean
-	if type(state) ~= "table" then
+	if not isPlainTable(state) then
 		return false
 	end
 	local s = state :: State
 	if not isValidFloor(s.unlockedFloor) then
 		return false
 	end
-	if type(s.usedSessionIds) ~= "table" then
+	if not isPlainTable(s.usedSessionIds) then
 		return false
 	end
 	for k, v in pairs(s.usedSessionIds) do
@@ -174,7 +179,7 @@ local function isValidState(state: unknown): boolean
 	end
 	local session = s.activeSession
 	if session ~= nil then
-		if type(session) ~= "table" then
+		if not isPlainTable(session) then
 			return false
 		end
 		if not isNonEmptyString(session.sessionId) then
@@ -324,7 +329,7 @@ function FloorTrialProgress.beginSession(state: State, req: BeginRequest): (bool
 	if not isValidState(state) then
 		return false, "invalid_state"
 	end
-	if type(req) ~= "table" then
+	if not isPlainTable(req) then
 		return false, "invalid_request"
 	end
 	if state.activeSession ~= nil then
@@ -395,7 +400,7 @@ function FloorTrialProgress.recordCheckpoint(state: State, req: CheckpointReques
 	if not isValidState(state) then
 		return false, "invalid_state"
 	end
-	if type(req) ~= "table" then
+	if not isPlainTable(req) then
 		return false, "invalid_request"
 	end
 	local session = state.activeSession
@@ -445,7 +450,7 @@ function FloorTrialProgress.finishTrial(state: State, req: FinishRequest): (bool
 	if not isValidState(state) then
 		return false, "invalid_state"
 	end
-	if type(req) ~= "table" then
+	if not isPlainTable(req) then
 		return false, "invalid_request"
 	end
 	local session = state.activeSession
