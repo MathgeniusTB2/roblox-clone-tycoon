@@ -95,14 +95,14 @@ local function addBalance(st, currency, delta)
 	if type(delta) ~= "number" or delta ~= delta or delta <= -math.huge or delta >= math.huge then
 		return
 	end
-	if currency == "Cash" and delta > 0 then
-		st.lifetimeCash = addCurrencyClamped(st.lifetimeCash or 0, delta)
-	end
 	if st.isVirtual then
 		if currency == "Gems" then
 			st.gems = addCurrencyClamped(st.gems or 0, delta)
 		else
 			st.cash = addCurrencyClamped(st.cash or 0, delta)
+			if delta > 0 then
+				st.lifetimeCash = addCurrencyClamped(st.lifetimeCash or 0, delta)
+			end
 		end
 		return
 	end
@@ -112,6 +112,9 @@ local function addBalance(st, currency, delta)
 		ls.Gems.Value = addCurrencyClamped(ls.Gems.Value, delta)
 	else
 		ls.Cash.Value = addCurrencyClamped(ls.Cash.Value, delta)
+		if delta > 0 then
+			st.lifetimeCash = addCurrencyClamped(st.lifetimeCash or 0, delta)
+		end
 	end
 end
 _G.AddBalance = addBalance
@@ -379,25 +382,36 @@ local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: b
 	if applySolarAura then
 		mult *= getSolarAuraMult(st)
 	end
+	local function sanitizeCurrencyBalance(v: any): number
+		if type(v) ~= "number" or v ~= v or v < 0 then return 0 end
+		if v >= MAX_SAFE_CURRENCY then return MAX_SAFE_CURRENCY end
+		return v
+	end
 	local addExact = (exactGems or 0) * mult + (flatBonus or 0)
 	if addExact ~= addExact or addExact <= 0 then return 0 end
 	local key = useCloneFrac and "cloneGemFrac" or "gemFrac"
 	local curFrac = st[key] or 0
 	if curFrac ~= curFrac or curFrac < 0 or curFrac >= math.huge then curFrac = 0 end
 	if addExact >= MAX_SAFE_CURRENCY or curFrac >= MAX_SAFE_CURRENCY then
-		local before = getBalance(st, "Gems")
+		local before = sanitizeCurrencyBalance(getBalance(st, "Gems"))
 		st[key] = 0
 		addBalance(st, "Gems", MAX_SAFE_CURRENCY)
-		return getBalance(st, "Gems") - before
+		local delta = sanitizeCurrencyBalance(getBalance(st, "Gems")) - before
+		return (delta == delta and delta > 0) and delta or 0
 	end
 	local total = curFrac + addExact
 	local gain = safeCurrencyInt(total + 1e-6, 0)
 	local rem = total - gain
-	st[key] = (rem == rem and rem > 0 and rem < math.huge) and rem or 0
+	if gain >= MAX_SAFE_CURRENCY then
+		st[key] = 0
+	else
+		st[key] = (rem == rem and rem > 0 and rem < math.huge) and rem or 0
+	end
 	if gain > 0 then
-		local before = getBalance(st, "Gems")
+		local before = sanitizeCurrencyBalance(getBalance(st, "Gems"))
 		addBalance(st, "Gems", gain)
-		return getBalance(st, "Gems") - before
+		local delta = sanitizeCurrencyBalance(getBalance(st, "Gems")) - before
+		return (delta == delta and delta > 0) and delta or 0
 	end
 	return 0
 end
