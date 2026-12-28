@@ -202,7 +202,7 @@ local warnBuckets: { config: WarnBucket, solarAura: WarnBucket } = {
 local function safeToString(value: unknown): string
 	local ok, str = pcall(tostring, value)
 	if not ok or type(str) ~= "string" then
-		return "<unstringifiable " .. type(value) .. ">"
+		return "<unstringifiable " .. typeof(value) .. ">"
 	end
 	if #str > MAX_WARN_VALUE_LEN then
 		return string.sub(str, 1, MAX_WARN_VALUE_LEN) .. "...(truncated)"
@@ -228,13 +228,13 @@ local function shouldWarnOnce(bucketName: WarnBucketName, dedupKey: string): boo
 end
 
 local function warnOnceValue(bucketName: WarnBucketName, scope: string, targetLabel: string, value: unknown, fallbackStr: string)
-	local valueType = type(value)
+	local valueType = typeof(value)
 	local valueStr = safeToString(value)
 	local dedupKey = scope .. ":" .. valueType .. ":" .. valueStr
 	if not shouldWarnOnce(bucketName, dedupKey) then
 		return
 	end
-	local displayStr = if valueType == "string" then string.format("%q", valueStr) else valueStr
+	local displayStr = if valueType == "string" or string.match(valueStr, '[%c"]') ~= nil then string.format("%q", valueStr) else valueStr
 	warn(string.format("[CrystalManager] Invalid %s = %s (%s); falling back to %s", targetLabel, displayStr, valueType, fallbackStr))
 end
 
@@ -326,6 +326,7 @@ local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: b
 end
 
 local function addGemReward(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?): number
+	if not st then return 0 end
 	return addGemRewardInternal(st, exactGems, useCloneFrac, flatBonus, economyBool("SOLAR_AURA_APPLIES_TO_GEMS", false))
 end
 _G.AddGemReward = addGemReward
@@ -445,6 +446,10 @@ local function padReqMet(st, def: GameConfig.PadDef)
 		return false
 	end
 	return true
+end
+
+local function nonnegativeFinite(value)
+	return type(value) == "number" and value == value and value >= 0 and value < math.huge
 end
 
 -- lastManualClaim is set only by a server-accepted different-room player clear.
