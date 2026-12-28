@@ -1,6 +1,6 @@
 --!strict
 -- Apex Clone Tycoon v2: Dynamic World Event Director (rebinds seamlessly on every 10-min World Swap!)
---   - Zero dependency on ParkourMapData (binds to _G.CurrentWorld.beacons + ActiveTower sockets!)
+--   - Zero dependency on ParkourMapData (binds to eventGlobals.CurrentWorld.beacons + ActiveTower sockets!)
 --   - Broadcasts World Name, Modifier, and 10-min Rotation Countdown to HUD
 
 local Players = game:GetService("Players")
@@ -10,15 +10,56 @@ local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 
 local remotes = ReplicatedStorage:FindFirstChild("Remotes") or Instance.new("Folder", ReplicatedStorage)
 remotes.Name = "Remotes"
-local function getRE(n)
+local function getRE(n: string): RemoteEvent
 	local r = remotes:FindFirstChild(n)
 	if not r then r = Instance.new("RemoteEvent", remotes); r.Name = n end
-	return r
+	return r :: RemoteEvent
 end
 local RareAlertRE = getRE("RareAlert")
 local EventSyncRE = getRE("EventSync")
 
-local ActiveEvent = {
+-- Concrete shared-state views keep the cross-script _G boundary from
+-- propagating inferred types into the storm, reward and remote handlers.
+type WorldModifier = { id: string, label: string?, grav: number?, cashMult: number?, gemMult: number? }
+type BeaconDefinition = { id: string, name: string, tier: number, x: number, y: number, z: number, cashPerTick: number, gemChance: number, gemAmount: number? }
+type Room = { clearPos: Vector3?, landing: Vector3? }
+type WorldState = {
+	name: string?, modifier: WorldModifier?, nextSwapAt: number,
+	beacons: { BeaconDefinition }?, blocksByTier: { [number]: { Room } }?,
+}
+type EventOwner = {
+	player: Player?, ownerName: string, baseFolder: Instance?, isVirtual: boolean,
+	dataLoaded: boolean, astralShards: number?, flowStacks: number?,
+}
+type Beacon = {
+	id: string, name: string, tier: number, pos: Vector3,
+	ownerId: number?, ownerName: string?, progress: number, contesterId: number?,
+	cashPerTick: number, gemChance: number, gemAmount: number, part: Part?, lbl: TextLabel?, payAcc: number,
+}
+type EventState = {
+	stormId: string?, stormLabel: string, stormCashMult: number, stormCashMin: number, stormCashMax: number,
+	stormGemMult: number, stormGemMin: number, stormGemMax: number, stormSpeedMult: number, stormGrav: number,
+	stormEndsAt: number, surgeActive: boolean, surgePos: Vector3?, surgeTier: number,
+	surgeHP: number, surgeMaxHP: number, surgeExpiresAt: number?, beacons: { [string]: Beacon },
+}
+type EventGlobals = {
+	CurrentWorld: WorldState?, TycoonState: { [number]: EventOwner }?,
+	GetMaxPlayerTier: ((EventOwner) -> number)?,
+	AddBalance: ((EventOwner, string, number) -> ())?,
+	AddGemReward: ((EventOwner, number, boolean, number) -> number)?,
+	RollRelicDrop: ((EventOwner, string) -> ())?,
+	NotifyQuestEvent: ((EventOwner, string, number) -> ())?,
+	IsGuardianAlive: ((number) -> boolean)?, GetGuardianRemaining: ((number) -> number)?,
+}
+type ContributionKey = number | string
+type Contribution = { st: EventOwner, dmg: number }
+type Storm = {
+	id: string, label: string, cash: number, cMin: number, cMax: number,
+	gem: number, gMin: number, gMax: number, spd: number, grav: number, col: Color3,
+}
+local eventGlobals = _G :: EventGlobals
+
+local ActiveEvent: EventState = {
 	stormId = nil,
 	stormLabel = "Clear Skies",
 	stormCashMult = 1.0,
@@ -37,11 +78,11 @@ local ActiveEvent = {
 }
 _G.ActiveEvent = ActiveEvent
 
-local function hasStormGravityMod(grav)
+local function hasStormGravityMod(grav: number?): boolean
 	return type(grav) == "number" and math.abs(grav - 196.2) > 0.01
 end
 
-local function hasWorldGravityMod(cw)
+local function hasWorldGravityMod(cw: WorldState?): boolean
 	return cw ~= nil and cw.modifier ~= nil and type(cw.modifier.grav) == "number" and math.abs(cw.modifier.grav - 196.2) > 0.01
 end
 
@@ -56,7 +97,7 @@ end
 
 -- World swaps can run between director ticks. Resolve expiry before conflict
 -- cancellation at every synchronization point so both paths agree on gravity.
-local function reconcileStorm(cw, now)
+local function reconcileStorm(cw: WorldState?, now: number)
 	local endedLabel: string? = nil
 	if ActiveEvent.stormId and now >= ActiveEvent.stormEndsAt then
 		clearStorm()
@@ -71,22 +112,26 @@ local function reconcileStorm(cw, now)
 	end
 end
 
-local function getActiveGravityInfo(cw)
+local function getActiveGravityInfo(cw: WorldState?): (string, string, number)
 	if ActiveEvent.stormId and hasStormGravityMod(ActiveEvent.stormGrav) then
 		return "storm", "Storm: " .. ActiveEvent.stormLabel, ActiveEvent.stormGrav
-	elseif hasWorldGravityMod(cw) then
-		return "world", "World: " .. (cw.modifier.label or cw.modifier.id), cw.modifier.grav
+	elseif cw and cw.modifier then
+		local modifier = cw.modifier
+		local grav = modifier.grav
+		if type(grav) == "number" and hasStormGravityMod(grav) then
+			return "world", "World: " .. (modifier.label or modifier.id), grav
+		end
 	end
 	return "", "", (cw and cw.modifier and cw.modifier.grav) or 196.2
 end
 
-local function getStormMults(tier)
+local function getStormMults(tier: number): (number, number)
 	-- Reward producers (including world-shift bounty) can run between the
 	-- director ticks. Settle an expired/conflicting storm before paying.
 	-- Avoid touching workspace or emitting alerts for valid live storms.
 	if ActiveEvent.stormId then
 		local now = os.clock()
-		local cw = _G.CurrentWorld
+		local cw = eventGlobals.CurrentWorld
 		if now >= ActiveEvent.stormEndsAt
 			or (hasStormGravityMod(ActiveEvent.stormGrav) and hasWorldGravityMod(cw)) then
 			reconcileStorm(cw, now)
@@ -98,7 +143,7 @@ local function getStormMults(tier)
 end
 _G.GetStormMults = getStormMults
 
-_G.ClearPlayerBeacons = function(userId)
+_G.ClearPlayerBeacons = function(userId: number)
 	for _, bc in pairs(ActiveEvent.beacons or {}) do
 		if bc.ownerId == userId then
 			bc.ownerId = nil; bc.ownerName = nil; bc.progress = 0; bc.payAcc = 0
@@ -112,25 +157,27 @@ local crystalsFolder = world:WaitForChild("ActiveCrystals")
 local eventsFolder = world:FindFirstChild("Events") or Instance.new("Folder", world)
 eventsFolder.Name = "Events"
 
-local surgePart, surgeFill, surgeLbl = nil, nil, nil
-local surgeDamage = {}
+local surgePart: Part? = nil
+local surgeFill: Frame? = nil
+local surgeLbl: TextLabel? = nil
+local surgeDamage: { [ContributionKey]: Contribution } = {}
 
 local function shatterSurge()
 	if not ActiveEvent.surgeActive then return end
-	local pos = ActiveEvent.surgePos
+	local pos = ActiveEvent.surgePos :: Vector3
 	local tier = ActiveEvent.surgeTier
 	local rarIdx = math.min(5, math.max(2, tier))
 	ActiveEvent.surgeActive = false
 	if surgePart then surgePart:Destroy(); surgePart = nil end
 
-	local activeDmg = {}
+	local activeDmg: { [ContributionKey]: Contribution } = {}
 	local totalDmg = 0
 	for uid, rec in pairs(surgeDamage) do
 		local stillHere = rec.st and rec.st.dataLoaded and (rec.st.isVirtual or (rec.st.player and rec.st.player.Parent))
 		if stillHere then activeDmg[uid] = rec; totalDmg += rec.dmg end
 	end
-	if totalDmg > 0 and _G.AddBalance then
-		local cw = _G.CurrentWorld
+	if totalDmg > 0 and eventGlobals.AddBalance then
+		local cw = eventGlobals.CurrentWorld
 		local modCash = (cw and cw.modifier and cw.modifier.cashMult) or 1.0
 		local modGem = (cw and cw.modifier and cw.modifier.gemMult) or 1.0
 		local sCash, sGem = getStormMults(tier)
@@ -140,11 +187,11 @@ local function shatterSurge()
 			local share = rec.dmg / totalDmg
 			local shardMult = 1.0 + (rec.st.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
 			local cGain = math.max(1, math.floor(baseCashPool * share * shardMult * modCash * sCash))
-			_G.AddBalance(rec.st, "Cash", cGain)
-			if _G.AddGemReward then
-				_G.AddGemReward(rec.st, baseGemPool * share * modGem * sGem, false, 0)
+			eventGlobals.AddBalance(rec.st, "Cash", cGain)
+			if eventGlobals.AddGemReward then
+				eventGlobals.AddGemReward(rec.st, baseGemPool * share * modGem * sGem, false, 0)
 			end
-			if share >= 0.25 and _G.RollRelicDrop then _G.RollRelicDrop(rec.st, "Core Surge") end
+			if share >= 0.25 and eventGlobals.RollRelicDrop then eventGlobals.RollRelicDrop(rec.st, "Core Surge") end
 		end
 	end
 	surgeDamage = {}
@@ -170,25 +217,25 @@ local function shatterSurge()
 	end
 end
 
-local function surgeContributorKey(st)
+local function surgeContributorKey(st: EventOwner): ContributionKey
 	return (st.player and st.player.UserId) or st.ownerName or "Player"
 end
 
 -- Share the same contribution gate as damageSurge. A participant gets
 -- exactly one surge_hit notification per live surge, regardless of damage.
-_G.CanCreditCurrentSurgeQuest = function(st)
+_G.CanCreditCurrentSurgeQuest = function(st: EventOwner?): boolean
 	return st ~= nil and ActiveEvent.surgeActive and surgePart ~= nil
 		and surgeDamage[surgeContributorKey(st)] == nil
 end
 
-local function damageSurge(st, dmg)
+local function damageSurge(st: EventOwner?, dmg: number)
 	if not ActiveEvent.surgeActive or not surgePart then return end
 	ActiveEvent.surgeHP = math.max(0, ActiveEvent.surgeHP - dmg)
 	if st then
 		local key = surgeContributorKey(st)
 		if not surgeDamage[key] then
 			surgeDamage[key] = { st = st, dmg = 0 }
-			if _G.NotifyQuestEvent then _G.NotifyQuestEvent(st, "surge_hit", 1) end
+			if eventGlobals.NotifyQuestEvent then eventGlobals.NotifyQuestEvent(st, "surge_hit", 1) end
 		end
 		surgeDamage[key].dmg += dmg
 	end
@@ -202,18 +249,20 @@ local function damageSurge(st, dmg)
 end
 _G.DamageCoreSurge = damageSurge
 
-local function spawnCoreSurge(forcedTier)
+local function spawnCoreSurge(forcedTier: number?)
 	if ActiveEvent.surgeActive then return end
 	local activeTower = world:FindFirstChild("ActiveTower")
 	local geo = activeTower and activeTower:FindFirstChild("Geometry")
-	local cw = _G.CurrentWorld
+	local cw = eventGlobals.CurrentWorld
 	if not cw or not cw.blocksByTier then return end
 
-	local tier = forcedTier
-	if not tier then
-		local activeTiers = {}
-		if _G.TycoonState and _G.GetMaxPlayerTier then
-			for _, st in pairs(_G.TycoonState) do table.insert(activeTiers, _G.GetMaxPlayerTier(st)) end
+	local tier: number
+	if forcedTier then
+		tier = forcedTier
+	else
+		local activeTiers: { number } = {}
+		if eventGlobals.TycoonState and eventGlobals.GetMaxPlayerTier then
+			for _, st in pairs(eventGlobals.TycoonState) do table.insert(activeTiers, eventGlobals.GetMaxPlayerTier(st)) end
 		end
 		tier = (#activeTiers > 0) and activeTiers[math.random(1, #activeTiers)] or math.random(1, 3)
 	end
@@ -278,7 +327,7 @@ local function rebindBeacons()
 	eventsFolder:ClearAllChildren()
 	ActiveEvent.beacons = {}
 
-	local cw = _G.CurrentWorld
+	local cw = eventGlobals.CurrentWorld
 	reconcileStorm(cw, os.clock())
 	if not cw or not cw.beacons then return end
 	for _, bd in ipairs(cw.beacons) do
@@ -308,7 +357,7 @@ local function rebindBeacons()
 end
 _G.RebindEventsToWorld = rebindBeacons
 
-local STORMS = {
+local STORMS: { Storm } = {
 	{ id = "cash_low", label = "2x Cash (T1-T3)",     cash = 2.0, cMin = 1, cMax = 3, gem = 1.0, gMin = 1, gMax = 5, spd = 1.0,  grav = 196.2, col = Color3.fromRGB(118, 242, 174) },
 	{ id = "gem_high", label = "2x Gems (T3-T5)",     cash = 1.0, cMin = 1, cMax = 5, gem = 2.0, gMin = 3, gMax = 5, spd = 1.0,  grav = 196.2, col = Color3.fromRGB(248, 218, 108) },
 	{ id = "low_grav", label = "Low Gravity",         cash = 1.25,cMin = 1, cMax = 5, gem = 1.25,gMin = 1, gMax = 5, spd = 1.1,  grav = 115.0, col = Color3.fromRGB(182, 148, 255) },
@@ -316,9 +365,9 @@ local STORMS = {
 }
 
 local function triggerRandomStorm()
-	local cw = _G.CurrentWorld
+	local cw = eventGlobals.CurrentWorld
 	local gravModActive = hasWorldGravityMod(cw)
-	local candidates = {}
+	local candidates: { Storm } = {}
 	for _, storm in ipairs(STORMS) do
 		if not (gravModActive and hasStormGravityMod(storm.grav)) then
 			table.insert(candidates, storm)
@@ -336,7 +385,7 @@ local function triggerRandomStorm()
 end
 _G.TriggerRandomStorm = triggerRandomStorm
 
-if _G.CurrentWorld then rebindBeacons() end
+if eventGlobals.CurrentWorld then rebindBeacons() end
 
 task.spawn(function()
 	local nextStorm = os.clock() + 35
@@ -344,11 +393,12 @@ task.spawn(function()
 	while true do
 		task.wait(1.0)
 		local now = os.clock()
-		local cw = _G.CurrentWorld
+		local cw = eventGlobals.CurrentWorld
 		reconcileStorm(cw, now)
 		if ActiveEvent.surgeActive and now >= (ActiveEvent.surgeExpiresAt or math.huge) then
 			ActiveEvent.surgeActive = false
-			if surgePart then surgePart:Destroy(); surgePart = nil end
+			local expiredPart = surgePart
+			if expiredPart then expiredPart:Destroy(); surgePart = nil end
 			surgeDamage = {}
 		end
 		if not ActiveEvent.stormId and now >= nextStorm then
@@ -361,23 +411,27 @@ task.spawn(function()
 		if ActiveEvent.surgeActive and ActiveEvent.surgePos then
 			for _, plr in ipairs(Players:GetPlayers()) do
 				local ch = plr.Character
-				local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-				local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-				local st = _G.TycoonState and _G.TycoonState[plr.UserId]
-				if hrp and hum and hum.Health > 0 and st and (hrp.Position - ActiveEvent.surgePos).Magnitude <= 28 then
+				local hrp = ch and (ch:FindFirstChild("HumanoidRootPart") :: BasePart?)
+				local hum = ch and (ch:FindFirstChildOfClass("Humanoid") :: Humanoid?)
+				local states = eventGlobals.TycoonState
+				local st = states and states[plr.UserId]
+				local surgePos = ActiveEvent.surgePos
+				if hrp and hum and hum.Health > 0 and st and surgePos and (hrp.Position - surgePos).Magnitude <= 28 then
 					damageSurge(st, 28 + (st.flowStacks or 0) * 4)
 				end
 			end
 		end
 
 		for _, bc in pairs(ActiveEvent.beacons) do
-			local guardUp = _G.IsGuardianAlive and _G.IsGuardianAlive(bc.tier)
-			local inside = {}
+			local isGuardianAlive = eventGlobals.IsGuardianAlive
+			local guardUp = isGuardianAlive and isGuardianAlive(bc.tier)
+			local inside: { { id: number, st: EventOwner } } = {}
 			for _, plr in ipairs(Players:GetPlayers()) do
 				local ch = plr.Character
-				local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-				local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-				local st = _G.TycoonState and _G.TycoonState[plr.UserId]
+				local hrp = ch and (ch:FindFirstChild("HumanoidRootPart") :: BasePart?)
+				local hum = ch and (ch:FindFirstChildOfClass("Humanoid") :: Humanoid?)
+				local states = eventGlobals.TycoonState
+				local st = states and states[plr.UserId]
 				if hrp and hum and hum.Health > 0 and st and (Vector3.new(hrp.Position.X - bc.pos.X, 0, hrp.Position.Z - bc.pos.Z)).Magnitude <= 24 and math.abs(hrp.Position.Y - bc.pos.Y) <= 18 then
 					table.insert(inside, { id = plr.UserId, st = st })
 				end
@@ -391,14 +445,16 @@ task.spawn(function()
 						local tCol = c.st.baseFolder and c.st.baseFolder:GetAttribute("TeamColor")
 						if typeof(tCol) == "Color3" and bc.part then bc.part.Color = tCol end
 						RareAlertRE:FireAllClients(c.st.ownerName .. " captured " .. bc.name .. "!", Color3.fromRGB(255, 224, 82))
-						if _G.NotifyQuestEvent then _G.NotifyQuestEvent(c.st, "beacon_cap", 1) end
+						local notifyQuest = eventGlobals.NotifyQuestEvent
+						if notifyQuest then notifyQuest(c.st, "beacon_cap", 1) end
 					end
 				end
 			elseif #inside == 0 then
 				bc.progress = math.max(0, bc.progress - 0.5)
 			end
 			if bc.ownerId then
-				local ost = _G.TycoonState and _G.TycoonState[bc.ownerId]
+				local states = eventGlobals.TycoonState
+				local ost = states and states[bc.ownerId]
 				if not ost then
 					bc.ownerId = nil; bc.ownerName = nil; bc.payAcc = 0
 					if bc.part then bc.part.Color = GameConfig.WORLD_TIERS[bc.tier].color end
@@ -406,14 +462,16 @@ task.spawn(function()
 					bc.payAcc += 1.0
 					if bc.payAcc >= GameConfig.EVENTS.BEACON_PAY_INTERVAL then
 						bc.payAcc = 0
-						if ost.dataLoaded and _G.AddBalance then
+						local addBalance = eventGlobals.AddBalance
+						if ost.dataLoaded and addBalance then
 							local modCash = (cw and cw.modifier and cw.modifier.cashMult) or 1.0
 							local modGem = (cw and cw.modifier and cw.modifier.gemMult) or 1.0
 							local sCash, sGem = getStormMults(bc.tier)
 							local shardMult = 1.0 + (ost.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
-							_G.AddBalance(ost, "Cash", math.floor(bc.cashPerTick * shardMult * modCash * sCash))
-							if math.random() < bc.gemChance and _G.AddGemReward then
-								_G.AddGemReward(ost, (bc.gemAmount or 1.0) * modGem * sGem, false, 0)
+							addBalance(ost, "Cash", math.floor(bc.cashPerTick * shardMult * modCash * sCash))
+							local addGemReward = eventGlobals.AddGemReward
+							if math.random() < bc.gemChance and addGemReward then
+								addGemReward(ost, (bc.gemAmount or 1.0) * modGem * sGem, false, 0)
 							end
 						end
 					end
@@ -423,7 +481,8 @@ task.spawn(function()
 				if bc.ownerName then
 					bc.lbl.Text = string.format("%s\nOWNER: %s (+$%d/10s)", bc.name, bc.ownerName, bc.cashPerTick)
 				elseif guardUp then
-					local remSh = (_G.GetGuardianRemaining and _G.GetGuardianRemaining(bc.tier)) or 0
+					local getGuardianRemaining = eventGlobals.GetGuardianRemaining
+					local remSh = (getGuardianRemaining and getGuardianRemaining(bc.tier)) or 0
 					bc.lbl.Text = string.format("%s\nBREAK %d SHARDS FIRST!", bc.name, math.max(1, remSh))
 				elseif bc.progress > 0 then
 					bc.lbl.Text = string.format("%s\nCAPTURING %.0f%%", bc.name, (bc.progress / GameConfig.EVENTS.BEACON_CAPTURE_SEC) * 100)
