@@ -36,11 +36,16 @@ type QuestGlobals = {
 	ActiveEvent: QuestEventState?, TycoonState: { [number]: QuestOwner }?,
 	GetMaxPlayerTier: ((QuestOwner) -> number)?, GetMaxCloneTier: ((QuestOwner) -> number)?,
 	CanCreditCurrentSurgeQuest: ((QuestOwner) -> boolean)?,
-	AddBalance: ((QuestOwner, string, number) -> ())?,
+	HasValidEconomyLedger: ((QuestOwner) -> boolean)?,
+	AddBalance: ((QuestOwner, string, number) -> number)?,
 	AddGemReward: ((QuestOwner, number, boolean, number) -> number)?,
 }
 local questGlobals = _G :: QuestGlobals
 local questTemplates = GameConfig.QUEST_POOL :: { QuestTemplate }
+
+-- Match CrystalManager's exact integer account range. A valid shard count
+-- can scale a quest reward above the maximum directly writable amount.
+local MAX_ACCOUNT_INTEGER = 9007199254740991
 
 local TIER3_UNLOCK_BIAS_IDS: { [string]: boolean } = {
 	claim_beacon = true,
@@ -297,6 +302,13 @@ end
 
 _G.NotifyQuestEvent = function(st: QuestOwner?, kind: string, val: number?, tierOpt: number?)
 	if not st or not st.dataLoaded then return end
+	-- The economy owner validates both currencies, lifetime cash, fractions
+	-- and shard ledgers. Require every synchronous payout helper before
+	-- progressing or rolling any quest; zero credited at the cap is valid.
+	local hasValidLedger = questGlobals.HasValidEconomyLedger
+	local addBalance = questGlobals.AddBalance
+	local addGemReward = questGlobals.AddGemReward
+	if not hasValidLedger or not addBalance or not addGemReward or not hasValidLedger(st) then return end
 	-- EventDirector records a contribution/capture before notifying. Allow
 	-- the in-flight event to count on a freshly filled slot, not its replacement.
 	ensureQuests(st, kind)
@@ -310,27 +322,23 @@ _G.NotifyQuestEvent = function(st: QuestOwner?, kind: string, val: number?, tier
 			match = (tierOpt == nil) or (tierOpt >= q.targetTier)
 		end
 		if match then
-			if kind == "flow_chain" or kind == "bank_streak" then
-				q.prog = math.max(q.prog, val or 0)
-			else
-				q.prog += (val or 1)
-			end
-			changed = true
-			if q.prog >= q.goal then
+			local nextProgress = if kind == "flow_chain" or kind == "bank_streak"
+				then math.max(q.prog, val or 0) else q.prog + (val or 1)
+			if nextProgress >= q.goal then
 				local shardMult = 1.0 + (st.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
-				local payCash = math.floor(q.rewardCash * shardMult)
-				local payGems = q.rewardGems
-				local addBalance = questGlobals.AddBalance
-				if addBalance then
-					addBalance(st, "Cash", payCash)
-					local addGemReward = questGlobals.AddGemReward
-					if addGemReward then payGems = addGemReward(st, q.rewardGems, false, 0) end
-				end
+				local requestedCash = math.floor(math.min(q.rewardCash * shardMult, MAX_ACCOUNT_INTEGER))
+				-- The ledger was checked before this non-yielding event;
+				-- both calls preserve its validity, including when saturated.
+				local payCash = addBalance(st, "Cash", requestedCash)
+				local payGems = addGemReward(st, q.rewardGems, false, 0)
+				table.remove(quests, i)
 				if not st.isVirtual and st.player and st.player.Parent then
 					ClaimPopRE:FireClient(st.player, "QUEST: " .. q.label, payCash, payGems, Color3.fromRGB(98, 255, 162))
 				end
-				table.remove(quests, i)
+			else
+				q.prog = nextProgress
 			end
+			changed = true
 		end
 	end
 	if changed then ensureQuests(st); pushQuests(st) end
@@ -342,7 +350,8 @@ task.spawn(function()
 		local ts = questGlobals.TycoonState
 		if ts then
 			for _, st in pairs(ts) do
-				if st.dataLoaded then
+				local hasValidLedger = questGlobals.HasValidEconomyLedger
+				if st.dataLoaded and hasValidLedger and hasValidLedger(st) then
 					ensureQuests(st)
 					pushQuests(st)
 				end

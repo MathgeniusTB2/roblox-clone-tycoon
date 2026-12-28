@@ -1314,17 +1314,31 @@ local function buildWorld(seedOpt)
 						baseBountyGems += (GameConfig.ECONOMY.ROOM_CLEAR_GEMS[ti] or 0) * 0.10 * rStormG
 					end
 				end
-				if (playerDisc + cloneOnlyDisc) > 0 and _G.AddBalance then
+				-- Reward eligibility must not gate the world reset or rescue below.
+				local rewardGlobals = _G :: {
+					AddBalance: ((any, string, number) -> number)?,
+					AddGemReward: ((any, number, boolean, number) -> number)?,
+					HasValidEconomyLedger: ((any) -> boolean)?,
+					RollRelicDrop: ((any, string) -> ())?,
+				}
+				local addBalance, addGemReward = rewardGlobals.AddBalance, rewardGlobals.AddGemReward
+				local validate = rewardGlobals.HasValidEconomyLedger
+				if (playerDisc + cloneOnlyDisc) > 0 and addBalance and addGemReward and validate and validate(st) then
 					local hasShift = (st.perks and st.perks.perk_shift) == true
 					local shiftMult = hasShift and 1.5 or 1.0
 					local surveyMult = st.surveyLens and 1.5 or 1.0
 					local shardMult = 1.0 + (st.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
-					local bCash = math.floor(baseBountyCash * surveyMult * (st.relicExploreMult or 1.0) * shiftMult * shardMult * oldModCash)
-					local bGems = _G.AddGemReward and _G.AddGemReward(st, baseBountyGems * shiftMult * oldModGem, false, 0) or 0
-					if bCash > 0 then _G.AddBalance(st, "Cash", bCash) end
-					ClaimPopRE:FireClient(plr, string.format("WORLD SHIFT BOUNTY (%d you / %d clone)", playerDisc, cloneOnlyDisc), bCash, bGems, Color3.fromRGB(255, 224, 96))
-					if (playerDisc >= 4 or (playerDisc + cloneOnlyDisc) >= 8) and _G.RollRelicDrop then
-						_G.RollRelicDrop(st, "World Shift")
+					local rawCash = baseBountyCash * surveyMult * (st.relicExploreMult or 1.0) * shiftMult * shardMult * oldModCash
+					local rawGems = baseBountyGems * shiftMult * oldModGem
+					if rawCash >= 0 and rawGems >= 0 then
+						local requestedCash = math.floor(math.min(rawCash, 9007199254740991))
+						local bGems = addGemReward(st, rawGems, false, 0)
+						local bCash = if requestedCash > 0 then addBalance(st, "Cash", requestedCash) else 0
+						(ClaimPopRE :: RemoteEvent):FireClient(plr, string.format("WORLD SHIFT BOUNTY (%d you / %d clone)", playerDisc, cloneOnlyDisc), bCash, bGems, Color3.fromRGB(255, 224, 96))
+						local rollRelic = rewardGlobals.RollRelicDrop
+						if (playerDisc >= 4 or (playerDisc + cloneOnlyDisc) >= 8) and rollRelic then
+							rollRelic(st, "World Shift")
+						end
 					end
 				end
 				st.discoveredBlocks = {}
@@ -1352,9 +1366,8 @@ local function buildWorld(seedOpt)
 	currentTowerFolder = staging
 	activeSpins = newSpins
 
-	if not (_G.ActiveEvent and _G.ActiveEvent.stormId) then
-		workspace.Gravity = mod.grav or 196.2
-	end
+	-- World modifiers are economic only; traversal uses normal gravity.
+	workspace.Gravity = 196.2
 
 	_G.CurrentWorld = {
 		seed = seed, name = wName, modifier = mod,

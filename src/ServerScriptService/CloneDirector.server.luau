@@ -37,7 +37,7 @@ local MAX_TO_PAD_UNSTICK_ATTEMPTS = 2
 -- Without a named shape Luau expands the mutually referenced inferred tables
 -- (owner -> chamber -> active clones -> owner) at every call site.
 type Room = { id: string, landing: Vector3?, clearPos: Vector3?, policyGoal: Vector3?, exitPos: Vector3?, exitNeeded: boolean? }
-type WorldState = { blocks: { [string]: Room }, blocksByTier: { [number]: { Room } }, modifier: { speedMult: number? }? }
+type WorldState = { blocks: { [string]: Room }, blocksByTier: { [number]: { Room } } }
 type CloneArch = {
 	id: string, displayName: string, policyName: string, color: Color3,
 	tierAccess: number, claimRadius: number, baseLifetime: number, mask: number,
@@ -94,7 +94,7 @@ type MotionAPI = {
 type PolicyData = { obsDim: number, hDim: number, actDim: number, name: string, actionMask: number, b64: string, floatCount: number }
 type PolicyFactory = { new: (PolicyData) -> Runner }
 type ChamberSpec = { color: Color3, life: number, speed: number, tether: number, rate: number, magnet: number }
-type ActiveEvent = { surgeActive: boolean?, surgePos: Vector3?, surgeTier: number, stormSpeedMult: number? }
+type ActiveEvent = { surgeActive: boolean?, surgePos: Vector3?, surgeTier: number }
 type CloneGlobals = {
 	CurrentWorld: WorldState?, TycoonState: { [number]: OwnerState }?, ActiveEvent: ActiveEvent?, TestBotSpeed: number?,
 	GetTierEntrancePos: ((number) -> (Vector3, string?))?,
@@ -774,8 +774,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local now = os.clock()
 	local ev = globals.ActiveEvent
 	local cw: WorldState? = globals.CurrentWorld
-	local modSpd = (cw and cw.modifier and cw.modifier.speedMult) or 1.0
-	local stormSpd = (ev and ev.stormSpeedMult) or 1.0
 	local gravM = (workspace.Gravity < 190) and (P.DEFAULT_GRAVITY * (workspace.Gravity / 196.2)) or P.DEFAULT_GRAVITY
 
 	-- Exclude clones, players, Abyss, and non-colliding InteractiveProps from raycasts
@@ -859,7 +857,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 
 		local spec = getSpec(c.st)
-		c.motion.speedMult = (c.st.speedMult or 1.0) * spec.speed * stormSpd * modSpd * (c.st.relicSpeedMult or 1.0)
+		c.motion.speedMult = (c.st.speedMult or 1.0) * spec.speed * (c.st.relicSpeedMult or 1.0)
 		c.motion.gravity = gravM
 
 		local surgeTarget = (ev and ev.surgeActive and ev.surgePos and ev.surgeTier <= (c.targetTier or c.arch.tierAccess) and (ev.surgePos - c.root.Position).Magnitude <= 140) and ev.surgePos or nil

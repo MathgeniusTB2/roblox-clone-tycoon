@@ -20,7 +20,7 @@ local EventSyncRE = getRE("EventSync")
 
 -- Concrete shared-state views keep the cross-script _G boundary from
 -- propagating inferred types into the storm, reward and remote handlers.
-type WorldModifier = { id: string, label: string?, grav: number?, cashMult: number?, gemMult: number? }
+type WorldModifier = { id: string, label: string?, cashMult: number?, gemMult: number? }
 type BeaconDefinition = { id: string, name: string, tier: number, x: number, y: number, z: number, cashPerTick: number, gemChance: number, gemAmount: number? }
 type Room = { clearPos: Vector3?, landing: Vector3? }
 type WorldState = {
@@ -38,26 +38,34 @@ type Beacon = {
 }
 type EventState = {
 	stormId: string?, stormLabel: string, stormCashMult: number, stormCashMin: number, stormCashMax: number,
-	stormGemMult: number, stormGemMin: number, stormGemMax: number, stormSpeedMult: number, stormGrav: number,
+	stormGemMult: number, stormGemMin: number, stormGemMax: number,
 	stormEndsAt: number, surgeActive: boolean, surgePos: Vector3?, surgeTier: number,
 	surgeHP: number, surgeMaxHP: number, surgeExpiresAt: number?, beacons: { [string]: Beacon },
 }
 type EventGlobals = {
 	CurrentWorld: WorldState?, TycoonState: { [number]: EventOwner }?,
 	GetMaxPlayerTier: ((EventOwner) -> number)?,
-	AddBalance: ((EventOwner, string, number) -> ())?,
+	HasValidEconomyLedger: ((EventOwner) -> boolean)?,
+	AddBalance: ((EventOwner, string, number) -> number)?,
 	AddGemReward: ((EventOwner, number, boolean, number) -> number)?,
 	RollRelicDrop: ((EventOwner, string) -> ())?,
 	NotifyQuestEvent: ((EventOwner, string, number) -> ())?,
 	IsGuardianAlive: ((number) -> boolean)?, GetGuardianRemaining: ((number) -> number)?,
 }
 type ContributionKey = number | string
-type Contribution = { st: EventOwner, dmg: number }
+type Contribution = { st: EventOwner, dmg: number, questCredited: boolean }
 type Storm = {
 	id: string, label: string, cash: number, cMin: number, cMax: number,
-	gem: number, gMin: number, gMax: number, spd: number, grav: number, col: Color3,
+	gem: number, gMin: number, gMax: number, col: Color3,
 }
 local eventGlobals = _G :: EventGlobals
+local MAX_ACCOUNT_INTEGER = 9007199254740991
+
+local function canSettleReward(st: EventOwner): boolean
+	local validate = eventGlobals.HasValidEconomyLedger
+	return st.dataLoaded and validate ~= nil and eventGlobals.AddBalance ~= nil
+		and eventGlobals.AddGemReward ~= nil and validate(st)
+end
 
 local ActiveEvent: EventState = {
 	stormId = nil,
@@ -66,8 +74,6 @@ local ActiveEvent: EventState = {
 	stormCashMin = 1, stormCashMax = 5,
 	stormGemMult = 1.0,
 	stormGemMin = 1, stormGemMax = 5,
-	stormSpeedMult = 1.0,
-	stormGrav = 196.2,
 	stormEndsAt = 0,
 	surgeActive = false,
 	surgePos = nil,
@@ -78,65 +84,23 @@ local ActiveEvent: EventState = {
 }
 _G.ActiveEvent = ActiveEvent
 
-local function hasStormGravityMod(grav: number?): boolean
-	return type(grav) == "number" and math.abs(grav - 196.2) > 0.01
-end
-
-local function hasWorldGravityMod(cw: WorldState?): boolean
-	return cw ~= nil and cw.modifier ~= nil and type(cw.modifier.grav) == "number" and math.abs(cw.modifier.grav - 196.2) > 0.01
-end
-
 local function clearStorm()
 	ActiveEvent.stormId = nil; ActiveEvent.stormLabel = "Clear Skies"
 	ActiveEvent.stormCashMult = 1.0; ActiveEvent.stormCashMin = 1; ActiveEvent.stormCashMax = 5
 	ActiveEvent.stormGemMult = 1.0; ActiveEvent.stormGemMin = 1; ActiveEvent.stormGemMax = 5
-	ActiveEvent.stormSpeedMult = 1.0
-	ActiveEvent.stormGrav = 196.2
 	ActiveEvent.stormEndsAt = 0
 end
 
--- World swaps can run between director ticks. Resolve expiry before conflict
--- cancellation at every synchronization point so both paths agree on gravity.
-local function reconcileStorm(cw: WorldState?, now: number)
-	local endedLabel: string? = nil
+-- Expire rewards before synchronization or payout, even between director ticks.
+local function reconcileStorm(now: number)
 	if ActiveEvent.stormId and now >= ActiveEvent.stormEndsAt then
 		clearStorm()
-	elseif ActiveEvent.stormId and hasStormGravityMod(ActiveEvent.stormGrav) and hasWorldGravityMod(cw) then
-		endedLabel = ActiveEvent.stormLabel
-		clearStorm()
 	end
-	local stormGravityActive = ActiveEvent.stormId and hasStormGravityMod(ActiveEvent.stormGrav)
-	workspace.Gravity = stormGravityActive and ActiveEvent.stormGrav or ((cw and cw.modifier and cw.modifier.grav) or 196.2)
-	if endedLabel then
-		RareAlertRE:FireAllClients(string.format("World gravity shift ended %s storm.", endedLabel), Color3.fromRGB(132, 242, 184))
-	end
-end
-
-local function getActiveGravityInfo(cw: WorldState?): (string, string, number)
-	if ActiveEvent.stormId and hasStormGravityMod(ActiveEvent.stormGrav) then
-		return "storm", "Storm: " .. ActiveEvent.stormLabel, ActiveEvent.stormGrav
-	elseif cw and cw.modifier then
-		local modifier = cw.modifier
-		local grav = modifier.grav
-		if type(grav) == "number" and hasStormGravityMod(grav) then
-			return "world", "World: " .. (modifier.label or modifier.id), grav
-		end
-	end
-	return "", "", (cw and cw.modifier and cw.modifier.grav) or 196.2
 end
 
 local function getStormMults(tier: number): (number, number)
-	-- Reward producers (including world-shift bounty) can run between the
-	-- director ticks. Settle an expired/conflicting storm before paying.
-	-- Avoid touching workspace or emitting alerts for valid live storms.
-	if ActiveEvent.stormId then
-		local now = os.clock()
-		local cw = eventGlobals.CurrentWorld
-		if now >= ActiveEvent.stormEndsAt
-			or (hasStormGravityMod(ActiveEvent.stormGrav) and hasWorldGravityMod(cw)) then
-			reconcileStorm(cw, now)
-		end
-	end
+	-- Reward producers can run between director ticks.
+	reconcileStorm(os.clock())
 	local sCash = (tier >= (ActiveEvent.stormCashMin or 1) and tier <= (ActiveEvent.stormCashMax or 5)) and (ActiveEvent.stormCashMult or 1.0) or 1.0
 	local sGem = (tier >= (ActiveEvent.stormGemMin or 1) and tier <= (ActiveEvent.stormGemMax or 5)) and (ActiveEvent.stormGemMult or 1.0) or 1.0
 	return sCash, sGem
@@ -176,7 +140,7 @@ local function shatterSurge()
 		local stillHere = rec.st and rec.st.dataLoaded and (rec.st.isVirtual or (rec.st.player and rec.st.player.Parent))
 		if stillHere then activeDmg[uid] = rec; totalDmg += rec.dmg end
 	end
-	if totalDmg > 0 and eventGlobals.AddBalance then
+	if totalDmg > 0 and eventGlobals.AddBalance and eventGlobals.AddGemReward then
 		local cw = eventGlobals.CurrentWorld
 		local modCash = (cw and cw.modifier and cw.modifier.cashMult) or 1.0
 		local modGem = (cw and cw.modifier and cw.modifier.gemMult) or 1.0
@@ -184,13 +148,16 @@ local function shatterSurge()
 		local baseCashPool = (GameConfig.ECONOMY.ROOM_CLEAR_CASH[tier] or 60) * 3.0
 		local baseGemPool = math.max(3, (GameConfig.ECONOMY.ROOM_CLEAR_GEMS[tier] or 0) * 2.0)
 		for _, rec in pairs(activeDmg) do
+			-- Damage share is physical participation; do not redistribute an invalid account's share.
+			if not canSettleReward(rec.st) then continue end
 			local share = rec.dmg / totalDmg
 			local shardMult = 1.0 + (rec.st.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
-			local cGain = math.max(1, math.floor(baseCashPool * share * shardMult * modCash * sCash))
+			local rawCash = baseCashPool * share * shardMult * modCash * sCash
+			local rawGems = baseGemPool * share * modGem * sGem
+			if not (rawCash >= 0 and rawGems >= 0) then continue end
+			local cGain = math.max(1, math.floor(math.min(rawCash, MAX_ACCOUNT_INTEGER)))
 			eventGlobals.AddBalance(rec.st, "Cash", cGain)
-			if eventGlobals.AddGemReward then
-				eventGlobals.AddGemReward(rec.st, baseGemPool * share * modGem * sGem, false, 0)
-			end
+			eventGlobals.AddGemReward(rec.st, rawGems, false, 0)
 			if share >= 0.25 and eventGlobals.RollRelicDrop then eventGlobals.RollRelicDrop(rec.st, "Core Surge") end
 		end
 	end
@@ -225,7 +192,7 @@ end
 -- exactly one surge_hit notification per live surge, regardless of damage.
 _G.CanCreditCurrentSurgeQuest = function(st: EventOwner?): boolean
 	return st ~= nil and ActiveEvent.surgeActive and surgePart ~= nil
-		and surgeDamage[surgeContributorKey(st)] == nil
+		and (surgeDamage[surgeContributorKey(st)] == nil or not surgeDamage[surgeContributorKey(st)].questCredited)
 end
 
 local function damageSurge(st: EventOwner?, dmg: number)
@@ -234,10 +201,16 @@ local function damageSurge(st: EventOwner?, dmg: number)
 	if st then
 		local key = surgeContributorKey(st)
 		if not surgeDamage[key] then
-			surgeDamage[key] = { st = st, dmg = 0 }
-			if eventGlobals.NotifyQuestEvent then eventGlobals.NotifyQuestEvent(st, "surge_hit", 1) end
+			surgeDamage[key] = { st = st, dmg = 0, questCredited = false }
 		end
-		surgeDamage[key].dmg += dmg
+		local rec = surgeDamage[key]
+		rec.dmg += dmg
+		-- Physical damage still counts while an economy is unavailable. A later
+		-- eligible hit can credit the quest without duplicating prior damage.
+		if not rec.questCredited and canSettleReward(st) and eventGlobals.NotifyQuestEvent then
+			rec.questCredited = true
+			eventGlobals.NotifyQuestEvent(st, "surge_hit", 1)
+		end
 	end
 	if surgeFill then
 		surgeFill.Size = UDim2.fromScale(math.clamp(ActiveEvent.surgeHP / math.max(1, ActiveEvent.surgeMaxHP), 0, 1), 1)
@@ -328,7 +301,7 @@ local function rebindBeacons()
 	ActiveEvent.beacons = {}
 
 	local cw = eventGlobals.CurrentWorld
-	reconcileStorm(cw, os.clock())
+	reconcileStorm(os.clock())
 	if not cw or not cw.beacons then return end
 	for _, bd in ipairs(cw.beacons) do
 		local pos = Vector3.new(bd.x, bd.y, bd.z)
@@ -358,29 +331,18 @@ end
 _G.RebindEventsToWorld = rebindBeacons
 
 local STORMS: { Storm } = {
-	{ id = "cash_low", label = "2x Cash (T1-T3)",     cash = 2.0, cMin = 1, cMax = 3, gem = 1.0, gMin = 1, gMax = 5, spd = 1.0,  grav = 196.2, col = Color3.fromRGB(118, 242, 174) },
-	{ id = "gem_high", label = "2x Gems (T3-T5)",     cash = 1.0, cMin = 1, cMax = 5, gem = 2.0, gMin = 3, gMax = 5, spd = 1.0,  grav = 196.2, col = Color3.fromRGB(248, 218, 108) },
-	{ id = "low_grav", label = "Low Gravity",         cash = 1.25,cMin = 1, cMax = 5, gem = 1.25,gMin = 1, gMax = 5, spd = 1.1,  grav = 115.0, col = Color3.fromRGB(182, 148, 255) },
-	{ id = "tailwind", label = "Tailwind (+25% Spd)", cash = 1.2, cMin = 1, cMax = 5, gem = 1.0, gMin = 1, gMax = 5, spd = 1.25, grav = 196.2, col = Color3.fromRGB(92, 224, 248) },
+	{ id = "cash_low", label = "2x Cash (T1-T3)",     cash = 2.0, cMin = 1, cMax = 3, gem = 1.0, gMin = 1, gMax = 5, col = Color3.fromRGB(118, 242, 174) },
+	{ id = "gem_high", label = "2x Gems (T3-T5)",     cash = 1.0, cMin = 1, cMax = 5, gem = 2.0, gMin = 3, gMax = 5, col = Color3.fromRGB(248, 218, 108) },
 }
 
 local function triggerRandomStorm()
-	local cw = eventGlobals.CurrentWorld
-	local gravModActive = hasWorldGravityMod(cw)
-	local candidates: { Storm } = {}
-	for _, storm in ipairs(STORMS) do
-		if not (gravModActive and hasStormGravityMod(storm.grav)) then
-			table.insert(candidates, storm)
-		end
-	end
-	if #candidates == 0 then return end
-	local s = candidates[math.random(1, #candidates)]
+	local s = STORMS[math.random(1, #STORMS)]
 	ActiveEvent.stormId = s.id; ActiveEvent.stormLabel = s.label
 	ActiveEvent.stormCashMult = s.cash; ActiveEvent.stormCashMin = s.cMin; ActiveEvent.stormCashMax = s.cMax
 	ActiveEvent.stormGemMult = s.gem; ActiveEvent.stormGemMin = s.gMin; ActiveEvent.stormGemMax = s.gMax
 	local now = os.clock()
-	ActiveEvent.stormSpeedMult = s.spd; ActiveEvent.stormGrav = s.grav; ActiveEvent.stormEndsAt = now + GameConfig.EVENTS.STORM_DURATION
-	reconcileStorm(cw, now)
+	ActiveEvent.stormEndsAt = now + GameConfig.EVENTS.STORM_DURATION
+	reconcileStorm(now)
 	RareAlertRE:FireAllClients("EVENT: " .. s.label .. " (" .. GameConfig.EVENTS.STORM_DURATION .. "s)!", s.col)
 end
 _G.TriggerRandomStorm = triggerRandomStorm
@@ -394,7 +356,7 @@ task.spawn(function()
 		task.wait(1.0)
 		local now = os.clock()
 		local cw = eventGlobals.CurrentWorld
-		reconcileStorm(cw, now)
+		reconcileStorm(now)
 		if ActiveEvent.surgeActive and now >= (ActiveEvent.surgeExpiresAt or math.huge) then
 			ActiveEvent.surgeActive = false
 			local expiredPart = surgePart
@@ -439,8 +401,12 @@ task.spawn(function()
 			if #inside == 1 and not guardUp then
 				local c = inside[1]
 				if bc.ownerId ~= c.id then
-					if bc.contesterId == c.id then bc.progress += 1.0 else bc.contesterId = c.id; bc.progress = 1.0 end
-					if bc.progress >= GameConfig.EVENTS.BEACON_CAPTURE_SEC then
+					if bc.contesterId == c.id then
+						bc.progress = math.min(GameConfig.EVENTS.BEACON_CAPTURE_SEC, bc.progress + 1.0)
+					else bc.contesterId = c.id; bc.progress = 1.0 end
+					if bc.progress >= GameConfig.EVENTS.BEACON_CAPTURE_SEC and canSettleReward(c.st) then
+						-- A full deferred payout belongs to the preceding owner.
+						if bc.payAcc >= GameConfig.EVENTS.BEACON_PAY_INTERVAL then bc.payAcc = 0 end
 						bc.ownerId = c.id; bc.ownerName = c.st.ownerName; bc.progress = 0
 						local tCol = c.st.baseFolder and c.st.baseFolder:GetAttribute("TeamColor")
 						if typeof(tCol) == "Color3" and bc.part then bc.part.Color = tCol end
@@ -459,19 +425,25 @@ task.spawn(function()
 					bc.ownerId = nil; bc.ownerName = nil; bc.payAcc = 0
 					if bc.part then bc.part.Color = GameConfig.WORLD_TIERS[bc.tier].color end
 				else
-					bc.payAcc += 1.0
+					-- Hold one due payout until both economy operations are available.
+					-- Do not accumulate unlimited backpay while the owner is invalid.
+					bc.payAcc = math.min(GameConfig.EVENTS.BEACON_PAY_INTERVAL, bc.payAcc + 1.0)
 					if bc.payAcc >= GameConfig.EVENTS.BEACON_PAY_INTERVAL then
-						bc.payAcc = 0
 						local addBalance = eventGlobals.AddBalance
-						if ost.dataLoaded and addBalance then
+						local addGemReward = eventGlobals.AddGemReward
+						if addBalance and addGemReward and canSettleReward(ost) then
 							local modCash = (cw and cw.modifier and cw.modifier.cashMult) or 1.0
 							local modGem = (cw and cw.modifier and cw.modifier.gemMult) or 1.0
 							local sCash, sGem = getStormMults(bc.tier)
 							local shardMult = 1.0 + (ost.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
-							addBalance(ost, "Cash", math.floor(bc.cashPerTick * shardMult * modCash * sCash))
-							local addGemReward = eventGlobals.AddGemReward
-							if math.random() < bc.gemChance and addGemReward then
-								addGemReward(ost, (bc.gemAmount or 1.0) * modGem * sGem, false, 0)
+							local rawCash = bc.cashPerTick * shardMult * modCash * sCash
+							local rawGems = (bc.gemAmount or 1.0) * modGem * sGem
+							if rawCash >= 0 and rawGems >= 0 then
+								addBalance(ost, "Cash", math.floor(math.min(rawCash, MAX_ACCOUNT_INTEGER)))
+								if math.random() < bc.gemChance then
+									addGemReward(ost, rawGems, false, 0)
+								end
+								bc.payAcc = 0
 							end
 						end
 					end
@@ -494,18 +466,9 @@ task.spawn(function()
 
 		local rem = ActiveEvent.stormId and math.max(0, math.floor(ActiveEvent.stormEndsAt - now)) or 0
 		local swapRem = cw and math.max(0, math.floor(cw.nextSwapAt - now)) or 0
-		local gravSource, gravLabel, gravVal = getActiveGravityInfo(cw)
 		local stormLabelBase = ActiveEvent.stormId and (ActiveEvent.stormLabel .. " · " .. rem .. "s") or "Clear Skies"
-		-- The current HUD consumes stormLabel, not gravityLabel. Keep a
-		-- single explicit gravity source visible even during a normal storm.
-		local displayLabel = stormLabelBase
-		if gravSource == "world" then
-			displayLabel = if ActiveEvent.stormId then gravLabel .. " · " .. stormLabelBase else gravLabel
-		elseif gravSource == "storm" then
-			displayLabel = gravLabel .. " · " .. rem .. "s"
-		end
 		EventSyncRE:FireAllClients({
-			stormLabel = displayLabel,
+			stormLabel = stormLabelBase,
 			stormLabelBase = stormLabelBase,
 			surgeText = ActiveEvent.surgeActive and string.format("Core Surge T%d · %d HP", ActiveEvent.surgeTier, math.ceil(ActiveEvent.surgeHP)) or "",
 			surgePos = ActiveEvent.surgeActive and ActiveEvent.surgePos or nil,
@@ -514,9 +477,6 @@ task.spawn(function()
 			worldName = cw and cw.name or "Uncharted Skies",
 			worldMod = cw and cw.modifier and cw.modifier.label or "",
 			swapRem = swapRem,
-			gravitySource = gravSource,
-			gravityLabel = gravLabel,
-			gravityValue = gravVal,
 		})
 	end
 end)

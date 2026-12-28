@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
+local MAX_ACCOUNT_INTEGER = 9007199254740991
 
 local remotes = ReplicatedStorage:FindFirstChild("Remotes") or Instance.new("Folder", ReplicatedStorage)
 remotes.Name = "Remotes"
@@ -182,8 +183,9 @@ RunService.Heartbeat:Connect(function(dt)
 									spawnVaultDrop(g)
 									RareAlertRE:FireAllClients(g.name .. " SHATTERED by " .. plr.Name .. "! Vault Loot spawned!", Color3.fromRGB(255, 224, 72))
 									for _, cst in pairs(g.contributors) do
-										if not cst.dataLoaded then continue end
-										if _G.NotifyQuestEvent then _G.NotifyQuestEvent(cst, "guard_break", 1) end
+										if not cst.dataLoaded or not _G.HasValidEconomyLedger
+											or not _G.AddBalance or not _G.AddGemReward
+											or not _G.HasValidEconomyLedger(cst) then continue end
 										if _G.AddBalance then
 											local cw = _G.CurrentWorld
 											local modCash = (cw and cw.modifier and cw.modifier.cashMult) or 1.0
@@ -191,11 +193,13 @@ RunService.Heartbeat:Connect(function(dt)
 											local sCash, sGem = 1.0, 1.0
 											if _G.GetStormMults then sCash, sGem = _G.GetStormMults(g.tier) end
 											local shardMult = 1.0 + (cst.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
-											local gCash = math.floor((GameConfig.ECONOMY.ROOM_CLEAR_CASH[g.tier] or 60) * 2.5 * shardMult * modCash * sCash)
+											local rawCash = (GameConfig.ECONOMY.ROOM_CLEAR_CASH[(g :: any).tier] or 60) * 2.5 * shardMult * modCash * sCash
+											local rawGems = math.max(2, (GameConfig.ECONOMY.ROOM_CLEAR_GEMS[(g :: any).tier] or 0) * 2.0) * modGem * sGem
+											if not (rawCash >= 0 and rawGems >= 0) then continue end
+											local gCash = math.floor(math.min(rawCash, MAX_ACCOUNT_INTEGER))
+											if _G.NotifyQuestEvent then _G.NotifyQuestEvent(cst, "guard_break", 1) end
 											_G.AddBalance(cst, "Cash", gCash)
-											if _G.AddGemReward then
-												_G.AddGemReward(cst, math.max(2, (GameConfig.ECONOMY.ROOM_CLEAR_GEMS[g.tier] or 0) * 2.0) * modGem * sGem, false, 0)
-											end
+											_G.AddGemReward(cst, rawGems, false, 0)
 										end
 										if _G.RollRelicDrop then _G.RollRelicDrop(cst, g.name) end
 									end
