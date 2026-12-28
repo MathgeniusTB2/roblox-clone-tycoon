@@ -308,6 +308,11 @@ local function safeGetLeaderstatNumber(ls: any, childName: string): number?
 	return if isFiniteAccountNumber(val) then val else nil
 end
 
+local function safeGetLeaderstatInt(ls: any, childName: string): number?
+	local val = safeGetLeaderstatNumber(ls, childName)
+	return if val ~= nil and isFiniteExactNonnegInt(val) then val else nil
+end
+
 local function safeSetLeaderstatNumber(ls: any, childName: string, value: number): boolean
 	if not ls then
 		return false
@@ -425,13 +430,13 @@ local function savePlayer(plr: any, isFinal: boolean?)
 	local abortedCorruptOld = false
 	local committedRev: number? = nil
 	local pcallOk, pcallErr = pcall(function()
-		local ownedOk = st.ownedPads == nil or typeof(st.ownedPads) == "table"
-		local relicsOk = st.relics == nil or typeof(st.relics) == "table"
-		local equippedOk = st.equippedRelics == nil or typeof(st.equippedRelics) == "table"
-		local perksOk = st.perks == nil or typeof(st.perks) == "table"
-		local discOk = st.discoveredBlocks == nil or typeof(st.discoveredBlocks) == "table"
-		local pClrOk = st.playerClearedBlocks == nil or typeof(st.playerClearedBlocks) == "table"
-		local masteryOk = st.masteredTiers == nil or typeof(st.masteredTiers) == "table"
+		local ownedOk = typeof(st.ownedPads) == "table"
+		local relicsOk = typeof(st.relics) == "table"
+		local equippedOk = typeof(st.equippedRelics) == "table"
+		local perksOk = typeof(st.perks) == "table"
+		local discOk = typeof(st.discoveredBlocks) == "table"
+		local pClrOk = typeof(st.playerClearedBlocks) == "table"
+		local masteryOk = typeof(st.masteredTiers) == "table"
 		local cdsOk = validateCooldownTable(st.roomClearCd)
 		local specOk = st.chamberSpec == nil or isNonEmptyString(st.chamberSpec)
 		local worldSeedOk = st.savedWorldSeed == nil or isValidWorldSeed(st.savedWorldSeed)
@@ -461,9 +466,9 @@ local function savePlayer(plr: any, isFinal: boolean?)
 		if not okLs then
 			ls = nil
 		end
-		local cashVal = safeGetLeaderstatNumber(ls, "Cash")
-		local gemsVal = safeGetLeaderstatNumber(ls, "Gems")
-		local crystalsVal = safeGetLeaderstatNumber(ls, "Crystals")
+		local cashVal = safeGetLeaderstatInt(ls, "Cash")
+		local gemsVal = safeGetLeaderstatInt(ls, "Gems")
+		local crystalsVal = safeGetLeaderstatInt(ls, "Crystals")
 		local pairOk, safeUnbankedRawCash, safeUnbankedHeat, pairErr = validateUnbankedPair(st.unbankedRawCash, st.unbankedHeat, false)
 		if not pairOk then
 			warn("[SaveManager] Invalid runtime unbanked pair (" .. tostring(pairErr) .. ") for " .. plrName .. "; preserving prior stored pair")
@@ -831,6 +836,7 @@ local function loadPlayer(plr: any, st: any)
 			"ownedPads", "astralShards", "totalShardsEarned", "lifetimeCash",
 			"gemFrac", "cloneGemFrac", "totalPlayerClears", "bestStreak",
 			"ascensionCount", "unbankedRawCash", "unbankedHeat", "chamberSpec",
+			"compoundVault", "nextInterestAt", "clearedVersion",
 		}
 		local prevSnapshot: { [string]: any } = {
 			savedWorldSeed = st.savedWorldSeed,
@@ -854,6 +860,9 @@ local function loadPlayer(plr: any, st: any)
 			unbankedRawCash = st.unbankedRawCash,
 			unbankedHeat = st.unbankedHeat,
 			chamberSpec = st.chamberSpec,
+			compoundVault = st.compoundVault,
+			nextInterestAt = st.nextInterestAt,
+			clearedVersion = st.clearedVersion,
 		}
 		-- Capture world seed AFTER async GetAsync yield so mid-load rotation cannot misalign state
 		local currentWorld: any = _G.CurrentWorld
