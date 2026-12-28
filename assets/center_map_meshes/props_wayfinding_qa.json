@@ -1,0 +1,37 @@
+{
+  "objects": 181,
+  "verts": 12926,
+  "faces": 11854,
+  "tris": 25176,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -35.42,
+    -12.7,
+    0.0
+  ],
+  "bbox_blender_max": [
+    35.42,
+    10.7,
+    15.41
+  ],
+  "bbox_roblox_min": [
+    -35.42,
+    0.0,
+    -10.7
+  ],
+  "bbox_roblox_max": [
+    35.42,
+    15.41,
+    12.7
+  ],
+  "block": "props_wayfinding",
+  "renders": {
+    "hero": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/props_wayfinding_hero.png",
+    "top": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/props_wayfinding_top.png",
+    "detail": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/props_wayfinding_detail.png"
+  }
+}

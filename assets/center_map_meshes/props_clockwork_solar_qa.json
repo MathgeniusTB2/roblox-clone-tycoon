@@ -1,0 +1,39 @@
+{
+  "objects": 31,
+  "verts": 13648,
+  "faces": 13550,
+  "tris": 26376,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -23.82,
+    -14.1,
+    0.0
+  ],
+  "bbox_blender_max": [
+    21.6,
+    13.6,
+    14.96
+  ],
+  "bbox_roblox_min": [
+    -23.82,
+    0.0,
+    -13.6
+  ],
+  "bbox_roblox_max": [
+    21.6,
+    14.96,
+    14.1
+  ],
+  "block": "props_clockwork_solar",
+  "blend_path": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/blocks/props_clockwork_solar.blend",
+  "glb_path": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/blocks/props_clockwork_solar.glb",
+  "renders": {
+    "hero": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/props_clockwork_solar_hero.png",
+    "top": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/props_clockwork_solar_top.png",
+    "detail": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/props_clockwork_solar_detail.png"
+  }
+}

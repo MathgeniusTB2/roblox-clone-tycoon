@@ -1,0 +1,40 @@
+{
+  "objects": 11,
+  "verts": 31250,
+  "faces": 24016,
+  "tris": 54484,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -265.93,
+    -265.93,
+    3.8
+  ],
+  "bbox_blender_max": [
+    265.93,
+    265.93,
+    419.33
+  ],
+  "bbox_roblox_min": [
+    -265.93,
+    3.8,
+    -265.93
+  ],
+  "bbox_roblox_max": [
+    265.93,
+    419.33,
+    265.93
+  ],
+  "block": "ascent_and_brackets",
+  "version": "v2",
+  "blend_path": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/blocks/ascent_and_brackets.blend",
+  "glb_path": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/blocks/ascent_and_brackets.glb",
+  "renders": {
+    "hero": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/ascent_and_brackets_hero.png",
+    "top": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/ascent_and_brackets_top.png",
+    "detail": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/ascent_and_brackets_detail.png"
+  }
+}

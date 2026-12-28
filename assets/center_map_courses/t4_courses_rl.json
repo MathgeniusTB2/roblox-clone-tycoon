@@ -1,0 +1,314 @@
+{
+  "tier": 4,
+  "tier_name": "Aether Shipyard",
+  "base_y": 256.0,
+  "grid_W": 9,
+  "grid_H": 9,
+  "cell_studs": 48.0,
+  "trials_per_kit": 10,
+  "max_ticks": 650,
+  "gate_rule": "K3_leaper == 0% AND K4_grappler >= 75%",
+  "all_rooms_pass": true,
+  "rooms": [
+    {
+      "room_id": 0,
+      "name": "Drydock Intake Swing Canyon",
+      "concept": "192-stud diagonal canyon ascending 152 studs to the SE crane-deck via a soaring 3-orb lift-swing chain.",
+      "bounds_xz": [-216.0, -72.0, -216.0, -24.0],
+      "size_xz": [144.0, 192.0],
+      "door_in": [0, 0, "L"],
+      "door_out": [3, 2, "D"],
+      "start": [-206.0, 259.2, -192.0],
+      "goal": [-96.0, 411.2, -34.0],
+      "kill_y": 238.0,
+      "boxes": [
+        [-216.0, -193.0, 252.0, 256.0, -206.0, -178.0],
+        [-167.0, -145.0, 306.0, 310.0, -135.0, -113.0],
+        [-86.0, -76.0, 346.0, 354.0, -150.0, -64.0],
+        [-110.0, -82.0, 404.0, 408.0, -48.0, -24.0]
+      ],
+      "anchors": [
+        [-167.5, 331.2, -136.7],
+        [-129.0, 376.4, -81.4],
+        [-96.0, 414.0, -34.0]
+      ],
+      "fun_highlights": [
+        "Long-arc 3-orb diagonal swing spanning 192 horizontal & 152 vertical studs",
+        "Mid-canyon cargo barge far below creates thrilling height contrast",
+        "High steel crane boom frames the final whip-land onto the SE deck"
+      ],
+      "rl_results": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 40, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 40, "leap": 10, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 1.0, "wins": 10, "trials": 10, "avg_clear_ticks": 253.0, "abilities_used": {"jump": 50, "dash": 60, "leap": 90, "grapple": 30}},
+        "K5_apex": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 80, "dash": 60, "leap": 70, "grapple": 10}}
+      },
+      "gate_pass": true
+    },
+    {
+      "room_id": 1,
+      "name": "Dual-Gantry Crane Transfer",
+      "concept": "Soaring twin-gantry hoist rising 150 studs beside the East crane rail on an aggressive 3-orb lift chain.",
+      "bounds_xz": [-120.0, 24.0, -24.0, 72.0],
+      "size_xz": [144.0, 96.0],
+      "door_in": [4, 2, "U"],
+      "door_out": [4, 2, "L"],
+      "start": [-96.0, 259.2, -14.0],
+      "goal": [-110.0, 409.2, 0.0],
+      "kill_y": 238.0,
+      "boxes": [
+        [-108.0, -84.0, 252.0, 256.0, -24.0, -3.0],
+        [-56.0, 0.0, 300.0, 304.0, 4.0, 44.0],
+        [-72.0, -66.0, 276.0, 421.0, -22.0, -14.0],
+        [-120.0, -97.0, 402.0, 406.0, -13.0, 13.0]
+      ],
+      "anchors": [
+        [-98.0, 324.0, -12.0],
+        [-106.0, 382.0, -4.0],
+        [-110.0, 416.0, 0.0]
+      ],
+      "fun_highlights": [
+        "High-gain 3-beat vertical sling beside the towering crane column",
+        "Overlooks the sprawling East crane staging wing far below",
+        "High West airlock deck rewards clean overhead release"
+      ],
+      "rl_results": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 70, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 40, "dash": 70, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 36, "dash": 80, "leap": 18, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 1.0, "wins": 10, "trials": 10, "avg_clear_ticks": 347.9, "abilities_used": {"jump": 28, "dash": 79, "leap": 86, "grapple": 30}},
+        "K5_apex": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 76, "dash": 130, "leap": 66, "grapple": 10}}
+      },
+      "gate_pass": true
+    },
+    {
+      "room_id": 2,
+      "name": "Catwalk Chasm Ascending Zip",
+      "concept": "Narrow 48×96 vertical shipyard chute with a taut 4-orb diagonal zip soaring 150 studs over open void.",
+      "bounds_xz": [-168.0, -120.0, -24.0, 72.0],
+      "size_xz": [48.0, 96.0],
+      "door_in": [4, 1, "R"],
+      "door_out": [5, 1, "L"],
+      "start": [-130.0, 259.2, 0.0],
+      "goal": [-158.0, 409.2, 48.0],
+      "kill_y": 238.0,
+      "boxes": [
+        [-141.0, -120.0, 252.0, 256.0, -12.0, 12.0],
+        [-132.0, -120.0, 324.0, 328.0, 14.0, 34.0],
+        [-168.0, -147.0, 402.0, 406.0, 36.0, 60.0]
+      ],
+      "anchors": [
+        [-137.0, 307.5, 12.0],
+        [-144.0, 343.0, 24.0],
+        [-151.0, 378.5, 36.0],
+        [-158.0, 411.0, 48.0]
+      ],
+      "fun_highlights": [
+        "Rapid 4-beat diagonal chute makes every tether pull feel blazing fast",
+        "Side-mounted maintenance catwalk accentuates vertical parallax",
+        "Pure void drop below the catwalk raises stakes"
+      ],
+      "rl_results": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 40, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 40, "leap": 10, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 1.0, "wins": 10, "trials": 10, "avg_clear_ticks": 228.0, "abilities_used": {"jump": 80, "dash": 55, "leap": 80, "grapple": 30}},
+        "K5_apex": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 70, "dash": 130, "leap": 60, "grapple": 10}}
+      },
+      "gate_pass": true
+    },
+    {
+      "room_id": 3,
+      "name": "Keel-Well Hoist & Ballast Dodge",
+      "concept": "Longitudinal 48×144 crane-well climbing 150 studs past a suspended ballast counterweight on a 4-orb hoist chain.",
+      "bounds_xz": [-216.0, -168.0, -24.0, 120.0],
+      "size_xz": [48.0, 144.0],
+      "door_in": [5, 0, "R"],
+      "door_out": [6, 0, "R"],
+      "start": [-178.0, 259.2, 48.0],
+      "goal": [-178.0, 409.2, 96.0],
+      "kill_y": 238.0,
+      "boxes": [
+        [-190.0, -168.0, 252.0, 256.0, 37.0, 59.0],
+        [-213.0, -195.0, 316.0, 324.0, 63.0, 81.0],
+        [-214.0, -170.0, 368.0, 374.0, 56.0, 62.0],
+        [-190.0, -168.0, 402.0, 406.0, 85.0, 107.0]
+      ],
+      "anchors": [
+        [-178.0, 308.0, 61.44],
+        [-178.0, 350.0, 74.88],
+        [-178.0, 390.0, 88.32],
+        [-178.0, 410.0, 96.0]
+      ],
+      "fun_highlights": [
+        "Suspended crane ballast block frames the vertical keel-well shaft",
+        "Overhead steel cross-brace delivers crisp visual speed cues",
+        "4 evenly-spaced hoist orbs yield silky-smooth vertical flow"
+      ],
+      "rl_results": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 40, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 40, "leap": 10, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 1.0, "wins": 10, "trials": 10, "avg_clear_ticks": 255.0, "abilities_used": {"jump": 50, "dash": 60, "leap": 70, "grapple": 30}},
+        "K5_apex": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 100, "dash": 130, "leap": 70, "grapple": 20}}
+      },
+      "gate_pass": true
+    },
+    {
+      "room_id": 4,
+      "name": "Stern Airlock Whip-Climb",
+      "concept": "Compact helical 3-orb lift-climb rising 150 studs beside the stern steel mooring mast.",
+      "bounds_xz": [-168.0, -72.0, 72.0, 120.0],
+      "size_xz": [96.0, 48.0],
+      "door_in": [6, 1, "L"],
+      "door_out": [6, 1, "D"],
+      "start": [-158.0, 259.2, 96.0],
+      "goal": [-144.0, 409.2, 110.0],
+      "kill_y": 238.0,
+      "boxes": [
+        [-168.0, -147.0, 252.0, 256.0, 85.0, 107.0],
+        [-110.0, -78.0, 290.0, 294.0, 80.0, 112.0],
+        [-128.0, -122.0, 286.0, 418.0, 92.0, 98.0],
+        [-155.0, -133.0, 402.0, 406.0, 100.0, 120.0]
+      ],
+      "anchors": [
+        [-153.1, 330.5, 100.9],
+        [-148.2, 375.0, 105.8],
+        [-144.0, 412.0, 110.0]
+      ],
+      "fun_highlights": [
+        "Snappy helical 3-orb climb up the stern mooring mast",
+        "Overlooks the East stern cargo deck 112 studs below",
+        "Punchy vertical palette cleanser before the huge main berth"
+      ],
+      "rl_results": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 40, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 40, "dash": 90, "leap": 20, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 1.0, "wins": 10, "trials": 10, "avg_clear_ticks": 452.0, "abilities_used": {"jump": 40, "dash": 100, "leap": 90, "grapple": 30}},
+        "K5_apex": {"clear_rate": 0.6, "wins": 6, "trials": 10, "avg_clear_ticks": 468.7, "abilities_used": {"jump": 102, "dash": 114, "leap": 76, "grapple": 20}}
+      },
+      "gate_pass": true
+    },
+    {
+      "room_id": 5,
+      "name": "Grand Main Berth Swing Canyon",
+      "concept": "Signature 192×96 shipyard canyon combining a 160-stud horizontal sweep with a 152-stud climb on 5 orbs.",
+      "bounds_xz": [-168.0, 24.0, 120.0, 216.0],
+      "size_xz": [192.0, 96.0],
+      "door_in": [7, 1, "U"],
+      "door_out": [7, 4, "R"],
+      "start": [-144.0, 259.2, 130.0],
+      "goal": [14.0, 411.2, 144.0],
+      "kill_y": 238.0,
+      "boxes": [
+        [-157.0, -131.0, 252.0, 256.0, 120.0, 142.0],
+        [-104.0, -40.0, 270.0, 274.0, 166.0, 190.0],
+        [-76.0, -56.0, 306.0, 310.0, 132.0, 148.0],
+        [1.0, 24.0, 404.0, 408.0, 131.0, 157.0]
+      ],
+      "anchors": [
+        [-112.4, 300.4, 132.8],
+        [-81.33, 328.8, 141.58],
+        [-48.85, 357.2, 134.42],
+        [-17.95, 385.6, 145.18],
+        [14.0, 413.0, 144.0]
+      ],
+      "fun_highlights": [
+        "Longest sweeping shipyard swing in Tier 4 (160 horizontal × 152 vertical studs)",
+        "5-orb rhythmic alternating chain locks players into flow state",
+        "Sunken hull cradle & crane arm below amplify dramatic scale"
+      ],
+      "rl_results": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 40, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 40, "leap": 10, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 1.0, "wins": 10, "trials": 10, "avg_clear_ticks": 280.4, "abilities_used": {"jump": 42, "dash": 65, "leap": 80, "grapple": 35}},
+        "K5_apex": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 67, "dash": 130, "leap": 57, "grapple": 10}}
+      },
+      "gate_pass": true
+    },
+    {
+      "room_id": 6,
+      "name": "Soaring Drydock Crane-Well",
+      "concept": "Colossal 144×144 basin swing soaring diagonally 152 studs across the drydock on a 4-orb arc.",
+      "bounds_xz": [24.0, 168.0, 24.0, 168.0],
+      "size_xz": [144.0, 144.0],
+      "door_in": [7, 5, "L"],
+      "door_out": [6, 7, "R"],
+      "start": [34.0, 259.2, 144.0],
+      "goal": [158.0, 411.2, 96.0],
+      "kill_y": 238.0,
+      "boxes": [
+        [24.0, 47.0, 252.0, 256.0, 131.0, 157.0],
+        [72.0, 120.0, 344.0, 348.0, 32.0, 56.0],
+        [84.0, 108.0, 280.0, 284.0, 116.0, 140.0],
+        [145.0, 168.0, 404.0, 408.0, 83.0, 109.0]
+      ],
+      "anchors": [
+        [65.0, 308.0, 132.0],
+        [96.0, 344.0, 120.0],
+        [127.0, 380.0, 108.0],
+        [158.0, 413.0, 96.0]
+      ],
+      "fun_highlights": [
+        "Wide sweeping diagonal arc across the full 144×144 drydock basin",
+        "High North observation deck & deep basin pier create multi-layer sightlines",
+        "4-orb graduated curve launches straight onto the NE crane quay"
+      ],
+      "rl_results": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 20, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 20, "leap": 10, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 0.9, "wins": 9, "trials": 10, "avg_clear_ticks": 370.6, "abilities_used": {"jump": 65, "dash": 82, "leap": 73, "grapple": 40}},
+        "K5_apex": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 70, "dash": 20, "leap": 60, "grapple": 10}}
+      },
+      "gate_pass": true
+    },
+    {
+      "room_id": 7,
+      "name": "Bow-Launch Ascent Gantry",
+      "concept": "Final 4-orb celebratory grapple sling rising 150 studs to y=406—right alongside Tier 5 Sun-Astrolabe (y=404).",
+      "bounds_xz": [168.0, 216.0, 72.0, 168.0],
+      "size_xz": [48.0, 96.0],
+      "door_in": [6, 8, "L"],
+      "door_out": [7, 8, "R"],
+      "start": [178.0, 259.2, 96.0],
+      "goal": [206.0, 409.2, 144.0],
+      "kill_y": 238.0,
+      "boxes": [
+        [168.0, 189.0, 252.0, 256.0, 84.0, 108.0],
+        [188.0, 196.0, 296.0, 332.0, 114.0, 126.0],
+        [195.0, 216.0, 402.0, 406.0, 132.0, 156.0]
+      ],
+      "anchors": [
+        [185.84, 310.0, 109.44],
+        [193.68, 350.0, 122.88],
+        [201.52, 390.0, 136.32],
+        [206.0, 411.0, 144.0]
+      ],
+      "fun_highlights": [
+        "Ends at y=406.0, dramatically aligning with Tier 5 Sun-Astrolabe (y=404.0)",
+        "Bow-launch keel fin frames the soaring 4-orb diagonal ascent",
+        "Clean kinetic capstone sling for the entire Aether Shipyard tier"
+      ],
+      "rl_results": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 30, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 20, "dash": 40, "leap": 10, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 0.8, "wins": 8, "trials": 10, "avg_clear_ticks": 302.0, "abilities_used": {"jump": 53, "dash": 82, "leap": 80, "grapple": 30}},
+        "K5_apex": {"clear_rate": 0.0, "wins": 0, "trials": 10, "avg_clear_ticks": null, "abilities_used": {"jump": 70, "dash": 130, "leap": 60, "grapple": 10}}
+      },
+      "gate_pass": true
+    }
+  ]
+}

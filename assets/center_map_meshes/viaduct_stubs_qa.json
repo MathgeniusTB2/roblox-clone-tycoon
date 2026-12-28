@@ -1,0 +1,52 @@
+{
+  "objects": 14,
+  "verts": 17888,
+  "faces": 14912,
+  "tris": 32064,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -315.75,
+    -315.75,
+    0.0
+  ],
+  "bbox_blender_max": [
+    315.75,
+    315.75,
+    38.25
+  ],
+  "bbox_roblox_min": [
+    -315.75,
+    0.0,
+    -315.75
+  ],
+  "bbox_roblox_max": [
+    315.75,
+    38.25,
+    315.75
+  ],
+  "block": "viaduct_stubs",
+  "version": 2,
+  "cardinal_angles_deg": [
+    0,
+    90,
+    180,
+    270
+  ],
+  "r_start": 247.0,
+  "r_end": 315.0,
+  "deck_top_y": 24.0,
+  "footing_bot_y": 0.0,
+  "kill_y": 2.0,
+  "clear_walkway_width": 22.0,
+  "emission_lamp_warm": 2.2,
+  "emission_chevron_gold": 1.6,
+  "renders": {
+    "hero": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/viaduct_stubs_hero.png",
+    "top": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/viaduct_stubs_top.png",
+    "detail": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/viaduct_stubs_detail.png"
+  }
+}

@@ -1,0 +1,269 @@
+{
+  "tier": 5,
+  "tier_name": "Sun-Astrolabe",
+  "base_y": 404.0,
+  "W": 9,
+  "H": 9,
+  "cell_size": 48.0,
+  "k4_tether_range_studs": 78.54,
+  "k5_tether_range_studs": 98.175,
+  "gate_criteria": {
+    "K4_grappler_max_clear_rate": 0.12,
+    "K5_apex_min_clear_rate": 0.75
+  },
+  "all_rooms_passed": true,
+  "rooms": [
+    {
+      "room_id": 0,
+      "name": "Helios Opening Chasm",
+      "concept": "Long-tether launch over solar pylon barrier + mid-air relay swing to raised sanctum deck",
+      "fun_highlights": [
+        "Immediate 93-stud Apex tether lock above a dramatic sun-ring abyss",
+        "Low bronze barrier punishes flat dashers and rewards high diagonal grapple timing",
+        "Rhythmic twin-anchor swing onto +24 stud eastern podium"
+      ],
+      "room_bounds_xz": [-216.0, -24.0, -216.0, -168.0],
+      "anchor0_dist_from_start_studs": 92.52,
+      "start": [-204.0, 407.213, -192.0],
+      "goal": [-34.0, 431.213, -192.0],
+      "kill_y": 392.0,
+      "boxes": [
+        [-216.0, -192.0, 400.0, 404.0, -206.0, -178.0],
+        [-162.0, -156.0, 400.0, 424.0, -216.0, -168.0],
+        [-120.0, -108.0, 394.0, 398.0, -210.0, -174.0],
+        [-54.0, -24.0, 424.0, 428.0, -206.0, -178.0]
+      ],
+      "anchors": [[-120.0, 446.0, -192.0], [-38.0, 436.0, -192.0]],
+      "rl_results_seed42": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 58, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 32, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 64, "leap": 16, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 64, "dash": 96, "leap": 96, "grapple": 32}},
+        "K5_apex": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 175.0, "abilities_used": {"jump": 160, "dash": 64, "leap": 80, "grapple": 16}}
+      },
+      "rl_multiseed_k4_vs_k5": {"seeds": [42, 1337, 2026], "trials_per_seed": 16, "total_trials": 48, "K4_grappler_clear_rate": 0.0, "K4_grappler_wins": 0, "K5_apex_clear_rate": 1.0, "K5_apex_wins": 48, "K5_apex_avg_clear_ticks": 175.0},
+      "gate_passed": true
+    },
+    {
+      "room_id": 1,
+      "name": "Equinox Relay Gauntlet",
+      "concept": "Diagonal Z-staggered kinetic relay chain through triple armillary anchors",
+      "fun_highlights": [
+        "Asymmetric North/South solar ribs create a slalom visual rhythm",
+        "Triple-anchor relay chain (North -> South -> Center) for maximum swing flow",
+        "Elevated +22 stud Equinox gate deck rewards uninterrupted Apex momentum"
+      ],
+      "room_bounds_xz": [-24.0, 168.0, -216.0, -168.0],
+      "anchor0_dist_from_start_studs": 92.87,
+      "start": [-14.0, 407.213, -192.0],
+      "goal": [158.0, 429.213, -192.0],
+      "kill_y": 392.0,
+      "boxes": [
+        [-24.0, 0.0, 400.0, 404.0, -206.0, -178.0],
+        [28.0, 34.0, 400.0, 425.0, -216.0, -168.0],
+        [70.0, 84.0, 396.0, 400.0, -214.0, -198.0],
+        [92.0, 106.0, 400.0, 404.0, -186.0, -170.0],
+        [138.0, 168.0, 422.0, 426.0, -206.0, -178.0]
+      ],
+      "anchors": [[70.0, 446.0, -200.0], [114.0, 440.0, -184.0], [154.0, 434.0, -192.0]],
+      "rl_results_seed42": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 60, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 32, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 64, "leap": 16, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 64, "dash": 96, "leap": 96, "grapple": 32}},
+        "K5_apex": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 227.0, "abilities_used": {"jump": 176, "dash": 80, "leap": 112, "grapple": 16}}
+      },
+      "rl_multiseed_k4_vs_k5": {"seeds": [42, 1337, 2026], "trials_per_seed": 16, "total_trials": 48, "K4_grappler_clear_rate": 0.0, "K4_grappler_wins": 0, "K5_apex_clear_rate": 1.0, "K5_apex_wins": 48, "K5_apex_avg_clear_ticks": 227.0},
+      "gate_passed": true
+    },
+    {
+      "room_id": 2,
+      "name": "Meridian Pendulum Run",
+      "concept": "90-degree corner turn into a 192-stud southbound solar canyon pendulum swing",
+      "fun_highlights": [
+        "Crisp L-turn entry pivot from West door into long North-South drop",
+        "High meridian pendulum anchor pulls players soaring over the bronze baffle",
+        "Fast, clean diving finish onto the +20 stud South terrace"
+      ],
+      "room_bounds_xz": [168.0, 216.0, -216.0, -24.0],
+      "anchor0_dist_from_start_studs": 92.25,
+      "start": [182.0, 407.213, -192.0],
+      "goal": [192.0, 427.213, -34.0],
+      "kill_y": 392.0,
+      "boxes": [
+        [170.0, 212.0, 400.0, 404.0, -212.0, -180.0],
+        [168.0, 216.0, 400.0, 422.0, -148.0, -142.0],
+        [176.0, 208.0, 396.0, 400.0, -110.0, -96.0],
+        [174.0, 210.0, 420.0, 424.0, -54.0, -24.0]
+      ],
+      "anchors": [[192.0, 444.0, -108.0], [192.0, 432.0, -38.0]],
+      "rl_results_seed42": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 32, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 64, "leap": 16, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 96, "dash": 160, "leap": 96, "grapple": 32}},
+        "K5_apex": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 177.0, "abilities_used": {"jump": 160, "dash": 64, "leap": 96, "grapple": 16}}
+      },
+      "rl_multiseed_k4_vs_k5": {"seeds": [42, 1337, 2026], "trials_per_seed": 16, "total_trials": 48, "K4_grappler_clear_rate": 0.0, "K4_grappler_wins": 0, "K5_apex_clear_rate": 1.0, "K5_apex_wins": 48, "K5_apex_avg_clear_ticks": 177.0},
+      "gate_passed": true
+    },
+    {
+      "room_id": 3,
+      "name": "Armillary Spiral Atrium",
+      "concept": "Grand 144x192 diagonal atrium climb with full-span Apex tether over wide solar curtain",
+      "fun_highlights": [
+        "Monumental 197-stud diagonal sweep across the largest room in Tier 5",
+        "Wide armillary curtain wall creates a true vertical leap + tether check",
+        "High +24 stud Southwest sanctum balcony overlooks the entire hall"
+      ],
+      "room_bounds_xz": [72.0, 216.0, -24.0, 168.0],
+      "anchor0_dist_from_start_studs": 90.72,
+      "start": [192.0, 407.213, -14.0],
+      "goal": [96.0, 431.213, 158.0],
+      "kill_y": 392.0,
+      "boxes": [
+        [172.0, 212.0, 400.0, 404.0, -24.0, 6.0],
+        [72.0, 216.0, 400.0, 424.0, 32.0, 38.0],
+        [74.0, 118.0, 424.0, 428.0, 134.0, 168.0]
+      ],
+      "anchors": [[152.0, 446.0, 57.6], [96.0, 436.0, 154.0]],
+      "rl_results_seed42": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 32, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 144.0, "abilities_used": {"jump": 32, "dash": 48, "leap": 16, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 78, "dash": 194, "leap": 167, "grapple": 39}},
+        "K5_apex": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 452.0, "abilities_used": {"jump": 304, "dash": 160, "leap": 192, "grapple": 32}}
+      },
+      "rl_multiseed_k4_vs_k5": {"seeds": [42, 1337, 2026], "trials_per_seed": 16, "total_trials": 48, "K4_grappler_clear_rate": 0.0, "K4_grappler_wins": 0, "K5_apex_clear_rate": 1.0, "K5_apex_wins": 48, "K5_apex_avg_clear_ticks": 452.0},
+      "gate_passed": true
+    },
+    {
+      "room_id": 4,
+      "name": "Solstice Vault Leap",
+      "concept": "Compact high-velocity westbound vault leap over solar barrier into elevated exit",
+      "fun_highlights": [
+        "Explosive 91.7-stud initial Apex tether lock straight off the east launch ledge",
+        "Tight, punchy solar vault cadence contrasting the sprawling Atrium before it",
+        "Clean +18 stud west landing aligned with the Room 5 doorway"
+      ],
+      "room_bounds_xz": [72.0, 216.0, 168.0, 216.0],
+      "anchor0_dist_from_start_studs": 91.7,
+      "start": [204.0, 407.213, 192.0],
+      "goal": [80.0, 425.213, 192.0],
+      "kill_y": 392.0,
+      "boxes": [
+        [188.0, 216.0, 400.0, 404.0, 174.0, 210.0],
+        [150.0, 156.0, 400.0, 424.0, 168.0, 216.0],
+        [72.0, 102.0, 418.0, 422.0, 174.0, 210.0]
+      ],
+      "anchors": [[120.0, 444.0, 192.0], [84.0, 430.0, 192.0]],
+      "rl_results_seed42": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 110, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 64, "dash": 48, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 152.0, "abilities_used": {"jump": 32, "dash": 32, "leap": 16, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 64, "dash": 96, "leap": 103, "grapple": 32}},
+        "K5_apex": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 226.0, "abilities_used": {"jump": 215, "dash": 80, "leap": 135, "grapple": 32}}
+      },
+      "rl_multiseed_k4_vs_k5": {"seeds": [42, 1337, 2026], "trials_per_seed": 16, "total_trials": 48, "K4_grappler_clear_rate": 0.0, "K4_grappler_wins": 0, "K5_apex_clear_rate": 1.0, "K5_apex_wins": 48, "K5_apex_avg_clear_ticks": 226.0},
+      "gate_passed": true
+    },
+    {
+      "room_id": 5,
+      "name": "Astrolabe Twin-Arc",
+      "concept": "Fastest kinetic sling in Tier 5 — diagonal West-Northwest arc across a 144x96 hall",
+      "fun_highlights": [
+        "Blistering ~108-tick (~2.2s) speedrun flow with zero wasted motion",
+        "Diagonal WNW line slices cleanly over the tall meridian baffle",
+        "High +24 stud northwest perch tees up the vertical spire climb next"
+      ],
+      "room_bounds_xz": [-72.0, 72.0, 120.0, 216.0],
+      "anchor0_dist_from_start_studs": 86.23,
+      "start": [60.0, 407.213, 192.0],
+      "goal": [-60.0, 431.213, 144.0],
+      "kill_y": 392.0,
+      "boxes": [
+        [44.0, 72.0, 400.0, 404.0, 174.0, 210.0],
+        [6.0, 12.0, 400.0, 424.0, 120.0, 216.0],
+        [-72.0, -42.0, 424.0, 428.0, 126.0, 164.0]
+      ],
+      "anchors": [[-12.4, 444.0, 163.0], [-56.0, 436.0, 146.0]],
+      "rl_results_seed42": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 64, "dash": 64, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 149.0, "abilities_used": {"jump": 32, "dash": 32, "leap": 16, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 64, "dash": 96, "leap": 112, "grapple": 32}},
+        "K5_apex": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 108.0, "abilities_used": {"jump": 192, "dash": 48, "leap": 112, "grapple": 16}}
+      },
+      "rl_multiseed_k4_vs_k5": {"seeds": [42, 1337, 2026], "trials_per_seed": 16, "total_trials": 48, "K4_grappler_clear_rate": 0.0, "K4_grappler_wins": 0, "K5_apex_clear_rate": 1.0, "K5_apex_wins": 48, "K5_apex_avg_clear_ticks": 108.0},
+      "gate_passed": true
+    },
+    {
+      "room_id": 6,
+      "name": "Zenith Spire Ascent",
+      "concept": "Full-length 170-stud southbound spire ascent requiring 93.5-stud Apex tether lock",
+      "fun_highlights": [
+        "Tallest climb in Tier 5 (+26 stud summit deck above the gallery floor)",
+        "Zero-mercy 20-stud barrier stops short-tether grapplers cold at 0%",
+        "Soaring vertical arc down the narrow solar chimney toward the final room"
+      ],
+      "room_bounds_xz": [-120.0, -72.0, -24.0, 168.0],
+      "anchor0_dist_from_start_studs": 93.54,
+      "start": [-96.0, 407.213, -12.0],
+      "goal": [-96.0, 433.213, 158.0],
+      "kill_y": 392.0,
+      "boxes": [
+        [-116.0, -76.0, 400.0, 404.0, -24.0, 4.0],
+        [-120.0, -72.0, 400.0, 424.0, 32.0, 38.0],
+        [-116.0, -76.0, 426.0, 430.0, 134.0, 168.0]
+      ],
+      "anchors": [[-96.0, 444.0, 74.0], [-96.0, 438.0, 154.0]],
+      "rl_results_seed42": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 64, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 32, "dash": 64, "leap": 16, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 96, "dash": 176, "leap": 133, "grapple": 32}},
+        "K5_apex": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 224.0, "abilities_used": {"jump": 183, "dash": 80, "leap": 119, "grapple": 16}}
+      },
+      "rl_multiseed_k4_vs_k5": {"seeds": [42, 1337, 2026], "trials_per_seed": 16, "total_trials": 48, "K4_grappler_clear_rate": 0.0, "K4_grappler_wins": 0, "K5_apex_clear_rate": 1.0, "K5_apex_wins": 48, "K5_apex_avg_clear_ticks": 224.0},
+      "gate_passed": true
+    },
+    {
+      "room_id": 7,
+      "name": "Corona Finale Gauntlet",
+      "concept": "Grand finale westbound dash-leap-grapple gauntlet to the Crown Ascent portal",
+      "fun_highlights": [
+        "91.7-stud opening corona tether vaults directly above the final sun-wall",
+        "Rhythmic mid-air release lands cleanly on the +18 stud Crown Ascent deck",
+        "Delivers a triumphant 100% Apex clear while locking out K4 Grappler (0%)"
+      ],
+      "room_bounds_xz": [-216.0, -72.0, 168.0, 216.0],
+      "anchor0_dist_from_start_studs": 91.7,
+      "start": [-82.0, 407.213, 192.0],
+      "goal": [-204.0, 425.213, 192.0],
+      "kill_y": 392.0,
+      "boxes": [
+        [-98.0, -72.0, 400.0, 404.0, 174.0, 210.0],
+        [-136.0, -130.0, 400.0, 424.0, 168.0, 216.0],
+        [-216.0, -184.0, 418.0, 422.0, 174.0, 210.0]
+      ],
+      "anchors": [[-166.0, 444.0, 192.0], [-200.0, 430.0, 192.0]],
+      "rl_results_seed42": {
+        "K0_walk": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 0, "dash": 0, "leap": 0, "grapple": 0}},
+        "K1_jumper": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 110, "dash": 0, "leap": 0, "grapple": 0}},
+        "K2_dasher": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 64, "dash": 48, "leap": 0, "grapple": 0}},
+        "K3_leaper": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 151.0, "abilities_used": {"jump": 32, "dash": 32, "leap": 16, "grapple": 0}},
+        "K4_grappler": {"clear_rate": 0.0, "wins": 0, "trials": 16, "avg_clear_ticks": null, "abilities_used": {"jump": 64, "dash": 96, "leap": 103, "grapple": 32}},
+        "K5_apex": {"clear_rate": 1.0, "wins": 16, "trials": 16, "avg_clear_ticks": 224.0, "abilities_used": {"jump": 215, "dash": 80, "leap": 135, "grapple": 32}}
+      },
+      "rl_multiseed_k4_vs_k5": {"seeds": [42, 1337, 2026], "trials_per_seed": 16, "total_trials": 48, "K4_grappler_clear_rate": 0.0, "K4_grappler_wins": 0, "K5_apex_clear_rate": 1.0, "K5_apex_wins": 48, "K5_apex_avg_clear_ticks": 224.0},
+      "gate_passed": true
+    }
+  ]
+}

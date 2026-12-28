@@ -1,0 +1,138 @@
+{
+  "objects": 5,
+  "verts": 8978,
+  "faces": 7958,
+  "tris": 17456,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -26.4,
+    -4.65,
+    0.0
+  ],
+  "bbox_blender_max": [
+    25.9,
+    4.65,
+    16.05
+  ],
+  "bbox_roblox_min": [
+    -26.4,
+    0.0,
+    -4.65
+  ],
+  "bbox_roblox_max": [
+    25.9,
+    16.05,
+    4.65
+  ],
+  "block": "props_mediterranean",
+  "props": [
+    "Prop_CypressPlanter",
+    "Prop_AmphoraPedestal",
+    "Prop_SundialMedallion",
+    "Prop_MooringBollard",
+    "Prop_LanternPost"
+  ],
+  "per_prop": {
+    "Prop_CypressPlanter": {
+      "verts": 1878,
+      "faces": 1562,
+      "tris": 3624,
+      "non_manifold_edges": 0,
+      "degenerate_faces": 0,
+      "missing_materials": 0,
+      "bbox_roblox_min": [
+        -26.4,
+        0.0,
+        -2.4
+      ],
+      "bbox_roblox_max": [
+        -21.6,
+        16.05,
+        2.4
+      ]
+    },
+    "Prop_AmphoraPedestal": {
+      "verts": 1704,
+      "faces": 1572,
+      "tris": 3336,
+      "non_manifold_edges": 0,
+      "degenerate_faces": 0,
+      "missing_materials": 0,
+      "bbox_roblox_min": [
+        -14.56,
+        0.0,
+        -2.5
+      ],
+      "bbox_roblox_max": [
+        -9.44,
+        11.44,
+        2.5
+      ]
+    },
+    "Prop_SundialMedallion": {
+      "verts": 1376,
+      "faces": 1196,
+      "tris": 2620,
+      "non_manifold_edges": 0,
+      "degenerate_faces": 0,
+      "missing_materials": 0,
+      "bbox_roblox_min": [
+        -4.65,
+        0.0,
+        -4.65
+      ],
+      "bbox_roblox_max": [
+        4.65,
+        4.86,
+        4.65
+      ]
+    },
+    "Prop_MooringBollard": {
+      "verts": 3040,
+      "faces": 2844,
+      "tris": 6008,
+      "non_manifold_edges": 0,
+      "degenerate_faces": 0,
+      "missing_materials": 0,
+      "bbox_roblox_min": [
+        9.7,
+        0.0,
+        -2.3
+      ],
+      "bbox_roblox_max": [
+        14.3,
+        6.06,
+        2.3
+      ]
+    },
+    "Prop_LanternPost": {
+      "verts": 980,
+      "faces": 784,
+      "tris": 1868,
+      "non_manifold_edges": 0,
+      "degenerate_faces": 0,
+      "missing_materials": 0,
+      "bbox_roblox_min": [
+        22.1,
+        0.0,
+        -1.9
+      ],
+      "bbox_roblox_max": [
+        25.9,
+        13.68,
+        4.63
+      ]
+    }
+  },
+  "renders": {
+    "hero": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/props_mediterranean_hero.png",
+    "top": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/props_mediterranean_top.png",
+    "detail": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/props_mediterranean_detail.png"
+  },
+  "blend_path": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/blocks/props_mediterranean.blend",
+  "glb_path": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/blocks/props_mediterranean.glb"
+}

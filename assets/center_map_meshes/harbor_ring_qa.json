@@ -1,0 +1,57 @@
+{
+  "objects": 12,
+  "verts": 20742,
+  "faces": 14787,
+  "tris": 33632,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -247.92,
+    -247.92,
+    0.0
+  ],
+  "bbox_blender_max": [
+    247.92,
+    247.92,
+    36.21
+  ],
+  "bbox_roblox_min": [
+    -247.92,
+    0.0,
+    -247.92
+  ],
+  "bbox_roblox_max": [
+    247.92,
+    36.21,
+    247.92
+  ],
+  "block": "harbor_ring",
+  "version": 2,
+  "harbor_r": 238.0,
+  "harbor_segs": 32,
+  "t1_y": 24.0,
+  "kill_y": 2.0,
+  "r_inner_edge": 229.0,
+  "r_outer_apothem": 247.0,
+  "footing_bot_y": 0.0,
+  "t1_entrance_roblox": [
+    -134.0,
+    24.0,
+    -120.0
+  ],
+  "t1_door_edge_roblox": [
+    -144.0,
+    24.0,
+    -120.0
+  ],
+  "causeway_west_chord_x": -205.5335,
+  "causeway_east_x": -144.0,
+  "renders": {
+    "hero": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/harbor_ring_hero.png",
+    "top": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/harbor_ring_top.png",
+    "detail": "/working_dir/c_0f5fe551aa0292dd/artifacts/file_generation/ttl=63d/intermediate/center_map/renders/harbor_ring_detail.png"
+  }
+}

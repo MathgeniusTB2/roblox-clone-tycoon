@@ -1,0 +1,44 @@
+{
+  "objects": 12,
+  "verts": 26206,
+  "faces": 21540,
+  "tris": 46076,
+  "non_manifold_edges": 0,
+  "degenerate_faces": 0,
+  "missing_materials": 0,
+  "zfight_pairs": 0,
+  "zfight_samples": [],
+  "bbox_blender_min": [
+    -219.0,
+    -219.0,
+    374.95
+  ],
+  "bbox_blender_max": [
+    219.0,
+    219.0,
+    500.02
+  ],
+  "bbox_roblox_min": [
+    -219.0,
+    374.95,
+    -219.0
+  ],
+  "bbox_roblox_max": [
+    219.0,
+    500.02,
+    219.0
+  ],
+  "tier": 5,
+  "block_name": "t5_sun_astrolabe",
+  "version": "v3",
+  "rooms": 8,
+  "doors_checked": 16,
+  "blocked_doorways": 0,
+  "blocked_door_details": [],
+  "min_door_apron_clearance": 52.0,
+  "dangling_endpoints": 0,
+  "dangling_details": [],
+  "grounded_cables_count": 50,
+  "grounded_rings_count": 4,
+  "max_emission_strength": 1.3
+}

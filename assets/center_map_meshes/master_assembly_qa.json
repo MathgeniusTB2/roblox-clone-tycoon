@@ -1,0 +1,39 @@
+{
+  "blocks": [
+    "sea_and_sky",
+    "harbor_ring",
+    "viaduct_stubs",
+    "observatory_crown",
+    "ascent_and_brackets",
+    "t1_sunlit_basin",
+    "t2_azure_aqueducts",
+    "t3_clockwork_belfry",
+    "t4_aether_shipyard",
+    "t5_sun_astrolabe"
+  ],
+  "objects": 126,
+  "verts": 226820,
+  "faces": 190738,
+  "tris": 390332,
+  "missing_materials": 0,
+  "bbox_blender_min": [
+    -3600.0,
+    -3600.0,
+    -10.5
+  ],
+  "bbox_blender_max": [
+    3600.0,
+    3600.0,
+    898.0
+  ],
+  "bbox_roblox_min": [
+    -3600.0,
+    -10.5,
+    -3600.0
+  ],
+  "bbox_roblox_max": [
+    3600.0,
+    898.0,
+    3600.0
+  ]
+}
