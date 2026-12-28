@@ -12,6 +12,7 @@ end)
 local savingLocks: { [number]: boolean } = {}
 local loadingLocks: { [number]: boolean } = {}
 local activeSaveCount = 0
+local MAX_EXACT_INT = 9007199254740991 -- 2^53 - 1 (exact IEEE-754 integer bound)
 
 type SavePayload = {
 	cash: number,
@@ -45,6 +46,10 @@ local function isFiniteNonnegNumber(v: any): boolean
 	return typeof(v) == "number" and v == v and math.abs(v) ~= math.huge and v >= 0
 end
 
+local function isFiniteExactNonnegInt(v: any): boolean
+	return isFiniteNonnegNumber(v) and v <= MAX_EXACT_INT and v == math.floor(v)
+end
+
 local function sanitizeNonnegNumber(v: any, defaultVal: number): number
 	if isFiniteNonnegNumber(v) then
 		return v
@@ -53,7 +58,7 @@ local function sanitizeNonnegNumber(v: any, defaultVal: number): number
 end
 
 local function sanitizeNonnegInt(v: any, defaultVal: number): number
-	if isFiniteNonnegNumber(v) then
+	if isFiniteNonnegNumber(v) and v <= MAX_EXACT_INT then
 		return math.floor(v)
 	end
 	return defaultVal
@@ -142,11 +147,11 @@ end
 
 local function sanitizeCooldowns(tbl: any, nowEpoch: number): { [string]: number }
 	local out: { [string]: number } = {}
-	if typeof(tbl) ~= "table" then
+	if typeof(tbl) ~= "table" or nowEpoch <= 0 then
 		return out
 	end
 	for k, exp in pairs(tbl) do
-		if isNonEmptyString(k) and typeof(exp) == "number" and exp == exp and math.abs(exp) ~= math.huge and exp > nowEpoch and (nowEpoch <= 0 or exp <= nowEpoch + 31536000) then
+		if isNonEmptyString(k) and typeof(exp) == "number" and exp == exp and math.abs(exp) ~= math.huge and exp > nowEpoch and exp <= nowEpoch + 31536000 then
 			out[k] = exp
 		end
 	end
@@ -172,19 +177,20 @@ local function safeGetLeaderstatNumber(ls: any, childName: string): number?
 	return if isFiniteNonnegNumber(val) then val else nil
 end
 
-local function safeSetLeaderstatNumber(ls: any, childName: string, value: number)
+local function safeSetLeaderstatNumber(ls: any, childName: string, value: number): boolean
 	if not ls then
-		return
+		return false
 	end
 	local okFind, child = pcall(function()
 		return ls:FindFirstChild(childName)
 	end)
 	if not okFind or not child then
-		return
+		return false
 	end
-	pcall(function()
+	local okSet = pcall(function()
 		child.Value = value
 	end)
+	return okSet
 end
 
 local function getSafePlayerInfo(plr: any): (number?, string)
@@ -205,13 +211,14 @@ local function getSafePlayerInfo(plr: any): (number?, string)
 end
 
 local function retryAsync(fn: () -> any): (boolean, any)
-	local delays = { 0.5, 1.5, 3.0 }
+	local delays = { 0.5, 1.5 }
+	local maxAttempts = 3
 	local lastErr: any = nil
-	for i = 1, #delays do
+	for i = 1, maxAttempts do
 		local ok, res = pcall(fn)
 		if ok then return true, res end
 		lastErr = res
-		if i < #delays then
+		if i < maxAttempts then
 			task.wait(delays[i])
 		end
 	end
@@ -273,8 +280,9 @@ local function savePlayer(plr: any, isFinal: boolean?)
 		local cashVal = safeGetLeaderstatNumber(ls, "Cash")
 		local gemsVal = safeGetLeaderstatNumber(ls, "Gems")
 		local crystalsVal = safeGetLeaderstatNumber(ls, "Crystals")
-		local pairOk, safeUnbankedRawCash, safeUnbankedHeat = validateUnbankedPair(st.unbankedRawCash, st.unbankedHeat)
+		local pairOk, safeUnbankedRawCash, safeUnbankedHeat, pairErr = validateUnbankedPair(st.unbankedRawCash, st.unbankedHeat)
 		if not pairOk then
+			warn("[SaveManager] Invalid runtime unbanked pair (" .. tostring(pairErr) .. ") for " .. plrName .. "; preserving prior stored pair")
 			safeUnbankedRawCash = 0
 			safeUnbankedHeat = 0
 		end
@@ -330,6 +338,13 @@ local function savePlayer(plr: any, isFinal: boolean?)
 					end
 					if crystalsVal == nil then
 						nextPayload.crystals = sanitizeNonnegNumber(old.crystals, 0)
+					end
+					if not pairOk then
+						local oldPairOk, oldRaw, oldHeat = validateUnbankedPair(old.unbankedRawCash, old.unbankedHeat)
+						if oldPairOk then
+							nextPayload.unbankedRawCash = oldRaw
+							nextPayload.unbankedHeat = oldHeat
+						end
 					end
 				end
 				return nextPayload
@@ -389,12 +404,17 @@ local function loadPlayer(plr: any, st: any)
 			st.dataLoaded = false
 			return
 		end
+		local tycoonState: any = _G.TycoonState
+		if tycoonState and tycoonState[userId] ~= nil and tycoonState[userId] ~= st then
+			warn("[SaveManager] Load discarded (session state replaced) for " .. plrName)
+			return
+		end
 		if data ~= nil and typeof(data) ~= "table" then
 			warn("[SaveManager] Corrupted non-table save for " .. plrName)
 			st.dataLoaded = false
 			return
 		end
-		-- Validate numeric account domain before mutating state; distinguish absent legacy fields from malformed values
+		-- Validate numeric account domain and container types before mutating state; distinguish absent legacy fields from malformed values
 		local validatedCash = 0
 		local validatedGems = 0
 		local validatedCrystals = 0
@@ -409,16 +429,64 @@ local function loadPlayer(plr: any, st: any)
 		local validatedUnbankedRawCash = 0
 		local validatedUnbankedHeat = 0
 		if typeof(data) == "table" then
-			local numericFields = {
+			local accountFields = {
 				"cash", "gems", "crystals",
 				"astralShards", "totalShardsEarned", "lifetimeCash",
-				"gemFrac", "cloneGemFrac",
-				"totalPlayerClears", "bestStreak", "ascensionCount",
 			}
-			for _, field in ipairs(numericFields) do
+			for _, field in ipairs(accountFields) do
+				local raw = data[field]
+				if raw ~= nil and (not isFiniteNonnegNumber(raw) or raw > MAX_EXACT_INT) then
+					warn("[SaveManager] Corrupted account field '" .. field .. "' for " .. plrName .. "; failing closed")
+					st.dataLoaded = false
+					return
+				end
+			end
+			local fracFields = { "gemFrac", "cloneGemFrac" }
+			for _, field in ipairs(fracFields) do
 				local raw = data[field]
 				if raw ~= nil and not isFiniteNonnegNumber(raw) then
-					warn("[SaveManager] Corrupted numeric field '" .. field .. "' for " .. plrName .. "; failing closed")
+					warn("[SaveManager] Corrupted fractional field '" .. field .. "' for " .. plrName .. "; failing closed")
+					st.dataLoaded = false
+					return
+				end
+			end
+			local intFields = { "totalPlayerClears", "bestStreak", "ascensionCount" }
+			for _, field in ipairs(intFields) do
+				local raw = data[field]
+				if raw ~= nil and not isFiniteExactNonnegInt(raw) then
+					warn("[SaveManager] Corrupted integer field '" .. field .. "' for " .. plrName .. "; failing closed")
+					st.dataLoaded = false
+					return
+				end
+			end
+			if data.ts ~= nil and not isFiniteNonnegNumber(data.ts) then
+				warn("[SaveManager] Corrupted timestamp 'ts' for " .. plrName .. "; failing closed")
+				st.dataLoaded = false
+				return
+			end
+			if data.spec ~= nil and not isNonEmptyString(data.spec) then
+				warn("[SaveManager] Corrupted field 'spec' for " .. plrName .. "; failing closed")
+				st.dataLoaded = false
+				return
+			end
+			if data.lastClearedRoomId ~= nil and not isNonEmptyString(data.lastClearedRoomId) then
+				warn("[SaveManager] Corrupted field 'lastClearedRoomId' for " .. plrName .. "; failing closed")
+				st.dataLoaded = false
+				return
+			end
+			if data.worldSeed ~= nil and not isValidWorldSeed(data.worldSeed) then
+				warn("[SaveManager] Corrupted field 'worldSeed' for " .. plrName .. "; failing closed")
+				st.dataLoaded = false
+				return
+			end
+			local tableFields = {
+				"owned", "relics", "equippedRelics", "perks",
+				"discoveredBlocks", "playerClearedBlocks", "masteredTiers", "roomClearCd",
+			}
+			for _, field in ipairs(tableFields) do
+				local raw = data[field]
+				if raw ~= nil and typeof(raw) ~= "table" then
+					warn("[SaveManager] Corrupted container field '" .. field .. "' for " .. plrName .. "; failing closed")
 					st.dataLoaded = false
 					return
 				end
@@ -459,9 +527,46 @@ local function loadPlayer(plr: any, st: any)
 			end
 			validatedGemFrac = if data.gemFrac ~= nil then data.gemFrac else 0
 			validatedCloneGemFrac = if data.cloneGemFrac ~= nil then data.cloneGemFrac else 0
-			validatedTotalPlayerClears = if data.totalPlayerClears ~= nil then math.floor(data.totalPlayerClears) else 0
-			validatedBestStreak = if data.bestStreak ~= nil then math.floor(data.bestStreak) else 0
-			validatedAscensionCount = if data.ascensionCount ~= nil then math.floor(data.ascensionCount) else 0
+			validatedTotalPlayerClears = if data.totalPlayerClears ~= nil then data.totalPlayerClears else 0
+			validatedBestStreak = if data.bestStreak ~= nil then data.bestStreak else 0
+			validatedAscensionCount = if data.ascensionCount ~= nil then data.ascensionCount else 0
+		end
+		-- Pre-check leaderstats and GameConfig before mutating state so missing dependencies fail closed cleanly
+		local ls: any = nil
+		local gameConfigRef: any = nil
+		local hasOwnedPads = typeof(data) == "table" and typeof(data.owned) == "table" and #data.owned > 0
+		if typeof(data) == "table" then
+			local okLs, foundLs = pcall(function()
+				return plr:FindFirstChild("leaderstats")
+			end)
+			if not okLs or not foundLs then
+				warn("[SaveManager] Missing leaderstats during load for " .. plrName .. "; failing closed")
+				st.dataLoaded = false
+				return
+			end
+			ls = foundLs
+			if hasOwnedPads then
+				if not _G.BuyPad then
+					warn("[SaveManager] Missing _G.BuyPad while restoring owned pads for " .. plrName .. "; failing closed")
+					st.dataLoaded = false
+					return
+				end
+				local okFindCfg, mod = pcall(function()
+					local ReplicatedStorage = game:GetService("ReplicatedStorage")
+					local shared = ReplicatedStorage:FindFirstChild("Shared")
+					return shared and shared:FindFirstChild("GameConfig")
+				end)
+				local okCfg: boolean, GameConfig: any = false, nil
+				if okFindCfg and mod and mod:IsA("ModuleScript") then
+					okCfg, GameConfig = pcall(require, mod)
+				end
+				if not okCfg or typeof(GameConfig) ~= "table" or typeof(GameConfig.BASE_PADS) ~= "table" then
+					warn("[SaveManager] Missing GameConfig while restoring owned pads for " .. plrName .. "; failing closed")
+					st.dataLoaded = false
+					return
+				end
+				gameConfigRef = GameConfig
+			end
 		end
 		-- Capture world seed AFTER async GetAsync yield so mid-load rotation cannot misalign state
 		local currentWorld: any = _G.CurrentWorld
@@ -487,13 +592,13 @@ local function loadPlayer(plr: any, st: any)
 		st.unbankedHeat = 0
 		st.chamberSpec = "balanced"
 		if typeof(data) == "table" then
-			local okLs, ls = pcall(function()
-				return plr:FindFirstChild("leaderstats")
-			end)
-			if okLs and ls then
-				safeSetLeaderstatNumber(ls, "Cash", validatedCash)
-				safeSetLeaderstatNumber(ls, "Gems", validatedGems)
-				safeSetLeaderstatNumber(ls, "Crystals", validatedCrystals)
+			local cashSetOk = safeSetLeaderstatNumber(ls, "Cash", validatedCash)
+			local gemsSetOk = safeSetLeaderstatNumber(ls, "Gems", validatedGems)
+			local crystalsSetOk = safeSetLeaderstatNumber(ls, "Crystals", validatedCrystals)
+			if not cashSetOk or not gemsSetOk or not crystalsSetOk then
+				warn("[SaveManager] Failed writing leaderstats during load for " .. plrName .. "; failing closed")
+				st.dataLoaded = false
+				return
 			end
 			if isNonEmptyString(data.spec) then st.chamberSpec = data.spec end
 			st.astralShards = validatedAstralShards
@@ -525,22 +630,11 @@ local function loadPlayer(plr: any, st: any)
 			st.relics = sanitizeStringArrayToSet(data.relics)
 			st.equippedRelics = sanitizeEquippedRelics(data.equippedRelics, st.relics)
 			st.perks = sanitizeStringArrayToSet(data.perks)
-			if typeof(data.owned) == "table" and _G.BuyPad then
-				local okFindCfg, mod = pcall(function()
-					local ReplicatedStorage = game:GetService("ReplicatedStorage")
-					local shared = ReplicatedStorage:FindFirstChild("Shared")
-					return shared and shared:FindFirstChild("GameConfig")
-				end)
-				local okCfg: boolean, GameConfig: any = false, nil
-				if okFindCfg and mod and mod:IsA("ModuleScript") then
-					okCfg, GameConfig = pcall(require, mod)
-				end
-				if okCfg and typeof(GameConfig) == "table" and typeof(GameConfig.BASE_PADS) == "table" then
-					local ownedSet = sanitizeStringArrayToSet(data.owned)
-					for _, d in ipairs(GameConfig.BASE_PADS) do
-						if typeof(d) == "table" and isNonEmptyString(d.id) and ownedSet[d.id] then
-							_G.BuyPad(st, d.id, true)
-						end
+			if hasOwnedPads and gameConfigRef and _G.BuyPad then
+				local ownedSet = sanitizeStringArrayToSet(data.owned)
+				for _, d in ipairs(gameConfigRef.BASE_PADS) do
+					if typeof(d) == "table" and isNonEmptyString(d.id) and ownedSet[d.id] then
+						_G.BuyPad(st, d.id, true)
 					end
 				end
 			end
