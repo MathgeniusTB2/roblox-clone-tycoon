@@ -1646,9 +1646,9 @@ local function tickPassiveEconomy(st, now, modCash)
 		local bal = getBalance(st, "Cash")
 		local maxTier = math.max(getMaxPlayerTier(st), getMaxCloneTier(st))
 		local roomCash = econ.ROOM_CLEAR_CASH[maxTier] or 60
-		local cap = legacy and math.max(2500, math.floor(roomCash * 1.5)) or math.floor(roomCash * capMult * shardMult)
+		local cap = legacy and math.max(2500, safeCurrencyInt(roomCash * 1.5, 0)) or safeCurrencyInt(roomCash * capMult * shardMult, 0)
 		local rate = legacy and 0.05 or configuredRate
-		local interest = math.min(cap, math.floor(bal * rate))
+		local interest = math.min(cap, safeCurrencyInt(bal * rate, 0))
 		if interest > 0 then addBalance(st, "Cash", interest) end
 	end
 end
