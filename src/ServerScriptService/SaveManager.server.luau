@@ -841,8 +841,13 @@ local function captureVisualSnapshot(baseFolder: any): VisualSnapshot?
 					end)
 					if okBeacon and beacon then
 						local okBeaconChildren, beaconChildren = pcall(function()
-							return beacon:GetChildren()
+							return beacon:GetDescendants()
 						end)
+						if not okBeaconChildren or typeof(beaconChildren) ~= "table" then
+							okBeaconChildren, beaconChildren = pcall(function()
+								return beacon:GetChildren()
+							end)
+						end
 						if okBeaconChildren and typeof(beaconChildren) == "table" then
 							for _, part in ipairs(beaconChildren) do
 								local okPart, isPart = pcall(function()
@@ -1140,34 +1145,36 @@ local function loadPlayer(plr: any, st: any)
 				end
 				gameConfigRef = GameConfig
 			end
-			-- Write leaderstats BEFORE mutating any st field; roll back partial writes on failure
 			prevCash = safeGetLeaderstatNumber(ls, "Cash")
 			prevGems = safeGetLeaderstatNumber(ls, "Gems")
 			prevCrystals = safeGetLeaderstatNumber(ls, "Crystals")
-			local cashSetOk = safeSetLeaderstatNumber(ls, "Cash", validatedCash)
-			local gemsSetOk = cashSetOk and safeSetLeaderstatNumber(ls, "Gems", validatedGems)
-			local crystalsSetOk = gemsSetOk and safeSetLeaderstatNumber(ls, "Crystals", validatedCrystals)
-			if not cashSetOk or not gemsSetOk or not crystalsSetOk then
-				if cashSetOk and prevCash ~= nil then safeSetLeaderstatNumber(ls, "Cash", prevCash) end
-				if gemsSetOk and prevGems ~= nil then safeSetLeaderstatNumber(ls, "Gems", prevGems) end
-				if crystalsSetOk and prevCrystals ~= nil then safeSetLeaderstatNumber(ls, "Crystals", prevCrystals) end
-				warn("[SaveManager] Failed writing leaderstats during load for " .. plrName .. "; failing closed")
-				st.dataLoaded = false
-				return
-			end
 		end
-		-- Deep-snapshot state and visual instances before mutating so any load/_G.BuyPad error rolls back completely in place
+		-- Deep-snapshot state and visual instances and arm rollback BEFORE mutating leaderstats or st
 		local stateSnapshot = captureTableSnapshot(st, {})
 		local visualSnapshot = captureVisualSnapshot(st.baseFolder)
 		local function rollbackLoadState()
-			if prevCash ~= nil then safeSetLeaderstatNumber(ls, "Cash", prevCash) end
-			if prevGems ~= nil then safeSetLeaderstatNumber(ls, "Gems", prevGems) end
-			if prevCrystals ~= nil then safeSetLeaderstatNumber(ls, "Crystals", prevCrystals) end
+			if ls then
+				if prevCash ~= nil then safeSetLeaderstatNumber(ls, "Cash", prevCash) end
+				if prevGems ~= nil then safeSetLeaderstatNumber(ls, "Gems", prevGems) end
+				if prevCrystals ~= nil then safeSetLeaderstatNumber(ls, "Crystals", prevCrystals) end
+			end
 			restoreTableSnapshot(stateSnapshot, {})
 			restoreVisualSnapshot(visualSnapshot)
 		end
 		rollbackFn = rollbackLoadState
 		stateMutated = true
+		if typeof(data) == "table" then
+			local cashSetOk = safeSetLeaderstatNumber(ls, "Cash", validatedCash)
+			local gemsSetOk = cashSetOk and safeSetLeaderstatNumber(ls, "Gems", validatedGems)
+			local crystalsSetOk = gemsSetOk and safeSetLeaderstatNumber(ls, "Crystals", validatedCrystals)
+			if not cashSetOk or not gemsSetOk or not crystalsSetOk then
+				rollbackLoadState()
+				rolledBack = true
+				warn("[SaveManager] Failed writing leaderstats during load for " .. plrName .. "; failing closed")
+				st.dataLoaded = false
+				return
+			end
+		end
 		-- Capture world seed AFTER async GetAsync yield so mid-load rotation cannot misalign state
 		local currentWorld: any = _G.CurrentWorld
 		local curSeed = currentWorld and currentWorld.seed
@@ -1191,6 +1198,7 @@ local function loadPlayer(plr: any, st: any)
 		st.unbankedRawCash = 0
 		st.unbankedHeat = 0
 		st.chamberSpec = "balanced"
+		resetPadDerivedState(st)
 		if typeof(data) == "table" then
 			if isNonEmptyString(data.spec) then st.chamberSpec = data.spec end
 			st.astralShards = validatedAstralShards
@@ -1222,7 +1230,6 @@ local function loadPlayer(plr: any, st: any)
 			st.relics = sanitizeStringArrayToSet(data.relics)
 			st.equippedRelics = sanitizeEquippedRelics(data.equippedRelics, st.relics)
 			st.perks = sanitizeStringArrayToSet(data.perks)
-			resetPadDerivedState(st)
 			if hasOwnedPads and gameConfigRef and _G.BuyPad then
 				local ownedSet = sanitizeStringArrayToSet(data.owned)
 				for _, d in ipairs(gameConfigRef.BASE_PADS) do
