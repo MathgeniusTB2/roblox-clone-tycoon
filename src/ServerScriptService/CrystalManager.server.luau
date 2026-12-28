@@ -193,6 +193,7 @@ type WarnBucket = {
 }
 
 local MAX_WARNED_PER_BUCKET = 32
+local MAX_WARN_VALUE_LEN = 80
 local warnBuckets: { config: WarnBucket, solarAura: WarnBucket } = {
 	config = { seen = {}, count = 0, capWarned = false },
 	solarAura = { seen = {}, count = 0, capWarned = false },
@@ -200,7 +201,13 @@ local warnBuckets: { config: WarnBucket, solarAura: WarnBucket } = {
 
 local function safeToString(value: unknown): string
 	local ok, str = pcall(tostring, value)
-	return ok and str or ("<unstringifiable " .. type(value) .. ">")
+	if not ok or type(str) ~= "string" then
+		return "<unstringifiable " .. type(value) .. ">"
+	end
+	if #str > MAX_WARN_VALUE_LEN then
+		return string.sub(str, 1, MAX_WARN_VALUE_LEN) .. "...(truncated)"
+	end
+	return str
 end
 
 local function shouldWarnOnce(bucketName: WarnBucketName, dedupKey: string): boolean
@@ -221,12 +228,14 @@ local function shouldWarnOnce(bucketName: WarnBucketName, dedupKey: string): boo
 end
 
 local function warnOnceValue(bucketName: WarnBucketName, scope: string, targetLabel: string, value: unknown, fallbackStr: string)
+	local valueType = type(value)
 	local valueStr = safeToString(value)
-	local dedupKey = scope .. ":" .. type(value) .. ":" .. valueStr
+	local dedupKey = scope .. ":" .. valueType .. ":" .. valueStr
 	if not shouldWarnOnce(bucketName, dedupKey) then
 		return
 	end
-	warn(string.format("[CrystalManager] Invalid %s = %s; falling back to %s", targetLabel, valueStr, fallbackStr))
+	local displayStr = if valueType == "string" then string.format("%q", valueStr) else valueStr
+	warn(string.format("[CrystalManager] Invalid %s = %s (%s); falling back to %s", targetLabel, displayStr, valueType, fallbackStr))
 end
 
 local function warnMalformedEconomyTable(value: unknown)
@@ -317,7 +326,6 @@ local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: b
 end
 
 local function addGemReward(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?): number
-	if not st then return 0 end
 	return addGemRewardInternal(st, exactGems, useCloneFrac, flatBonus, economyBool("SOLAR_AURA_APPLIES_TO_GEMS", false))
 end
 _G.AddGemReward = addGemReward
