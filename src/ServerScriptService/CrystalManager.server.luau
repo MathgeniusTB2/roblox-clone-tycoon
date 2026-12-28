@@ -58,13 +58,8 @@ local function safeCurrencyInt(value: number, minValue: number?): number
 	return math.max(floorMin, math.floor(value))
 end
 
-local function addCurrencyClamped(current: number, delta: number): number
-	local base = current
-	if base ~= base or base < 0 then
-		base = 0
-	elseif base >= MAX_SAFE_CURRENCY then
-		base = MAX_SAFE_CURRENCY
-	end
+local function addCurrencyClamped(current: unknown, delta: number): number
+	local base: number = if type(current) == "number" and current == current and current >= 0 then (if current >= MAX_SAFE_CURRENCY then MAX_SAFE_CURRENCY else current) else 0
 	if delta ~= delta then
 		return base
 	end
@@ -76,7 +71,7 @@ local function addCurrencyClamped(current: number, delta: number): number
 		if sum >= MAX_SAFE_CURRENCY then
 			return MAX_SAFE_CURRENCY
 		end
-		return sum
+		return math.floor(sum)
 	end
 	if delta <= -base then
 		return 0
@@ -88,10 +83,10 @@ local function addCurrencyClamped(current: number, delta: number): number
 	if sum >= MAX_SAFE_CURRENCY then
 		return MAX_SAFE_CURRENCY
 	end
-	return sum
+	return math.floor(sum)
 end
 
-local function addBalance(st, currency, delta)
+local function addBalance(st: any, currency: string, delta: number)
 	if type(delta) ~= "number" or delta ~= delta then
 		return
 	end
@@ -378,11 +373,13 @@ end
 local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?, applySolarAura: boolean): number
 	if not st then return 0 end
 	local hasGolden = (st.perks and st.perks.perk_golden) == true
-	local mult = (1.0 + (st.gemRefiner or 0) + (st.relicGemAdd or 0)) * (hasGolden and 1.5 or 1.0)
+	local refiner = if type(st.gemRefiner) == "number" and st.gemRefiner == st.gemRefiner and st.gemRefiner > 0 and st.gemRefiner < math.huge then st.gemRefiner else 0
+	local relicAdd = if type(st.relicGemAdd) == "number" and st.relicGemAdd == st.relicGemAdd and st.relicGemAdd > 0 and st.relicGemAdd < math.huge then st.relicGemAdd else 0
+	local mult = (1.0 + refiner + relicAdd) * (hasGolden and 1.5 or 1.0)
 	if applySolarAura then
 		mult *= getSolarAuraMult(st)
 	end
-	local function sanitizeCurrencyBalance(v: any): number
+	local function sanitizeCurrencyBalance(v: unknown): number
 		if type(v) ~= "number" or v ~= v or v < 0 then return 0 end
 		if v >= MAX_SAFE_CURRENCY then return MAX_SAFE_CURRENCY end
 		return v
@@ -416,7 +413,11 @@ local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: b
 	if gain > 0 then
 		local before = sanitizeCurrencyBalance(getBalance(st, "Gems"))
 		addBalance(st, "Gems", gain)
-		local delta = sanitizeCurrencyBalance(getBalance(st, "Gems")) - before
+		local after = sanitizeCurrencyBalance(getBalance(st, "Gems"))
+		if after >= MAX_SAFE_CURRENCY then
+			st[key] = 0
+		end
+		local delta = after - before
 		return (delta == delta and delta > 0) and delta or 0
 	end
 	return 0
@@ -710,7 +711,7 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 	else
 		local spec = getSpec(st)
 		local activityMult = cloneEconomyMultiplier(st, now)
-		cashGain = safeCurrencyInt(baseCash * GameConfig.ECONOMY.CLONE_CLEAR_MULT * spec.payout * getSolarAuraMult(st) * modCash * stormCash * shardMult * activityMult, activityMult == 1.0 and 1 or 0)
+		cashGain = safeCurrencyInt(baseCash * (GameConfig.ECONOMY.CLONE_CLEAR_MULT or 0.25) * spec.payout * getSolarAuraMult(st) * modCash * stormCash * shardMult * activityMult, activityMult == 1.0 and 1 or 0)
 		gemGain = addGemReward(st, baseGems * GameConfig.ECONOMY.CLONE_GEM_MULT * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
 		multTag = sourceLabel or "Clone"
 	end
