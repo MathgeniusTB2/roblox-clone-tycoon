@@ -182,54 +182,63 @@ _G.TryPhoenixSave = function(plr)
 	return true
 end
 
-type OptionalEconomyKey = "BANK_EFFICIENCY" | "SELF_COMBO_MULT_BONUS" | "SOLAR_AURA_APPLIES_TO_GEMS" | "SOLAR_AURA_APPLIES_TO_MASTERY"
+type OptionalEconomyBoolKey = "SOLAR_AURA_APPLIES_TO_GEMS" | "SOLAR_AURA_APPLIES_TO_MASTERY"
+type OptionalEconomyNumberKey = "BANK_EFFICIENCY" | "SELF_COMBO_MULT_BONUS"
+type OptionalEconomyKey = OptionalEconomyBoolKey | OptionalEconomyNumberKey
+type WarnBucketName = "config" | "solarAura"
+type WarnBucket = {
+	seen: { [string]: boolean },
+	count: number,
+	capWarned: boolean,
+}
 
-local MAX_WARNED_ENTRIES = 64
-local warnedSet: { [string]: boolean } = {}
-local warnedCount = 0
+local MAX_WARNED_PER_BUCKET = 32
+local warnBuckets: { config: WarnBucket, solarAura: WarnBucket } = {
+	config = { seen = {}, count = 0, capWarned = false },
+	solarAura = { seen = {}, count = 0, capWarned = false },
+}
 
 local function safeToString(value: unknown): string
 	local ok, str = pcall(tostring, value)
 	return ok and str or ("<unstringifiable " .. type(value) .. ">")
 end
 
-local function shouldWarnOnce(dedupKey: string): boolean
-	if warnedSet[dedupKey] then
+local function shouldWarnOnce(bucketName: WarnBucketName, dedupKey: string): boolean
+	local bucket = if bucketName == "config" then warnBuckets.config else warnBuckets.solarAura
+	if bucket.seen[dedupKey] then
 		return false
 	end
-	if warnedCount >= MAX_WARNED_ENTRIES then
+	if bucket.count >= MAX_WARNED_PER_BUCKET then
+		if not bucket.capWarned then
+			bucket.capWarned = true
+			warn(string.format("[CrystalManager] Warning dedup cap reached for %s (%d); suppressing further distinct warnings", bucketName, MAX_WARNED_PER_BUCKET))
+		end
 		return false
 	end
-	warnedSet[dedupKey] = true
-	warnedCount += 1
+	bucket.seen[dedupKey] = true
+	bucket.count += 1
 	return true
 end
 
-local function warnMalformedEconomyTable(value: unknown)
+local function warnOnceValue(bucketName: WarnBucketName, scope: string, targetLabel: string, value: unknown, fallbackStr: string)
 	local valueStr = safeToString(value)
-	local dedupKey = "ECONOMY:" .. type(value) .. ":" .. valueStr
-	if not shouldWarnOnce(dedupKey) then
+	local dedupKey = scope .. ":" .. type(value) .. ":" .. valueStr
+	if not shouldWarnOnce(bucketName, dedupKey) then
 		return
 	end
-	warn(string.format("[CrystalManager] Invalid GameConfig.ECONOMY = %s; falling back to {}", valueStr))
+	warn(string.format("[CrystalManager] Invalid %s = %s; falling back to %s", targetLabel, valueStr, fallbackStr))
+end
+
+local function warnMalformedEconomyTable(value: unknown)
+	warnOnceValue("config", "ECONOMY", "GameConfig.ECONOMY", value, "{}")
 end
 
 local function warnEconomyFallback(key: OptionalEconomyKey, value: unknown, defaultValue: unknown)
-	local valueStr = safeToString(value)
-	local dedupKey = key .. ":" .. type(value) .. ":" .. valueStr
-	if not shouldWarnOnce(dedupKey) then
-		return
-	end
-	warn(string.format("[CrystalManager] Invalid GameConfig.ECONOMY.%s = %s; falling back to %s", key, valueStr, safeToString(defaultValue)))
+	warnOnceValue("config", key, "GameConfig.ECONOMY." .. key, value, safeToString(defaultValue))
 end
 
 local function warnSolarAuraFallback(value: unknown)
-	local valueStr = safeToString(value)
-	local dedupKey = "solarAura:" .. type(value) .. ":" .. valueStr
-	if not shouldWarnOnce(dedupKey) then
-		return
-	end
-	warn(string.format("[CrystalManager] Invalid st.solarAura = %s; falling back to 1.0", valueStr))
+	warnOnceValue("solarAura", "solarAura", "st.solarAura", value, "1.0")
 end
 
 -- Only widens GameConfig.ECONOMY to { [string]: unknown } for reading the 4 optional keys
@@ -245,7 +254,7 @@ local function readOptionalEconomyKey(key: OptionalEconomyKey): unknown
 	return (econ :: { [string]: unknown })[key]
 end
 
-local function economyBool(key: OptionalEconomyKey, defaultValue: boolean): boolean
+local function economyBool(key: OptionalEconomyBoolKey, defaultValue: boolean): boolean
 	local value = readOptionalEconomyKey(key)
 	if type(value) == "boolean" then
 		return value
@@ -256,7 +265,7 @@ local function economyBool(key: OptionalEconomyKey, defaultValue: boolean): bool
 	return defaultValue
 end
 
-local function economyNonnegNumber(key: OptionalEconomyKey, defaultValue: number, maxValue: number?): number
+local function economyNonnegNumber(key: OptionalEconomyNumberKey, defaultValue: number, maxValue: number?): number
 	local value = readOptionalEconomyKey(key)
 	if type(value) ~= "number" or value ~= value or value < 0 or value >= math.huge then
 		if value ~= nil then
