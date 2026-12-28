@@ -298,9 +298,28 @@ local function savePlayer(plr: any, isFinal: boolean?)
 			safeUnbankedRawCash = 0
 			safeUnbankedHeat = 0
 		end
-		local safeAstralShards = sanitizeAccountNumber(st.astralShards, 0)
-		local safeTotalShardsEarned = math.max(sanitizeAccountNumber(st.totalShardsEarned, 0), safeAstralShards)
-		local safeLifetimeCash = math.max(sanitizeAccountNumber(st.lifetimeCash, 0), cashVal or 0)
+		local astralShardsOk = isFiniteAccountNumber(st.astralShards)
+		local totalShardsEarnedOk = isFiniteAccountNumber(st.totalShardsEarned)
+		local lifetimeCashOk = isFiniteAccountNumber(st.lifetimeCash)
+		local gemFracOk = isFiniteNonnegNumber(st.gemFrac)
+		local cloneGemFracOk = isFiniteNonnegNumber(st.cloneGemFrac)
+		local totalPlayerClearsOk = isFiniteExactNonnegInt(st.totalPlayerClears)
+		local bestStreakOk = isFiniteExactNonnegInt(st.bestStreak)
+		local ascensionCountOk = isFiniteExactNonnegInt(st.ascensionCount)
+		local safeAstralShards = if astralShardsOk then st.astralShards else 0
+		local safeTotalShardsEarned = math.max(if totalShardsEarnedOk then st.totalShardsEarned else 0, safeAstralShards)
+		local safeLifetimeCash = math.max(if lifetimeCashOk then st.lifetimeCash else 0, cashVal or 0)
+		if (st.astralShards ~= nil and not astralShardsOk)
+			or (st.totalShardsEarned ~= nil and not totalShardsEarnedOk)
+			or (st.lifetimeCash ~= nil and not lifetimeCashOk)
+			or (st.gemFrac ~= nil and not gemFracOk)
+			or (st.cloneGemFrac ~= nil and not cloneGemFracOk)
+			or (st.totalPlayerClears ~= nil and not totalPlayerClearsOk)
+			or (st.bestStreak ~= nil and not bestStreakOk)
+			or (st.ascensionCount ~= nil and not ascensionCountOk)
+		then
+			warn("[SaveManager] Invalid runtime numeric field(s) for " .. plrName .. "; preserving prior stored values")
+		end
 		local spec = if isNonEmptyString(st.chamberSpec) then st.chamberSpec else "balanced"
 		local worldSeed = if isValidWorldSeed(st.savedWorldSeed) then st.savedWorldSeed else nil
 		local lastClearedRoomId = if isNonEmptyString(st.lastClearedRoomId) then st.lastClearedRoomId else nil
@@ -318,17 +337,17 @@ local function savePlayer(plr: any, isFinal: boolean?)
 			perks = perksList,
 			unbankedHeat = safeUnbankedHeat,
 			unbankedRawCash = safeUnbankedRawCash,
-			gemFrac = sanitizeNonnegNumber(st.gemFrac, 0),
-			cloneGemFrac = sanitizeNonnegNumber(st.cloneGemFrac, 0),
+			gemFrac = if gemFracOk then st.gemFrac else 0,
+			cloneGemFrac = if cloneGemFracOk then st.cloneGemFrac else 0,
 			worldSeed = worldSeed,
 			discoveredBlocks = discList,
 			playerClearedBlocks = pClrList,
 			masteredTiers = mastery,
 			roomClearCd = cds,
 			lastClearedRoomId = lastClearedRoomId,
-			totalPlayerClears = sanitizeNonnegInt(st.totalPlayerClears, 0),
-			bestStreak = sanitizeNonnegInt(st.bestStreak, 0),
-			ascensionCount = sanitizeNonnegInt(st.ascensionCount, 0),
+			totalPlayerClears = if totalPlayerClearsOk then st.totalPlayerClears else 0,
+			bestStreak = if bestStreakOk then st.bestStreak else 0,
+			ascensionCount = if ascensionCountOk then st.ascensionCount else 0,
 			ts = nowEpoch,
 		}
 		abortedStale = false
@@ -338,7 +357,15 @@ local function savePlayer(plr: any, isFinal: boolean?)
 				abortedStale = false
 				abortedCorruptOld = false
 				local nextPayload: SavePayload = table.clone(payload)
+				if old ~= nil and typeof(old) ~= "table" then
+					abortedCorruptOld = true
+					return nil
+				end
 				if typeof(old) == "table" then
+					if old.ts ~= nil and not isFiniteNonnegNumber(old.ts) then
+						abortedCorruptOld = true
+						return nil
+					end
 					if isFiniteNonnegNumber(old.ts) and old.ts > nextPayload.ts then
 						abortedStale = true
 						return nil
@@ -349,7 +376,13 @@ local function savePlayer(plr: any, isFinal: boolean?)
 							return nil
 						end
 						nextPayload.cash = if old.cash ~= nil then old.cash else 0
-						nextPayload.lifetimeCash = math.max(nextPayload.lifetimeCash, nextPayload.cash)
+						if old.lifetimeCash ~= nil and not isFiniteAccountNumber(old.lifetimeCash) then
+							abortedCorruptOld = true
+							return nil
+						end
+						if old.lifetimeCash ~= nil then
+							nextPayload.lifetimeCash = math.max(nextPayload.lifetimeCash, old.lifetimeCash)
+						end
 					end
 					if gemsVal == nil then
 						if old.gems ~= nil and not isFiniteAccountNumber(old.gems) then
@@ -365,6 +398,62 @@ local function savePlayer(plr: any, isFinal: boolean?)
 						end
 						nextPayload.crystals = if old.crystals ~= nil then old.crystals else 0
 					end
+					if not astralShardsOk then
+						if old.astralShards ~= nil and not isFiniteAccountNumber(old.astralShards) then
+							abortedCorruptOld = true
+							return nil
+						end
+						nextPayload.astralShards = if old.astralShards ~= nil then old.astralShards else 0
+					end
+					if not totalShardsEarnedOk then
+						if old.totalShardsEarned ~= nil and not isFiniteAccountNumber(old.totalShardsEarned) then
+							abortedCorruptOld = true
+							return nil
+						end
+						nextPayload.totalShardsEarned = if old.totalShardsEarned ~= nil then old.totalShardsEarned else 0
+					end
+					if not lifetimeCashOk then
+						if old.lifetimeCash ~= nil and not isFiniteAccountNumber(old.lifetimeCash) then
+							abortedCorruptOld = true
+							return nil
+						end
+						nextPayload.lifetimeCash = if old.lifetimeCash ~= nil then old.lifetimeCash else 0
+					end
+					if not gemFracOk then
+						if old.gemFrac ~= nil and not isFiniteNonnegNumber(old.gemFrac) then
+							abortedCorruptOld = true
+							return nil
+						end
+						nextPayload.gemFrac = if old.gemFrac ~= nil then old.gemFrac else 0
+					end
+					if not cloneGemFracOk then
+						if old.cloneGemFrac ~= nil and not isFiniteNonnegNumber(old.cloneGemFrac) then
+							abortedCorruptOld = true
+							return nil
+						end
+						nextPayload.cloneGemFrac = if old.cloneGemFrac ~= nil then old.cloneGemFrac else 0
+					end
+					if not totalPlayerClearsOk then
+						if old.totalPlayerClears ~= nil and not isFiniteExactNonnegInt(old.totalPlayerClears) then
+							abortedCorruptOld = true
+							return nil
+						end
+						nextPayload.totalPlayerClears = if old.totalPlayerClears ~= nil then old.totalPlayerClears else 0
+					end
+					if not bestStreakOk then
+						if old.bestStreak ~= nil and not isFiniteExactNonnegInt(old.bestStreak) then
+							abortedCorruptOld = true
+							return nil
+						end
+						nextPayload.bestStreak = if old.bestStreak ~= nil then old.bestStreak else 0
+					end
+					if not ascensionCountOk then
+						if old.ascensionCount ~= nil and not isFiniteExactNonnegInt(old.ascensionCount) then
+							abortedCorruptOld = true
+							return nil
+						end
+						nextPayload.ascensionCount = if old.ascensionCount ~= nil then old.ascensionCount else 0
+					end
 					if not pairOk then
 						local oldPairOk, oldRaw, oldHeat = validateUnbankedPair(old.unbankedRawCash, old.unbankedHeat)
 						if not oldPairOk then
@@ -374,6 +463,8 @@ local function savePlayer(plr: any, isFinal: boolean?)
 						nextPayload.unbankedRawCash = oldRaw
 						nextPayload.unbankedHeat = oldHeat
 					end
+					nextPayload.lifetimeCash = math.max(nextPayload.lifetimeCash, nextPayload.cash)
+					nextPayload.totalShardsEarned = math.max(nextPayload.totalShardsEarned, nextPayload.astralShards)
 				end
 				return nextPayload
 			end)
