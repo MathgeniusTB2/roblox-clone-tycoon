@@ -107,7 +107,7 @@ local function isValidTick(tick: unknown): boolean
 	if type(tick) ~= "number" then
 		return false
 	end
-	if tick ~= tick or tick < 0 or tick >= math.huge or tick > MAX_SAFE_INT then
+	if tick ~= tick or tick < 0 or tick > MAX_SAFE_INT then
 		return false
 	end
 	return true

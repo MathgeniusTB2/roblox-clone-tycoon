@@ -11,6 +11,7 @@ local luau = require("@lune/luau")
 
 local MODULE_PATH = "src/ReplicatedStorage/Shared/FloorTrialProgress.luau"
 local src = fs.readFile(MODULE_PATH)
+-- Intentionally untyped so negative tests can pass malformed `unknown` state shapes without tripping strict call-site checks.
 local loadFn = luau.load(src, { debugName = MODULE_PATH })
 local FloorTrialProgress = loadFn()
 
@@ -134,6 +135,7 @@ local invalidCaps: { { label: string, value: unknown } } = {
 	{ label = "nil", value = nil },
 	{ label = "bool", value = true },
 	{ label = "table", value = {} },
+	{ label = "max_safe_int_plus_1", value = 9007199254740992 },
 }
 local invalidCapsCount = 0
 for _, entry in ipairs(invalidCaps) do
@@ -143,7 +145,14 @@ for _, entry in ipairs(invalidCaps) do
 	local cap2, err2 = FloorTrialProgress.getEffectiveCloneCap(defaultState, 5, entry.value)
 	check(cap2 == 0 and type(err2) == "string", "clone cap rejects invalid archCap case " .. entry.label)
 end
-check(invalidCapsCount == 9, "all 9 invalidCaps cases executed")
+check(invalidCapsCount == 10, "all 10 invalidCaps cases executed")
+
+local maxOwnedCap, maxOwnedErr = FloorTrialProgress.getEffectiveCloneCap(defaultState, 9007199254740991, 5)
+check(maxOwnedCap == 1 and maxOwnedErr == nil, "clone cap accepts owned = MAX_SAFE_INT capped by unlockedFloor")
+local maxArchCap, maxArchErr = FloorTrialProgress.getEffectiveCloneCap(defaultState, 5, 9007199254740991)
+check(maxArchCap == 1 and maxArchErr == nil, "clone cap accepts archCap = MAX_SAFE_INT capped by unlockedFloor")
+local maxBothCap, maxBothErr = FloorTrialProgress.getEffectiveCloneCap(defaultState, 9007199254740991, 9007199254740991)
+check(maxBothCap == 1 and maxBothErr == nil, "clone cap accepts owned and archCap = MAX_SAFE_INT capped by unlockedFloor")
 
 -- 5. Legal end-to-end progression 1 -> 2 -> 3 -> 4 -> 5
 local progState = FloorTrialProgress.newState(1)
@@ -477,6 +486,14 @@ tryBegin({ sessionId = "" }, "invalid_session_id", "empty_session_id")
 tryBegin({ playerId = "  " }, "invalid_player_id", "whitespace_player_id")
 tryBegin({}, "invalid_character_id", "nil_character_id", { "characterId" })
 tryBegin({ worldId = 99 }, "invalid_world_id", "number_world_id")
+tryBegin({}, "invalid_checkpoints", "nil_checkpoint_ids", { "checkpointIds" })
+tryBegin({ checkpointIds = "cp1" }, "invalid_checkpoints", "string_checkpoint_ids")
+tryBegin({ checkpointIds = 123 }, "invalid_checkpoints", "number_checkpoint_ids")
+tryBegin({ checkpointIds = { [0] = "cp0" } }, "invalid_checkpoint_keys", "zero_key_checkpoints")
+tryBegin({ checkpointIds = { [-1] = "cp" } }, "invalid_checkpoint_keys", "negative_key_checkpoints")
+tryBegin({ checkpointIds = { [1.5] = "cp" } }, "invalid_checkpoint_keys", "fractional_key_checkpoints")
+tryBegin({ checkpointIds = { "   " } }, "invalid_checkpoint_id", "whitespace_checkpoint_id")
+tryBegin({ startTick = 9007199254740992 }, "invalid_start_tick", "max_safe_int_plus_1_start_tick")
 
 -- 9. Active session duplicate begin, identity mismatches, out-of-order/skip/duplicate/unknown checkpoint, ticks, booleans, early finish
 local s = FloorTrialProgress.newState(1)
@@ -580,7 +597,7 @@ local unkOk, unkErr = FloorTrialProgress.recordCheckpoint(s, {
 expectFailReason(unkOk, unkErr, "unexpected_checkpoint", "unknown checkpoint")
 
 -- Non-monotone / equal / invalid ticks rejected
-for _, badTick in ipairs({ 50, 49, -1, 0 / 0, math.huge, "55" }) do
+for _, badTick in ipairs({ 50, 49, -1, 0 / 0, math.huge, "55", 9007199254740992 }) do
 	local tOk, tErr = FloorTrialProgress.recordCheckpoint(s, {
 		sessionId = "active_1",
 		playerId = "p1",
