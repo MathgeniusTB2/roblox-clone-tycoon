@@ -128,6 +128,18 @@ local function validateStringArray(tbl: any, fieldName: string): (boolean, strin
 	return true, nil
 end
 
+local function validateStringSet(tbl: any): boolean
+	if typeof(tbl) ~= "table" then
+		return false
+	end
+	for k, v in pairs(tbl) do
+		if not isNonEmptyString(k) or typeof(v) ~= "boolean" then
+			return false
+		end
+	end
+	return true
+end
+
 local function validateMasteredTiers(tbl: any): (boolean, string?)
 	if tbl == nil then
 		return true, nil
@@ -228,6 +240,12 @@ local function validateStoredRecord(data: any): (boolean, string?)
 	local pairOk, _, _, pairErr = validateUnbankedPair(data.unbankedRawCash, data.unbankedHeat)
 	if not pairOk then
 		return false, "invalid unbanked pair (" .. tostring(pairErr) .. ")"
+	end
+	if data.astralShards ~= nil and data.totalShardsEarned ~= nil and data.astralShards > data.totalShardsEarned then
+		return false, "invalid shards domain (held > earned)"
+	end
+	if data.cash ~= nil and data.lifetimeCash ~= nil and data.cash > data.lifetimeCash then
+		return false, "invalid cash domain (cash > lifetimeCash)"
 	end
 	return true, nil
 end
@@ -430,13 +448,15 @@ local function savePlayer(plr: any, isFinal: boolean?)
 	local abortedCorruptOld = false
 	local committedRev: number? = nil
 	local pcallOk, pcallErr = pcall(function()
-		local ownedOk = typeof(st.ownedPads) == "table"
-		local relicsOk = typeof(st.relics) == "table"
-		local equippedOk = typeof(st.equippedRelics) == "table"
-		local perksOk = typeof(st.perks) == "table"
-		local discOk = typeof(st.discoveredBlocks) == "table"
-		local pClrOk = typeof(st.playerClearedBlocks) == "table"
-		local masteryOk = typeof(st.masteredTiers) == "table"
+		local ownedOk = validateStringSet(st.ownedPads)
+		local relicsOk = validateStringSet(st.relics)
+		local eqArrOk = validateStringArray(st.equippedRelics, "equippedRelics")
+		local equippedOk = typeof(st.equippedRelics) == "table" and eqArrOk
+		local perksOk = validateStringSet(st.perks)
+		local discOk = validateStringSet(st.discoveredBlocks)
+		local pClrOk = validateStringSet(st.playerClearedBlocks)
+		local masteryArrOk = validateMasteredTiers(st.masteredTiers)
+		local masteryOk = typeof(st.masteredTiers) == "table" and masteryArrOk
 		local cdsOk = validateCooldownTable(st.roomClearCd)
 		local specOk = st.chamberSpec == nil or isNonEmptyString(st.chamberSpec)
 		local worldSeedOk = st.savedWorldSeed == nil or isValidWorldSeed(st.savedWorldSeed)
@@ -939,6 +959,15 @@ local function restoreVisualSnapshot(snap: VisualSnapshot?)
 						end
 					end
 				end
+			elseif snap.hadBuiltProps and builtProps ~= snap.builtPropsFolder then
+				pcall(function()
+					builtProps:Destroy()
+				end)
+				pcall(function()
+					if snap.builtPropsFolder then
+						snap.builtPropsFolder.Parent = baseFolder
+					end
+				end)
 			elseif not snap.hadBuiltProps then
 				pcall(function()
 					builtProps:Destroy()
@@ -1245,6 +1274,14 @@ local function loadPlayer(plr: any, st: any)
 						end
 					end
 				end
+			end
+			local postBuyState: any = _G.TycoonState
+			if postBuyState and postBuyState[userId] ~= st then
+				rollbackLoadState()
+				rolledBack = true
+				warn("[SaveManager] Load discarded after pad restore (session state replaced or cleared) for " .. plrName)
+				st.dataLoaded = false
+				return
 			end
 			if st.compoundVault then st.nextInterestAt = os.clock() + 60 end
 			st.clearedVersion = (st.clearedVersion or 0) + 1
