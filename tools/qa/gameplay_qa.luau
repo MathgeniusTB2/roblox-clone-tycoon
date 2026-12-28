@@ -161,6 +161,19 @@ local function fixtureNext(...)
     rejectInstanceTableOperation("next", ...)
     return next(...)
 end
+-- SaveManager only needs to distinguish plain tables from tables that
+-- carry a metatable (including a protected metatable). Do not expose raw
+-- host metatables: they can contain the audited fixture's backing closures.
+-- This deliberately models the nil/non-nil test, not metatable inspection.
+local opaqueMetatable = table.freeze({})
+local function fixtureGetmetatable(...)
+    if select("#", ...) ~= 1 then rejectDependency("getmetatable (argument count)") end
+    local value = ...
+    rejectInstanceTableOperation("getmetatable", value)
+    if type(value) ~= "table" then rejectDependency("getmetatable on non-table") end
+    if getmetatable(value) ~= nil then return opaqueMetatable end
+    return nil
+end
 -- The standard table library consumes ordinary tables, not Instances.
 -- Guard only its table operands (not values such as table.find's needle or
 -- table.insert's value, which may legitimately be Instances).
@@ -754,6 +767,42 @@ assert(mockPlayers.Parent == mockGame and mockDataStoreService.Parent == mockGam
 for _, value in ipairs({{}, saveEnv.task, saveEnv.os, saveGlobals, GameConfig}) do
     assert(fixtureType(value) == "table" and fixtureTypeof(value) == "table", "QA plain table incorrectly tagged as Instance")
 end
+-- A metatable-bearing table (even with a false/protected metatable) must
+-- not be mistaken for a plain table, and no actual metatable can escape.
+local probeMetatable = { hidden = function() error("unexpected metatable access") end }
+local protectedMetatable = { __metatable = { hidden = probeMetatable.hidden } }
+assert(fixtureGetmetatable({}) == nil and fixtureGetmetatable(table.freeze({})) == nil,
+    "QA plain tables must report nil metatable")
+for _, value in ipairs({
+    setmetatable({}, probeMetatable), setmetatable({}, protectedMetatable),
+    setmetatable({}, { __metatable = false }), saveGlobals, saveEnv.os, saveEnv.task,
+}) do
+    local meta = fixtureGetmetatable(value)
+    assert(meta == opaqueMetatable and meta ~= getmetatable(value),
+        "QA metatable presence probe must not expose host/protected metatables")
+    assert(table.isfrozen(meta) and next(meta) == nil and meta.hidden == nil,
+        "QA opaque metatable must reveal no backing fields or callbacks")
+    assert(not pcall(function() meta.hidden = true end), "QA opaque metatable must be immutable")
+end
+-- A candidate can catch errors. Each unsupported call must still leave a
+-- ledger entry, and these deliberate probes remove only their own entries.
+local function rejectMetatableProbe(expected, ...)
+    local before = #forbiddenDependencies
+    local ok = pcall(fixtureGetmetatable, ...)
+    assert(not ok and #forbiddenDependencies == before + 1
+        and forbiddenDependencies[before + 1] == expected,
+        "QA unsupported metatable probe must fail closed and be audited")
+    table.remove(forbiddenDependencies)
+end
+rejectMetatableProbe("getmetatable on Instance", typeProbePlayer)
+rejectMetatableProbe("getmetatable on Instance", mockStore)
+rejectMetatableProbe("getmetatable on non-table", function() end)
+rejectMetatableProbe("getmetatable on non-table", Vector3.new(1, 2, 3))
+rejectMetatableProbe("getmetatable on non-table", "unknown")
+rejectMetatableProbe("getmetatable on non-table", 0)
+rejectMetatableProbe("getmetatable on non-table", nil)
+rejectMetatableProbe("getmetatable (argument count)")
+rejectMetatableProbe("getmetatable (argument count)", {}, {})
 local function assertSaveDependencies()
     assert(#forbiddenDependencies == 0, "Unexpected SaveManager QA dependencies: " .. table.concat(forbiddenDependencies, ", "))
     assert(#storeRequests == 1 and storeRequests[1].name == "ApexCloneTycoon_v2"
@@ -773,6 +822,7 @@ local saveBuiltins = {
     assert = assert, error = error, ipairs = fixtureIpairs, pairs = fixturePairs, next = fixtureNext,
     pcall = pcall, xpcall = xpcall, type = fixtureType, typeof = fixtureTypeof,
     tonumber = tonumber, tostring = tostring, select = select, unpack = saveUnpack,
+    getmetatable = fixtureGetmetatable,
     math = math, string = string, table = saveTable, bit32 = bit32,
     print = print, warn = warn,
 }
