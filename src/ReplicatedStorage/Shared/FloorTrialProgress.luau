@@ -28,8 +28,7 @@ export type ActiveSession = {
 export type State = {
 	unlockedFloor: number,
 	activeSession: ActiveSession?,
-	-- Note: grows with each unique sessionId; callers persisting state should account for lifetime size.
-	-- Full validation of usedSessionIds in isValidState is intentional for tamper resistance on plain serializable state.
+	-- Note: grows with each unique sessionId and is scanned on each call (O(N) tamper resistance on plain serializable state).
 	usedSessionIds: { [string]: boolean },
 	lastCancelReason: string?,
 }
@@ -146,7 +145,7 @@ local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
 	local arr = raw :: { unknown }
 	for i = 1, maxKey do
 		local id = arr[i]
-		if not isNonEmptyString(id) then
+		if type(id) ~= "string" or not isNonEmptyString(id) then
 			return false, 0, "invalid_checkpoint_id"
 		end
 		if seen[id] then
