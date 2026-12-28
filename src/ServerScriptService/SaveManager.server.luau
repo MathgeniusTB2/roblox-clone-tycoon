@@ -457,8 +457,12 @@ local function savePlayer(plr: any, isFinal: boolean?)
 		local pClrOk = validateStringSet(st.playerClearedBlocks)
 		local masteryArrOk = validateMasteredTiers(st.masteredTiers)
 		local masteryOk = typeof(st.masteredTiers) == "table" and masteryArrOk
-		local cdsOk = validateCooldownTable(st.roomClearCd)
-		local specOk = st.chamberSpec == nil or isNonEmptyString(st.chamberSpec)
+		local cdsValid = false
+		if typeof(st.roomClearCd) == "table" then
+			cdsValid = validateCooldownTable(st.roomClearCd)
+		end
+		local cdsOk = typeof(st.roomClearCd) == "table" and cdsValid
+		local specOk = isNonEmptyString(st.chamberSpec)
 		local worldSeedOk = st.savedWorldSeed == nil or isValidWorldSeed(st.savedWorldSeed)
 		local lastRoomOk = st.lastClearedRoomId == nil or isNonEmptyString(st.lastClearedRoomId)
 		if not (ownedOk and relicsOk and equippedOk and perksOk and discOk and pClrOk and masteryOk and cdsOk and specOk and worldSeedOk and lastRoomOk) then
@@ -1186,7 +1190,7 @@ local function loadPlayer(plr: any, st: any)
 		local stateSnapshot = captureTableSnapshot(st, {})
 		local visualSnapshot = captureVisualSnapshot(st.baseFolder)
 		local function rollbackLoadState(skipVisualRestore: boolean?)
-			if ls then
+			if ls and not skipVisualRestore then
 				if prevCash ~= nil then safeSetLeaderstatNumber(ls, "Cash", prevCash) end
 				if prevGems ~= nil then safeSetLeaderstatNumber(ls, "Gems", prevGems) end
 				if prevCrystals ~= nil then safeSetLeaderstatNumber(ls, "Crystals", prevCrystals) end
