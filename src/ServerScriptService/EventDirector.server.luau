@@ -26,6 +26,7 @@ local ActiveEvent = {
 	stormGemMult = 1.0,
 	stormGemMin = 1, stormGemMax = 5,
 	stormSpeedMult = 1.0,
+	stormGrav = 196.2,
 	stormEndsAt = 0,
 	surgeActive = false,
 	surgePos = nil,
@@ -36,7 +37,61 @@ local ActiveEvent = {
 }
 _G.ActiveEvent = ActiveEvent
 
+local function hasStormGravityMod(grav)
+	return type(grav) == "number" and math.abs(grav - 196.2) > 0.01
+end
+
+local function hasWorldGravityMod(cw)
+	return cw ~= nil and cw.modifier ~= nil and type(cw.modifier.grav) == "number" and math.abs(cw.modifier.grav - 196.2) > 0.01
+end
+
+local function clearStorm()
+	ActiveEvent.stormId = nil; ActiveEvent.stormLabel = "Clear Skies"
+	ActiveEvent.stormCashMult = 1.0; ActiveEvent.stormCashMin = 1; ActiveEvent.stormCashMax = 5
+	ActiveEvent.stormGemMult = 1.0; ActiveEvent.stormGemMin = 1; ActiveEvent.stormGemMax = 5
+	ActiveEvent.stormSpeedMult = 1.0
+	ActiveEvent.stormGrav = 196.2
+	ActiveEvent.stormEndsAt = 0
+end
+
+-- World swaps can run between director ticks. Resolve expiry before conflict
+-- cancellation at every synchronization point so both paths agree on gravity.
+local function reconcileStorm(cw, now)
+	local endedLabel: string? = nil
+	if ActiveEvent.stormId and now >= ActiveEvent.stormEndsAt then
+		clearStorm()
+	elseif ActiveEvent.stormId and hasStormGravityMod(ActiveEvent.stormGrav) and hasWorldGravityMod(cw) then
+		endedLabel = ActiveEvent.stormLabel
+		clearStorm()
+	end
+	local stormGravityActive = ActiveEvent.stormId and hasStormGravityMod(ActiveEvent.stormGrav)
+	workspace.Gravity = stormGravityActive and ActiveEvent.stormGrav or ((cw and cw.modifier and cw.modifier.grav) or 196.2)
+	if endedLabel then
+		RareAlertRE:FireAllClients(string.format("World gravity shift ended %s storm.", endedLabel), Color3.fromRGB(132, 242, 184))
+	end
+end
+
+local function getActiveGravityInfo(cw)
+	if ActiveEvent.stormId and hasStormGravityMod(ActiveEvent.stormGrav) then
+		return "storm", "Storm: " .. ActiveEvent.stormLabel, ActiveEvent.stormGrav
+	elseif hasWorldGravityMod(cw) then
+		return "world", "World: " .. (cw.modifier.label or cw.modifier.id), cw.modifier.grav
+	end
+	return "", "", (cw and cw.modifier and cw.modifier.grav) or 196.2
+end
+
 local function getStormMults(tier)
+	-- Reward producers (including world-shift bounty) can run between the
+	-- director ticks. Settle an expired/conflicting storm before paying.
+	-- Avoid touching workspace or emitting alerts for valid live storms.
+	if ActiveEvent.stormId then
+		local now = os.clock()
+		local cw = _G.CurrentWorld
+		if now >= ActiveEvent.stormEndsAt
+			or (hasStormGravityMod(ActiveEvent.stormGrav) and hasWorldGravityMod(cw)) then
+			reconcileStorm(cw, now)
+		end
+	end
 	local sCash = (tier >= (ActiveEvent.stormCashMin or 1) and tier <= (ActiveEvent.stormCashMax or 5)) and (ActiveEvent.stormCashMult or 1.0) or 1.0
 	local sGem = (tier >= (ActiveEvent.stormGemMin or 1) and tier <= (ActiveEvent.stormGemMax or 5)) and (ActiveEvent.stormGemMult or 1.0) or 1.0
 	return sCash, sGem
@@ -115,11 +170,22 @@ local function shatterSurge()
 	end
 end
 
+local function surgeContributorKey(st)
+	return (st.player and st.player.UserId) or st.ownerName or "Player"
+end
+
+-- Share the same contribution gate as damageSurge. A participant gets
+-- exactly one surge_hit notification per live surge, regardless of damage.
+_G.CanCreditCurrentSurgeQuest = function(st)
+	return st ~= nil and ActiveEvent.surgeActive and surgePart ~= nil
+		and surgeDamage[surgeContributorKey(st)] == nil
+end
+
 local function damageSurge(st, dmg)
 	if not ActiveEvent.surgeActive or not surgePart then return end
 	ActiveEvent.surgeHP = math.max(0, ActiveEvent.surgeHP - dmg)
 	if st then
-		local key = (st.player and st.player.UserId) or st.ownerName or "Player"
+		local key = surgeContributorKey(st)
 		if not surgeDamage[key] then
 			surgeDamage[key] = { st = st, dmg = 0 }
 			if _G.NotifyQuestEvent then _G.NotifyQuestEvent(st, "surge_hit", 1) end
@@ -213,6 +279,7 @@ local function rebindBeacons()
 	ActiveEvent.beacons = {}
 
 	local cw = _G.CurrentWorld
+	reconcileStorm(cw, os.clock())
 	if not cw or not cw.beacons then return end
 	for _, bd in ipairs(cw.beacons) do
 		local pos = Vector3.new(bd.x, bd.y, bd.z)
@@ -249,12 +316,22 @@ local STORMS = {
 }
 
 local function triggerRandomStorm()
-	local s = STORMS[math.random(1, #STORMS)]
+	local cw = _G.CurrentWorld
+	local gravModActive = hasWorldGravityMod(cw)
+	local candidates = {}
+	for _, storm in ipairs(STORMS) do
+		if not (gravModActive and hasStormGravityMod(storm.grav)) then
+			table.insert(candidates, storm)
+		end
+	end
+	if #candidates == 0 then return end
+	local s = candidates[math.random(1, #candidates)]
 	ActiveEvent.stormId = s.id; ActiveEvent.stormLabel = s.label
 	ActiveEvent.stormCashMult = s.cash; ActiveEvent.stormCashMin = s.cMin; ActiveEvent.stormCashMax = s.cMax
 	ActiveEvent.stormGemMult = s.gem; ActiveEvent.stormGemMin = s.gMin; ActiveEvent.stormGemMax = s.gMax
-	ActiveEvent.stormSpeedMult = s.spd; ActiveEvent.stormEndsAt = os.clock() + GameConfig.EVENTS.STORM_DURATION
-	workspace.Gravity = s.grav
+	local now = os.clock()
+	ActiveEvent.stormSpeedMult = s.spd; ActiveEvent.stormGrav = s.grav; ActiveEvent.stormEndsAt = now + GameConfig.EVENTS.STORM_DURATION
+	reconcileStorm(cw, now)
 	RareAlertRE:FireAllClients("EVENT: " .. s.label .. " (" .. GameConfig.EVENTS.STORM_DURATION .. "s)!", s.col)
 end
 _G.TriggerRandomStorm = triggerRandomStorm
@@ -268,13 +345,7 @@ task.spawn(function()
 		task.wait(1.0)
 		local now = os.clock()
 		local cw = _G.CurrentWorld
-		if ActiveEvent.stormId and now >= ActiveEvent.stormEndsAt then
-			ActiveEvent.stormId = nil; ActiveEvent.stormLabel = "Clear Skies"
-			ActiveEvent.stormCashMult = 1.0; ActiveEvent.stormCashMin = 1; ActiveEvent.stormCashMax = 5
-			ActiveEvent.stormGemMult = 1.0; ActiveEvent.stormGemMin = 1; ActiveEvent.stormGemMax = 5
-			ActiveEvent.stormSpeedMult = 1.0
-			workspace.Gravity = (cw and cw.modifier and cw.modifier.grav) or 196.2
-		end
+		reconcileStorm(cw, now)
 		if ActiveEvent.surgeActive and now >= (ActiveEvent.surgeExpiresAt or math.huge) then
 			ActiveEvent.surgeActive = false
 			if surgePart then surgePart:Destroy(); surgePart = nil end
@@ -364,8 +435,19 @@ task.spawn(function()
 
 		local rem = ActiveEvent.stormId and math.max(0, math.floor(ActiveEvent.stormEndsAt - now)) or 0
 		local swapRem = cw and math.max(0, math.floor(cw.nextSwapAt - now)) or 0
+		local gravSource, gravLabel, gravVal = getActiveGravityInfo(cw)
+		local stormLabelBase = ActiveEvent.stormId and (ActiveEvent.stormLabel .. " · " .. rem .. "s") or "Clear Skies"
+		-- The current HUD consumes stormLabel, not gravityLabel. Keep a
+		-- single explicit gravity source visible even during a normal storm.
+		local displayLabel = stormLabelBase
+		if gravSource == "world" then
+			displayLabel = if ActiveEvent.stormId then gravLabel .. " · " .. stormLabelBase else gravLabel
+		elseif gravSource == "storm" then
+			displayLabel = gravLabel .. " · " .. rem .. "s"
+		end
 		EventSyncRE:FireAllClients({
-			stormLabel = ActiveEvent.stormId and (ActiveEvent.stormLabel .. " · " .. rem .. "s") or "Clear Skies",
+			stormLabel = displayLabel,
+			stormLabelBase = stormLabelBase,
 			surgeText = ActiveEvent.surgeActive and string.format("Core Surge T%d · %d HP", ActiveEvent.surgeTier, math.ceil(ActiveEvent.surgeHP)) or "",
 			surgePos = ActiveEvent.surgeActive and ActiveEvent.surgePos or nil,
 			beaconT3 = ActiveEvent.beacons.beacon_t3 and ActiveEvent.beacons.beacon_t3.ownerName or nil,
@@ -373,6 +455,9 @@ task.spawn(function()
 			worldName = cw and cw.name or "Uncharted Skies",
 			worldMod = cw and cw.modifier and cw.modifier.label or "",
 			swapRem = swapRem,
+			gravitySource = gravSource,
+			gravityLabel = gravLabel,
+			gravityValue = gravVal,
 		})
 	end
 end)
