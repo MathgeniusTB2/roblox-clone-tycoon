@@ -92,7 +92,7 @@ local function addCurrencyClamped(current: number, delta: number): number
 end
 
 local function addBalance(st, currency, delta)
-	if type(delta) ~= "number" or delta ~= delta or delta <= -math.huge or delta >= math.huge then
+	if type(delta) ~= "number" or delta ~= delta then
 		return
 	end
 	if st.isVirtual then
@@ -387,11 +387,17 @@ local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: b
 		if v >= MAX_SAFE_CURRENCY then return MAX_SAFE_CURRENCY end
 		return v
 	end
-	local addExact = (exactGems or 0) * mult + (flatBonus or 0)
+	local scaledGems = if type(exactGems) == "number" and exactGems == exactGems and exactGems > 0 then exactGems * mult else 0
+	local safeFlat = if type(flatBonus) == "number" and flatBonus == flatBonus and flatBonus > 0 then flatBonus else 0
+	local addExact = scaledGems + safeFlat
 	if addExact ~= addExact or addExact <= 0 then return 0 end
+	if not st.isVirtual then
+		local ls = st.player and st.player:FindFirstChild("leaderstats")
+		if not ls then return 0 end
+	end
 	local key = useCloneFrac and "cloneGemFrac" or "gemFrac"
-	local curFrac = st[key] or 0
-	if curFrac ~= curFrac or curFrac < 0 or curFrac >= math.huge then curFrac = 0 end
+	local rawFrac: unknown = st[key]
+	local curFrac = if type(rawFrac) == "number" and rawFrac == rawFrac and rawFrac >= 0 and rawFrac < math.huge then rawFrac else 0
 	if addExact >= MAX_SAFE_CURRENCY or curFrac >= MAX_SAFE_CURRENCY then
 		local before = sanitizeCurrencyBalance(getBalance(st, "Gems"))
 		st[key] = 0
@@ -693,7 +699,7 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 		st.unbankedHeat = math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, (st.unbankedHeat or 0) + heatAdd)
 		st.unbankedRawCash = (st.unbankedRawCash or 0) + baseCash * 0.25
 
-		local aura = st.solarAura or 1.0
+		local aura = getSolarAuraMult(st)
 		local flowBonus = (st.flowStacks or 0) * (GameConfig.EVENTS.FLOW_BONUS_PER_STACK or 0.10)
 		local rawCash = baseCash * (1.0 + (st.combo or 0) + (st.comboBonus or 0) + flowBonus) * aura * modCash * stormCash
 		cashGain = safeCurrencyInt(rawCash * shardMult, 1)
@@ -704,7 +710,7 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 	else
 		local spec = getSpec(st)
 		local activityMult = cloneEconomyMultiplier(st, now)
-		cashGain = safeCurrencyInt(baseCash * GameConfig.ECONOMY.CLONE_CLEAR_MULT * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult * activityMult, activityMult == 1.0 and 1 or 0)
+		cashGain = safeCurrencyInt(baseCash * GameConfig.ECONOMY.CLONE_CLEAR_MULT * spec.payout * getSolarAuraMult(st) * modCash * stormCash * shardMult * activityMult, activityMult == 1.0 and 1 or 0)
 		gemGain = addGemReward(st, baseGems * GameConfig.ECONOMY.CLONE_GEM_MULT * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
 		multTag = sourceLabel or "Clone"
 	end
@@ -944,7 +950,7 @@ local function applyPadEffect(st, def)
 		elseif def.gear == "speed" then st.walkSpeedMult = (st.walkSpeedMult or 1.0) * 1.30
 		elseif def.gear == "cooldown" then st.dashCdMult = (st.dashCdMult or 1.0) * 0.65
 		elseif def.gear == "magnet" then st.playerMagnetMult = (st.playerMagnetMult or 1.0) * 1.55
-		-- SELF_COMBO_MULT_BONUS is capped at MAX_SELF_COMBO_MULT_BONUS (100.0) per purchase to prevent overflow from extreme tuning values.
+		-- SELF_COMBO_MULT_BONUS values above MAX_SELF_COMBO_MULT_BONUS (100.0) are rejected with a one-time warning and fall back to 0.30 to prevent overflow from extreme tuning values.
 		elseif def.gear == "combo" then st.comboBonus = (st.comboBonus or 0) + economyNonnegNumber("SELF_COMBO_MULT_BONUS", 0.30, MAX_SELF_COMBO_MULT_BONUS); st.comboWindowBonus = (st.comboWindowBonus or 0) + 6.0
 		elseif def.gear == "impulse" then st.impulseMult = (st.impulseMult or 1.0) * 1.20 end
 	elseif def.kind == "utility" then
@@ -1152,7 +1158,7 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 		local surveyMult = (firstClear and st.surveyLens) and 1.5 or 1.0
 		local exploreMult = firstClear and (st.relicExploreMult or 1.0) or 1.0
 		local flowBonus = (st.flowStacks or 0) * (GameConfig.EVENTS.FLOW_BONUS_PER_STACK or 0.10)
-		local mult = (1.0 + effCombo + (st.comboBonus or 0) + flowBonus) * (st.solarAura or 1.0) * modCash * stormCash * shardMult * firstMult * surveyMult * exploreMult
+		local mult = (1.0 + effCombo + (st.comboBonus or 0) + flowBonus) * getSolarAuraMult(st) * modCash * stormCash * shardMult * firstMult * surveyMult * exploreMult
 		cashGain = safeCurrencyInt(baseCash * mult, 1)
 		local exactGems = baseGems * (firstClear and 1.5 or 1.0) * modGem * stormGem
 		local flatBonus = (firstClear and hasGolden) and 1.0 or 0
@@ -1186,7 +1192,7 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 		st.discoveredBlocks[roomId] = true
 		local spec = getSpec(st)
 		local activityMult = cloneEconomyMultiplier(st, now)
-		cashGain = safeCurrencyInt(baseCash * (GameConfig.ECONOMY.CLONE_CLEAR_MULT or 0.25) * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult * activityMult, activityMult == 1.0 and 1 or 0)
+		cashGain = safeCurrencyInt(baseCash * (GameConfig.ECONOMY.CLONE_CLEAR_MULT or 0.25) * spec.payout * getSolarAuraMult(st) * modCash * stormCash * shardMult * activityMult, activityMult == 1.0 and 1 or 0)
 		gemGain = addGemReward(st, baseGems * (GameConfig.ECONOMY.CLONE_GEM_MULT or 0.20) * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
 		if st.echoLink and not st.onHub and (now - (st.lastManualClear or -999)) <= 45.0 and (st.echoHeatProcs or 0) < 4 then
 			st.unbankedHeat = math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, (st.unbankedHeat or 0) + 0.05)
@@ -1494,7 +1500,7 @@ local function pushStateSync(st)
 		activeCombo = activeCombo,
 		comboStep = GameConfig.ECONOMY.COMBO_STEP,
 		comboCap = GameConfig.ECONOMY.COMBO_CAP,
-		comboMult = (1.0 + activeCombo + (st.comboBonus or 0) + flowBonus) * (st.solarAura or 1.0) * shardMult * modCash,
+		comboMult = (1.0 + activeCombo + (st.comboBonus or 0) + flowBonus) * getSolarAuraMult(st) * shardMult * modCash,
 		modCash = modCash,
 		modGem = modGem,
 		stormCashMult = (ev and ev.stormCashMult) or 1.0,
@@ -1622,7 +1628,7 @@ local function tickPassiveEconomy(st, now, modCash)
 	if st.incomeRate > 0 and (not tubeNewPolicy or economyActivityWithin(st, now, tubeWindow)) then
 		-- New pad rates are labelled as active rates; no extra legacy 2x multiplier.
 		local kinetic = (not tubeNewPolicy and now < (st.kineticUntil or 0)) and 2.0 or 1.0
-		local mult = kinetic * (st.solarAura or 1.0) * shardMult * modCash
+		local mult = kinetic * getSolarAuraMult(st) * shardMult * modCash
 		addBalance(st, "Cash", safeCurrencyInt(st.incomeRate * mult, 0))
 	end
 	if st.compoundVault and now >= (st.nextInterestAt or math.huge) then
