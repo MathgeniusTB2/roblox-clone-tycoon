@@ -50,6 +50,10 @@ local function isFiniteExactNonnegInt(v: any): boolean
 	return isFiniteNonnegNumber(v) and v <= MAX_EXACT_INT and v == math.floor(v)
 end
 
+local function isFiniteAccountNumber(v: any): boolean
+	return isFiniteNonnegNumber(v) and v <= MAX_EXACT_INT
+end
+
 local function sanitizeNonnegNumber(v: any, defaultVal: number): number
 	if isFiniteNonnegNumber(v) then
 		return v
@@ -57,8 +61,15 @@ local function sanitizeNonnegNumber(v: any, defaultVal: number): number
 	return defaultVal
 end
 
+local function sanitizeAccountNumber(v: any, defaultVal: number): number
+	if isFiniteAccountNumber(v) then
+		return v
+	end
+	return defaultVal
+end
+
 local function sanitizeNonnegInt(v: any, defaultVal: number): number
-	if isFiniteNonnegNumber(v) and v <= MAX_EXACT_INT then
+	if isFiniteAccountNumber(v) then
 		return math.floor(v)
 	end
 	return defaultVal
@@ -82,16 +93,16 @@ local function validateUnbankedPair(rawVal: any, heatVal: any): (boolean, number
 		return true, 0, 0, nil
 	end
 	if rawVal == nil then
-		if isFiniteNonnegNumber(heatVal) then
+		if isFiniteAccountNumber(heatVal) then
 			-- Proven legacy pre-unbankedRawCash record: normalize pair atomically to 0, 0
 			return true, 0, 0, nil
 		end
 		return false, 0, 0, "malformed unbankedHeat"
 	end
-	if not isFiniteNonnegNumber(rawVal) then
+	if not isFiniteAccountNumber(rawVal) then
 		return false, 0, 0, "malformed unbankedRawCash"
 	end
-	if heatVal ~= nil and not isFiniteNonnegNumber(heatVal) then
+	if heatVal ~= nil and not isFiniteAccountNumber(heatVal) then
 		return false, 0, 0, "malformed unbankedHeat"
 	end
 	local safeHeat: number = if heatVal == nil then 0 else heatVal
@@ -174,7 +185,7 @@ local function safeGetLeaderstatNumber(ls: any, childName: string): number?
 	if not okVal then
 		return nil
 	end
-	return if isFiniteNonnegNumber(val) then val else nil
+	return if isFiniteAccountNumber(val) then val else nil
 end
 
 local function safeSetLeaderstatNumber(ls: any, childName: string, value: number): boolean
@@ -255,6 +266,7 @@ local function savePlayer(plr: any, isFinal: boolean?)
 	local saveOk = false
 	local saveErr: any = nil
 	local abortedStale = false
+	local abortedCorruptOld = false
 	local pcallOk, pcallErr = pcall(function()
 		local owned = sanitizeStringSetToArray(st.ownedPads)
 		local relicsList = sanitizeStringSetToArray(st.relics)
@@ -286,9 +298,9 @@ local function savePlayer(plr: any, isFinal: boolean?)
 			safeUnbankedRawCash = 0
 			safeUnbankedHeat = 0
 		end
-		local safeAstralShards = sanitizeNonnegNumber(st.astralShards, 0)
-		local safeTotalShardsEarned = math.max(sanitizeNonnegNumber(st.totalShardsEarned, 0), safeAstralShards)
-		local safeLifetimeCash = math.max(sanitizeNonnegNumber(st.lifetimeCash, 0), cashVal or 0)
+		local safeAstralShards = sanitizeAccountNumber(st.astralShards, 0)
+		local safeTotalShardsEarned = math.max(sanitizeAccountNumber(st.totalShardsEarned, 0), safeAstralShards)
+		local safeLifetimeCash = math.max(sanitizeAccountNumber(st.lifetimeCash, 0), cashVal or 0)
 		local spec = if isNonEmptyString(st.chamberSpec) then st.chamberSpec else "balanced"
 		local worldSeed = if isValidWorldSeed(st.savedWorldSeed) then st.savedWorldSeed else nil
 		local lastClearedRoomId = if isNonEmptyString(st.lastClearedRoomId) then st.lastClearedRoomId else nil
@@ -320,9 +332,11 @@ local function savePlayer(plr: any, isFinal: boolean?)
 			ts = nowEpoch,
 		}
 		abortedStale = false
+		abortedCorruptOld = false
 		local rOk, rErr = retryAsync(function()
 			return store:UpdateAsync("u_" .. tostring(userId), function(old: any)
 				abortedStale = false
+				abortedCorruptOld = false
 				local nextPayload: SavePayload = table.clone(payload)
 				if typeof(old) == "table" then
 					if isFiniteNonnegNumber(old.ts) and old.ts > nextPayload.ts then
@@ -330,21 +344,35 @@ local function savePlayer(plr: any, isFinal: boolean?)
 						return nil
 					end
 					if cashVal == nil then
-						nextPayload.cash = sanitizeNonnegNumber(old.cash, 0)
+						if old.cash ~= nil and not isFiniteAccountNumber(old.cash) then
+							abortedCorruptOld = true
+							return nil
+						end
+						nextPayload.cash = if old.cash ~= nil then old.cash else 0
 						nextPayload.lifetimeCash = math.max(nextPayload.lifetimeCash, nextPayload.cash)
 					end
 					if gemsVal == nil then
-						nextPayload.gems = sanitizeNonnegNumber(old.gems, 0)
+						if old.gems ~= nil and not isFiniteAccountNumber(old.gems) then
+							abortedCorruptOld = true
+							return nil
+						end
+						nextPayload.gems = if old.gems ~= nil then old.gems else 0
 					end
 					if crystalsVal == nil then
-						nextPayload.crystals = sanitizeNonnegNumber(old.crystals, 0)
+						if old.crystals ~= nil and not isFiniteAccountNumber(old.crystals) then
+							abortedCorruptOld = true
+							return nil
+						end
+						nextPayload.crystals = if old.crystals ~= nil then old.crystals else 0
 					end
 					if not pairOk then
 						local oldPairOk, oldRaw, oldHeat = validateUnbankedPair(old.unbankedRawCash, old.unbankedHeat)
-						if oldPairOk then
-							nextPayload.unbankedRawCash = oldRaw
-							nextPayload.unbankedHeat = oldHeat
+						if not oldPairOk then
+							abortedCorruptOld = true
+							return nil
 						end
+						nextPayload.unbankedRawCash = oldRaw
+						nextPayload.unbankedHeat = oldHeat
 					end
 				end
 				return nextPayload
@@ -354,6 +382,8 @@ local function savePlayer(plr: any, isFinal: boolean?)
 		saveErr = rErr
 		if saveOk and abortedStale then
 			warn("[SaveManager] Stale save aborted for " .. plrName)
+		elseif saveOk and abortedCorruptOld then
+			warn("[SaveManager] Save aborted to preserve unreadable prior record for " .. plrName)
 		end
 	end)
 	savingLocks[userId] = nil
@@ -435,7 +465,7 @@ local function loadPlayer(plr: any, st: any)
 			}
 			for _, field in ipairs(accountFields) do
 				local raw = data[field]
-				if raw ~= nil and (not isFiniteNonnegNumber(raw) or raw > MAX_EXACT_INT) then
+				if raw ~= nil and not isFiniteAccountNumber(raw) then
 					warn("[SaveManager] Corrupted account field '" .. field .. "' for " .. plrName .. "; failing closed")
 					st.dataLoaded = false
 					return
@@ -531,7 +561,7 @@ local function loadPlayer(plr: any, st: any)
 			validatedBestStreak = if data.bestStreak ~= nil then data.bestStreak else 0
 			validatedAscensionCount = if data.ascensionCount ~= nil then data.ascensionCount else 0
 		end
-		-- Pre-check leaderstats and GameConfig before mutating state so missing dependencies fail closed cleanly
+		-- Pre-check leaderstats children and GameConfig before mutating state so missing dependencies fail closed cleanly
 		local ls: any = nil
 		local gameConfigRef: any = nil
 		local hasOwnedPads = typeof(data) == "table" and typeof(data.owned) == "table" and #data.owned > 0
@@ -541,6 +571,16 @@ local function loadPlayer(plr: any, st: any)
 			end)
 			if not okLs or not foundLs then
 				warn("[SaveManager] Missing leaderstats during load for " .. plrName .. "; failing closed")
+				st.dataLoaded = false
+				return
+			end
+			local okChildren, hasAll = pcall(function()
+				return foundLs:FindFirstChild("Cash") ~= nil
+					and foundLs:FindFirstChild("Gems") ~= nil
+					and foundLs:FindFirstChild("Crystals") ~= nil
+			end)
+			if not okChildren or not hasAll then
+				warn("[SaveManager] Missing leaderstats currency children during load for " .. plrName .. "; failing closed")
 				st.dataLoaded = false
 				return
 			end
