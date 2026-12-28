@@ -134,6 +134,42 @@ local function isValidState(state: unknown): boolean
 	if type(s.usedSessionIds) ~= "table" then
 		return false
 	end
+	local session = s.activeSession
+	if session ~= nil then
+		if type(session) ~= "table" then
+			return false
+		end
+		if not isNonEmptyString(session.sessionId) then
+			return false
+		end
+		if not isNonEmptyString(session.playerId) then
+			return false
+		end
+		if not isNonEmptyString(session.characterId) then
+			return false
+		end
+		if not isNonEmptyString(session.worldId) then
+			return false
+		end
+		if not isValidFloor(session.fromFloor) then
+			return false
+		end
+		if not isValidFloor(session.targetFloor) then
+			return false
+		end
+		if type(session.checkpointIds) ~= "table" then
+			return false
+		end
+		if not isValidTick(session.lastTick) then
+			return false
+		end
+		if not isFiniteInt(session.nextCheckpointIndex, 1) then
+			return false
+		end
+		if type(session.completed) ~= "boolean" then
+			return false
+		end
+	end
 	return true
 end
 
@@ -174,6 +210,20 @@ local function copyAndValidateCheckpoints(raw: unknown): ({ string }?, string?)
 	return copied, nil
 end
 
+local function matchesSessionIdentity(
+	session: ActiveSession,
+	playerId: unknown,
+	characterId: unknown,
+	worldId: unknown
+): boolean
+	return type(playerId) == "string"
+		and playerId == session.playerId
+		and type(characterId) == "string"
+		and characterId == session.characterId
+		and type(worldId) == "string"
+		and worldId == session.worldId
+end
+
 local function validateIdentityMatch(
 	session: ActiveSession,
 	sessionId: unknown,
@@ -184,13 +234,7 @@ local function validateIdentityMatch(
 	if type(sessionId) ~= "string" or sessionId ~= session.sessionId then
 		return false, "session_mismatch"
 	end
-	if type(playerId) ~= "string" or playerId ~= session.playerId then
-		return false, "identity_mismatch"
-	end
-	if type(characterId) ~= "string" or characterId ~= session.characterId then
-		return false, "identity_mismatch"
-	end
-	if type(worldId) ~= "string" or worldId ~= session.worldId then
+	if not matchesSessionIdentity(session, playerId, characterId, worldId) then
 		return false, "identity_mismatch"
 	end
 	return true, nil
@@ -223,6 +267,13 @@ function FloorTrialProgress.getUnlockedFloor(state: State): number
 		return MIN_FLOOR
 	end
 	return state.unlockedFloor
+end
+
+function FloorTrialProgress.getLastCancelReason(state: State): string?
+	if not isValidState(state) then
+		return nil
+	end
+	return state.lastCancelReason
 end
 
 function FloorTrialProgress.canAccessFloor(state: State, floor: unknown): boolean
@@ -302,6 +353,8 @@ function FloorTrialProgress.beginSession(state: State, req: BeginRequest): (bool
 		return false, cpErr
 	end
 
+	state.usedSessionIds[sessionId] = true
+	state.lastCancelReason = nil
 	state.activeSession = {
 		sessionId = sessionId,
 		playerId = playerId,
@@ -437,6 +490,9 @@ function FloorTrialProgress.cancelSession(state: State, reason: string?): (boole
 	return true, nil
 end
 
+-- Reconciles caller identity against the active session.
+-- Returns (true, "cancelled_identity_mismatch") when cancelled due to mismatch,
+-- (false, nil) when identity matches, or (false, reason) on invalid state or no active session.
 function FloorTrialProgress.reconcileIdentity(
 	state: State,
 	playerId: unknown,
@@ -450,14 +506,7 @@ function FloorTrialProgress.reconcileIdentity(
 	if session == nil then
 		return false, "no_active_session"
 	end
-	if
-		type(playerId) ~= "string"
-		or playerId ~= session.playerId
-		or type(characterId) ~= "string"
-		or characterId ~= session.characterId
-		or type(worldId) ~= "string"
-		or worldId ~= session.worldId
-	then
+	if not matchesSessionIdentity(session, playerId, characterId, worldId) then
 		FloorTrialProgress.cancelSession(state, "identity_mismatch")
 		return true, "cancelled_identity_mismatch"
 	end
