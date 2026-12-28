@@ -478,6 +478,10 @@ local function savePlayer(plr: any, isFinal: boolean?)
 			for i = 1, 5 do
 				mastery[i] = (st.masteredTiers[i] == true)
 			end
+		elseif snap.hadBuiltProps and snap.builtPropsFolder then
+			pcall(function()
+				snap.builtPropsFolder.Parent = baseFolder
+			end)
 		end
 		local cds = sanitizeCooldowns(st.roomClearCd, nowEpoch)
 		local okLs, ls = pcall(function()
@@ -1181,14 +1185,16 @@ local function loadPlayer(plr: any, st: any)
 		-- Deep-snapshot state and visual instances and arm rollback BEFORE mutating leaderstats or st
 		local stateSnapshot = captureTableSnapshot(st, {})
 		local visualSnapshot = captureVisualSnapshot(st.baseFolder)
-		local function rollbackLoadState()
+		local function rollbackLoadState(skipVisualRestore: boolean?)
 			if ls then
 				if prevCash ~= nil then safeSetLeaderstatNumber(ls, "Cash", prevCash) end
 				if prevGems ~= nil then safeSetLeaderstatNumber(ls, "Gems", prevGems) end
 				if prevCrystals ~= nil then safeSetLeaderstatNumber(ls, "Crystals", prevCrystals) end
 			end
 			restoreTableSnapshot(stateSnapshot, {})
-			restoreVisualSnapshot(visualSnapshot)
+			if not skipVisualRestore then
+				restoreVisualSnapshot(visualSnapshot)
+			end
 		end
 		rollbackFn = rollbackLoadState
 		stateMutated = true
@@ -1263,6 +1269,14 @@ local function loadPlayer(plr: any, st: any)
 				local ownedSet = sanitizeStringArrayToSet(data.owned)
 				for _, d in ipairs(gameConfigRef.BASE_PADS) do
 					if typeof(d) == "table" and isNonEmptyString(d.id) and ownedSet[d.id] then
+						local curState: any = _G.TycoonState
+						if curState and curState[userId] ~= st then
+							rollbackLoadState(true)
+							rolledBack = true
+							warn("[SaveManager] Load discarded during pad restore (session state replaced or cleared) for " .. plrName)
+							st.dataLoaded = false
+							return
+						end
 						local okBuy, buyErr = pcall(_G.BuyPad, st, d.id, true)
 						local buySucceeded = okBuy and (buyErr ~= false or (typeof(st.ownedPads) == "table" and st.ownedPads[d.id] == true))
 						if not buySucceeded then
@@ -1272,12 +1286,20 @@ local function loadPlayer(plr: any, st: any)
 							st.dataLoaded = false
 							return
 						end
+						curState = _G.TycoonState
+						if curState and curState[userId] ~= st then
+							rollbackLoadState(true)
+							rolledBack = true
+							warn("[SaveManager] Load discarded during pad restore (session state replaced or cleared) for " .. plrName)
+							st.dataLoaded = false
+							return
+						end
 					end
 				end
 			end
 			local postBuyState: any = _G.TycoonState
 			if postBuyState and postBuyState[userId] ~= st then
-				rollbackLoadState()
+				rollbackLoadState(true)
 				rolledBack = true
 				warn("[SaveManager] Load discarded after pad restore (session state replaced or cleared) for " .. plrName)
 				st.dataLoaded = false
