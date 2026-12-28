@@ -482,10 +482,6 @@ local function savePlayer(plr: any, isFinal: boolean?)
 			for i = 1, 5 do
 				mastery[i] = (st.masteredTiers[i] == true)
 			end
-		elseif snap.hadBuiltProps and snap.builtPropsFolder then
-			pcall(function()
-				snap.builtPropsFolder.Parent = baseFolder
-			end)
 		end
 		local cds = sanitizeCooldowns(st.roomClearCd, nowEpoch)
 		local okLs, ls = pcall(function()
@@ -981,6 +977,10 @@ local function restoreVisualSnapshot(snap: VisualSnapshot?)
 					builtProps:Destroy()
 				end)
 			end
+		elseif snap.hadBuiltProps and snap.builtPropsFolder then
+			pcall(function()
+				snap.builtPropsFolder.Parent = baseFolder
+			end)
 		end
 		for _, entry in ipairs(snap.attrs) do
 			pcall(function()
@@ -1061,7 +1061,7 @@ local function loadPlayer(plr: any, st: any)
 	loadingLocks[userId] = true
 	local stateMutated = false
 	local rolledBack = false
-	local rollbackFn: (() -> ())? = nil
+	local rollbackFn: ((skipVisualRestore: boolean?) -> ())? = nil
 	local loadOk, loadErr = pcall(function()
 		local loadedInfo: any = nil
 		local ok, data = retryAsync(function()
@@ -1282,19 +1282,19 @@ local function loadPlayer(plr: any, st: any)
 							return
 						end
 						local okBuy, buyErr = pcall(_G.BuyPad, st, d.id, true)
+						local curStateAfter: any = _G.TycoonState
+						if curStateAfter and curStateAfter[userId] ~= st then
+							rollbackLoadState(true)
+							rolledBack = true
+							warn("[SaveManager] Load discarded during pad restore (session state replaced or cleared) for " .. plrName)
+							st.dataLoaded = false
+							return
+						end
 						local buySucceeded = okBuy and (buyErr ~= false or (typeof(st.ownedPads) == "table" and st.ownedPads[d.id] == true))
 						if not buySucceeded then
 							rollbackLoadState()
 							rolledBack = true
 							warn("[SaveManager] Failed restoring owned pad '" .. d.id .. "' for " .. plrName .. ": " .. tostring(buyErr) .. "; rolled back and failed closed")
-							st.dataLoaded = false
-							return
-						end
-						curState = _G.TycoonState
-						if curState and curState[userId] ~= st then
-							rollbackLoadState(true)
-							rolledBack = true
-							warn("[SaveManager] Load discarded during pad restore (session state replaced or cleared) for " .. plrName)
 							st.dataLoaded = false
 							return
 						end
@@ -1319,7 +1319,9 @@ local function loadPlayer(plr: any, st: any)
 	loadingLocks[userId] = nil
 	if not loadOk then
 		if stateMutated and not rolledBack and rollbackFn then
-			pcall(rollbackFn)
+			local curStateOuter: any = _G.TycoonState
+			local sessionReplaced = curStateOuter ~= nil and curStateOuter[userId] ~= st
+			pcall(rollbackFn, sessionReplaced)
 		end
 		st.dataLoaded = false
 		warn("[SaveManager] Load error for " .. plrName .. ": " .. tostring(loadErr))
