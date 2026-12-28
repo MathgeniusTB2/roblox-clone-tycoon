@@ -777,7 +777,31 @@ check(FloorTrialProgress.finishTrial(s, {
 	routeSupported = true,
 }) == true, "valid finish accepted")
 
--- 9b. state_tier_drift (mutating state.unlockedFloor mid-session before finishTrial)
+-- 9b. state_tier_drift (mutating state.unlockedFloor mid-session before recordCheckpoint and finishTrial)
+local driftCpState = FloorTrialProgress.newState(1)
+check(FloorTrialProgress.beginSession(driftCpState, {
+	sessionId = "drift_cp_1",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	fromFloor = 1,
+	targetFloor = 2,
+	startTick = 10,
+	checkpointIds = { "cp1" },
+}) == true, "drift_cp_1 begun")
+driftCpState.unlockedFloor = 3
+local driftCpOk, driftCpErr = FloorTrialProgress.recordCheckpoint(driftCpState, {
+	sessionId = "drift_cp_1",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	checkpointId = "cp1",
+	tick = 11,
+	grounded = true,
+	routeSupported = true,
+})
+expectFailReason(driftCpOk, driftCpErr, "state_tier_drift", "recordCheckpoint with mid-session unlockedFloor mutation")
+
 local driftState = FloorTrialProgress.newState(1)
 check(FloorTrialProgress.beginSession(driftState, {
 	sessionId = "drift_1",
@@ -896,6 +920,29 @@ testReconcile("playerId", "player_change")
 testReconcile("characterId", "character_change")
 testReconcile("worldId", "world_change")
 
+local function testReconcileInvalidType(label: string, pid: unknown, cid: unknown, wid: unknown)
+	local rs = FloorTrialProgress.newState(2)
+	check(FloorTrialProgress.beginSession(rs, {
+		sessionId = "rec_badtype_" .. label,
+		playerId = "p1",
+		characterId = "c1",
+		worldId = "w1",
+		fromFloor = 2,
+		targetFloor = 3,
+		startTick = 1,
+		checkpointIds = { "cp1" },
+	}) == true, "reconcile badtype begin " .. label)
+
+	local cancelled, cancelReason = FloorTrialProgress.reconcileIdentity(rs, pid, cid, wid)
+	check(cancelled == true and cancelReason == "cancelled_identity_mismatch", "reconcile badtype cancelled " .. label)
+	check(FloorTrialProgress.getActiveSessionSnapshot(rs) == nil, "activeSession nil after reconcile badtype " .. label)
+	check(FloorTrialProgress.getLastCancelReason(rs) == "identity_mismatch", "lastCancelReason set on reconcile badtype " .. label)
+end
+
+testReconcileInvalidType("nil_player", nil, "c1", "w1")
+testReconcileInvalidType("number_character", "p1", 123, "w1")
+testReconcileInvalidType("table_world", "p1", "c1", {})
+
 -- 11. Operations with no active session return (false, "no_active_session")
 local emptyState = FloorTrialProgress.newState(1)
 local emptyCancelOk, emptyCancelErr = FloorTrialProgress.cancelSession(emptyState, "none")
@@ -952,6 +999,24 @@ local badStates: { { label: string, value: unknown } } = {
 		},
 	},
 	{
+		label = "empty_lastCancelReason",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = {},
+			lastCancelReason = "",
+		},
+	},
+	{
+		label = "whitespace_lastCancelReason",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = {},
+			lastCancelReason = "   ",
+		},
+	},
+	{
 		label = "activeSession_targetFloor_skip",
 		value = {
 			unlockedFloor = 1,
@@ -967,7 +1032,7 @@ local badStates: { { label: string, value: unknown } } = {
 				nextCheckpointIndex = 1,
 				completed = false,
 			},
-			usedSessionIds = {},
+			usedSessionIds = { s_skip = true },
 		},
 	},
 	{
@@ -986,7 +1051,7 @@ local badStates: { { label: string, value: unknown } } = {
 				nextCheckpointIndex = 3,
 				completed = false,
 			},
-			usedSessionIds = {},
+			usedSessionIds = { s_oob = true },
 		},
 	},
 	{
@@ -1005,7 +1070,7 @@ local badStates: { { label: string, value: unknown } } = {
 				nextCheckpointIndex = 1,
 				completed = false,
 			},
-			usedSessionIds = {},
+			usedSessionIds = { s_empty_cp = true },
 		},
 	},
 	{
@@ -1024,7 +1089,7 @@ local badStates: { { label: string, value: unknown } } = {
 				nextCheckpointIndex = 1,
 				completed = false,
 			},
-			usedSessionIds = {},
+			usedSessionIds = { s_dup_cp = true },
 		},
 	},
 	{
@@ -1043,7 +1108,7 @@ local badStates: { { label: string, value: unknown } } = {
 				nextCheckpointIndex = 1,
 				completed = false,
 			},
-			usedSessionIds = {},
+			usedSessionIds = { s_badtype_cp = true },
 		},
 	},
 	{
@@ -1078,7 +1143,7 @@ local badStates: { { label: string, value: unknown } } = {
 				nextCheckpointIndex = 1,
 				completed = false,
 			},
-			usedSessionIds = {},
+			usedSessionIds = { s_ws_cp = true },
 		},
 	},
 	{
@@ -1097,7 +1162,7 @@ local badStates: { { label: string, value: unknown } } = {
 				nextCheckpointIndex = 1,
 				completed = false,
 			},
-			usedSessionIds = {},
+			usedSessionIds = { s_sparse_cp = true },
 		},
 	},
 	{
@@ -1116,7 +1181,7 @@ local badStates: { { label: string, value: unknown } } = {
 				nextCheckpointIndex = 1,
 				completed = false,
 			},
-			usedSessionIds = {},
+			usedSessionIds = { s_extrakey_cp = true },
 		},
 	},
 	{

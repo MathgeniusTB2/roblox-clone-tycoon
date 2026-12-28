@@ -167,7 +167,7 @@ local function isValidState(state: unknown): boolean
 			return false
 		end
 	end
-	if s.lastCancelReason ~= nil and type(s.lastCancelReason) ~= "string" then
+	if s.lastCancelReason ~= nil and not isNonEmptyString(s.lastCancelReason) then
 		return false
 	end
 	local session = s.activeSession
@@ -407,6 +407,10 @@ function FloorTrialProgress.recordCheckpoint(state: State, req: CheckpointReques
 	local idOk, idErr = validateIdentityMatch(session, req.sessionId, req.playerId, req.characterId, req.worldId)
 	if not idOk then
 		return false, idErr
+	end
+
+	if state.unlockedFloor ~= session.fromFloor then
+		return false, "state_tier_drift"
 	end
 
 	local tick = req.tick
