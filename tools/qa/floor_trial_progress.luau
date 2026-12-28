@@ -63,6 +63,21 @@ check(FloorTrialProgress.isValidTick("5") == false, "isValidTick('5')")
 check(FloorTrialProgress.isValidTick(9007199254740991) == true, "isValidTick(MAX_SAFE_INT)")
 check(FloorTrialProgress.isValidTick(9007199254740992) == false, "isValidTick(MAX_SAFE_INT + 1)")
 
+for f = 1, 5 do
+	check(FloorTrialProgress.isValidFloor(f) == true, "isValidFloor(" .. f .. ")")
+end
+check(FloorTrialProgress.isValidFloor(0) == false, "isValidFloor(0)")
+check(FloorTrialProgress.isValidFloor(6) == false, "isValidFloor(6)")
+check(FloorTrialProgress.isValidFloor(-1) == false, "isValidFloor(-1)")
+check(FloorTrialProgress.isValidFloor(1.5) == false, "isValidFloor(1.5)")
+check(FloorTrialProgress.isValidFloor(0 / 0) == false, "isValidFloor(NaN)")
+check(FloorTrialProgress.isValidFloor(math.huge) == false, "isValidFloor(+Inf)")
+check(FloorTrialProgress.isValidFloor(-math.huge) == false, "isValidFloor(-Inf)")
+check(FloorTrialProgress.isValidFloor("1") == false, "isValidFloor('1')")
+check(FloorTrialProgress.isValidFloor(nil) == false, "isValidFloor(nil)")
+check(FloorTrialProgress.isValidFloor(true) == false, "isValidFloor(true)")
+check(FloorTrialProgress.isValidFloor({}) == false, "isValidFloor({})")
+
 -- 2. Initial state defaults, valid explicit floors, and invalid initial floors
 local defaultState, defaultErr = FloorTrialProgress.newState(nil)
 check(defaultState ~= nil and defaultErr == nil, "newState(nil) succeeds")
@@ -342,6 +357,77 @@ expectFailReason(
 	tamperReplayErr,
 	"session_id_replayed",
 	"replaying sessionId after direct activeSession = nil tamper"
+)
+
+-- 7c. Full trial completion after a prior cancelSession using a fresh sessionId
+local retryState = FloorTrialProgress.newState(1)
+check(FloorTrialProgress.beginSession(retryState, {
+	sessionId = "cancelled_first",
+	playerId = "p",
+	characterId = "c",
+	worldId = "w",
+	fromFloor = 1,
+	targetFloor = 2,
+	startTick = 10,
+	checkpointIds = { "cp1", "cp2" },
+}) == true, "cancelled_first begin")
+check(FloorTrialProgress.cancelSession(retryState, "retry_needed") == true, "cancelled_first cancel")
+check(FloorTrialProgress.beginSession(retryState, {
+	sessionId = "fresh_after_cancel",
+	playerId = "p",
+	characterId = "c",
+	worldId = "w",
+	fromFloor = 1,
+	targetFloor = 2,
+	startTick = 20,
+	checkpointIds = { "cp1", "cp2" },
+}) == true, "fresh_after_cancel begin")
+check(FloorTrialProgress.recordCheckpoint(retryState, {
+	sessionId = "fresh_after_cancel",
+	playerId = "p",
+	characterId = "c",
+	worldId = "w",
+	checkpointId = "cp1",
+	tick = 21,
+	grounded = true,
+	routeSupported = true,
+}) == true, "fresh_after_cancel cp1")
+check(FloorTrialProgress.recordCheckpoint(retryState, {
+	sessionId = "fresh_after_cancel",
+	playerId = "p",
+	characterId = "c",
+	worldId = "w",
+	checkpointId = "cp2",
+	tick = 22,
+	grounded = true,
+	routeSupported = true,
+}) == true, "fresh_after_cancel cp2")
+check(FloorTrialProgress.finishTrial(retryState, {
+	sessionId = "fresh_after_cancel",
+	playerId = "p",
+	characterId = "c",
+	worldId = "w",
+	landedFloor = 2,
+	tick = 23,
+	grounded = true,
+	routeSupported = true,
+}) == true, "fresh_after_cancel finish")
+check(FloorTrialProgress.getUnlockedFloor(retryState) == 2, "unlockedFloor advanced after retry completion")
+local oldCancelledReplayOk, oldCancelledReplayErr = FloorTrialProgress.beginSession(retryState, {
+	sessionId = "cancelled_first",
+	playerId = "p",
+	characterId = "c",
+	worldId = "w",
+	fromFloor = 2,
+	targetFloor = 3,
+	startTick = 24,
+	checkpointIds = { "cp1" },
+})
+expectFailReason(
+	oldCancelledReplayOk,
+	oldCancelledReplayErr,
+	"session_id_replayed",
+	"old cancelled sessionId remains rejected after fresh session completion"
 )
 
 -- 8. Invalid beginSession arguments (tier skip, wrong fromFloor, bad checkpoints, bad startTick)
@@ -666,6 +752,18 @@ local finIdOk, finIdErr = FloorTrialProgress.finishTrial(s, {
 	routeSupported = true,
 })
 expectFailReason(finIdOk, finIdErr, "identity_mismatch", "identity mismatch on finish rejected")
+
+local finSessOk, finSessErr = FloorTrialProgress.finishTrial(s, {
+	sessionId = "wrong_session",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	landedFloor = 2,
+	tick = 55,
+	grounded = true,
+	routeSupported = true,
+})
+expectFailReason(finSessOk, finSessErr, "session_mismatch", "session mismatch on finish rejected")
 
 -- Valid finish completes cleanly
 check(FloorTrialProgress.finishTrial(s, {
@@ -1019,6 +1117,44 @@ local badStates: { { label: string, value: unknown } } = {
 				completed = false,
 			},
 			usedSessionIds = {},
+		},
+	},
+	{
+		label = "activeSession_missing_usedSessionId",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_missing_used",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = {},
+		},
+	},
+	{
+		label = "activeSession_false_usedSessionId",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_false_used",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_false_used = false },
 		},
 	},
 }

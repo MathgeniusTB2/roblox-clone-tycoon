@@ -12,7 +12,7 @@ local MIN_FLOOR = 1
 local MAX_FLOOR = 5
 local MAX_SAFE_INT = 9007199254740991 -- 2^53 - 1 (IEEE 754 exact integer ceiling)
 
-type ActiveSession = {
+export type ActiveSession = {
 	sessionId: string,
 	playerId: string,
 	characterId: string,
@@ -66,18 +66,7 @@ export type FinishRequest = {
 	routeSupported: unknown,
 }
 
-export type SessionSnapshot = {
-	sessionId: string,
-	playerId: string,
-	characterId: string,
-	worldId: string,
-	fromFloor: number,
-	targetFloor: number,
-	checkpointIds: { string },
-	lastTick: number,
-	nextCheckpointIndex: number,
-	completed: boolean,
-}
+export type SessionSnapshot = ActiveSession
 
 local FloorTrialProgress = {}
 
@@ -128,35 +117,38 @@ local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
 	if type(raw) ~= "table" then
 		return false, 0, "invalid_checkpoints"
 	end
-	local count = #raw
-	if count < 1 then
-		return false, 0, "empty_checkpoints"
-	end
 
 	local keyCount = 0
+	local maxKey = 0
 	for k in pairs(raw) do
-		if not isFiniteInt(k, 1, count) then
+		if type(k) ~= "number" or not isFiniteInt(k, 1) then
 			return false, 0, "invalid_checkpoint_keys"
 		end
 		keyCount += 1
+		if k > maxKey then
+			maxKey = k
+		end
 	end
-	if keyCount ~= count then
+	if keyCount == 0 then
+		return false, 0, "empty_checkpoints"
+	end
+	if maxKey ~= keyCount then
 		return false, 0, "sparse_checkpoints"
 	end
 
-	for i = 1, count do
+	local seen: { [string]: boolean } = {}
+	for i = 1, maxKey do
 		local id = raw[i]
 		if type(id) ~= "string" or #id == 0 or string.match(id, "%S") == nil then
 			return false, 0, "invalid_checkpoint_id"
 		end
-		for j = 1, i - 1 do
-			if raw[j] == id then
-				return false, 0, "duplicate_checkpoint_id"
-			end
+		if seen[id] then
+			return false, 0, "duplicate_checkpoint_id"
 		end
+		seen[id] = true
 	end
 
-	return true, count, nil
+	return true, maxKey, nil
 end
 
 local function isValidState(state: unknown): boolean
@@ -184,6 +176,9 @@ local function isValidState(state: unknown): boolean
 			return false
 		end
 		if not isNonEmptyString(session.sessionId) then
+			return false
+		end
+		if s.usedSessionIds[session.sessionId] ~= true then
 			return false
 		end
 		if not isNonEmptyString(session.playerId) then
@@ -496,10 +491,7 @@ function FloorTrialProgress.finishTrial(state: State, req: FinishRequest): (bool
 	return true, nil
 end
 
-function FloorTrialProgress.cancelSession(state: State, reason: unknown): (boolean, string?)
-	if not isValidState(state) then
-		return false, "invalid_state"
-	end
+local function cancelSessionInternal(state: State, reason: unknown): (boolean, string?)
 	local session = state.activeSession
 	if session == nil then
 		return false, "no_active_session"
@@ -512,6 +504,13 @@ function FloorTrialProgress.cancelSession(state: State, reason: unknown): (boole
 		state.lastCancelReason = "explicit_cancel"
 	end
 	return true, nil
+end
+
+function FloorTrialProgress.cancelSession(state: State, reason: unknown): (boolean, string?)
+	if not isValidState(state) then
+		return false, "invalid_state"
+	end
+	return cancelSessionInternal(state, reason)
 end
 
 -- Reconciles caller identity against the active session.
@@ -534,7 +533,7 @@ function FloorTrialProgress.reconcileIdentity(
 		return false, "session_completed"
 	end
 	if not matchesSessionIdentity(session, playerId, characterId, worldId) then
-		FloorTrialProgress.cancelSession(state, "identity_mismatch")
+		cancelSessionInternal(state, "identity_mismatch")
 		return true, "cancelled_identity_mismatch"
 	end
 	return false, nil
