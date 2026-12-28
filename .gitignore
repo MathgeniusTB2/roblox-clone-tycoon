@@ -17,7 +17,13 @@ sourcemap.json
 # Compiled local tool binaries
 tools/maze_agent_eval
 tools/upgrade_gate_eval
+tools/*.o
+tools/*.out
 
-# OS / editor
+# OS / editor / temp files
 .DS_Store
 Thumbs.db
+.vscode/
+*.swp
+*.tmp
+*.log
