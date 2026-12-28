@@ -664,6 +664,330 @@ local function savePlayer(plr: any, isFinal: boolean?)
 end
 _G.SavePlayerData = savePlayer
 
+type TableSnapshot = {
+	ref: { [any]: any },
+	values: { [any]: any },
+	nested: { [any]: TableSnapshot },
+	originalKeys: { [any]: boolean },
+}
+
+type PropEntry = {
+	inst: any,
+	prop: string,
+	value: any,
+}
+
+type AttrEntry = {
+	inst: any,
+	attr: string,
+	value: any,
+}
+
+type VisualSnapshot = {
+	baseFolder: any,
+	builtPropsFolder: any,
+	hadBuiltProps: boolean,
+	existingBuiltProps: { [any]: boolean },
+	existingLaunchers: { [any]: boolean },
+	props: { PropEntry },
+	attrs: { AttrEntry },
+}
+
+local function captureTableSnapshot(tbl: { [any]: any }, seen: { [any]: TableSnapshot }): TableSnapshot
+	local existing = seen[tbl]
+	if existing then
+		return existing
+	end
+	local snap: TableSnapshot = {
+		ref = tbl,
+		values = {},
+		nested = {},
+		originalKeys = {},
+	}
+	seen[tbl] = snap
+	for k, v in pairs(tbl) do
+		snap.originalKeys[k] = true
+		if typeof(v) == "table" and getmetatable(v) == nil then
+			snap.nested[k] = captureTableSnapshot(v, seen)
+		else
+			snap.values[k] = v
+		end
+	end
+	return snap
+end
+
+local function restoreTableSnapshot(snap: TableSnapshot, restored: { [TableSnapshot]: boolean })
+	if restored[snap] then
+		return
+	end
+	restored[snap] = true
+	local tbl = snap.ref
+	local toRemove: { any } = {}
+	for k in pairs(tbl) do
+		if not snap.originalKeys[k] then
+			table.insert(toRemove, k)
+		end
+	end
+	for _, k in ipairs(toRemove) do
+		tbl[k] = nil
+	end
+	for k, v in pairs(snap.values) do
+		tbl[k] = v
+	end
+	for k, childSnap in pairs(snap.nested) do
+		tbl[k] = childSnap.ref
+		restoreTableSnapshot(childSnap, restored)
+	end
+end
+
+local function captureProp(props: { PropEntry }, inst: any, prop: string)
+	if not inst then
+		return
+	end
+	local ok, val = pcall(function()
+		return inst[prop]
+	end)
+	if ok then
+		table.insert(props, { inst = inst, prop = prop, value = val })
+	end
+end
+
+local function captureAttr(attrs: { AttrEntry }, inst: any, attr: string)
+	if not inst then
+		return
+	end
+	local ok, val = pcall(function()
+		return inst:GetAttribute(attr)
+	end)
+	if ok then
+		table.insert(attrs, { inst = inst, attr = attr, value = val })
+	end
+end
+
+local function captureVisualSnapshot(baseFolder: any): VisualSnapshot?
+	if not baseFolder then
+		return nil
+	end
+	local snap: VisualSnapshot = {
+		baseFolder = baseFolder,
+		builtPropsFolder = nil,
+		hadBuiltProps = false,
+		existingBuiltProps = {},
+		existingLaunchers = {},
+		props = {},
+		attrs = {},
+	}
+	pcall(function()
+		local okChildren, baseChildren = pcall(function()
+			return baseFolder:GetChildren()
+		end)
+		if okChildren and typeof(baseChildren) == "table" then
+			for _, child in ipairs(baseChildren) do
+				local okName, name = pcall(function()
+					return child.Name
+				end)
+				if okName and typeof(name) == "string" and string.match(name, "^Launcher_T") then
+					snap.existingLaunchers[child] = true
+				end
+			end
+		end
+		local okBuilt, builtProps = pcall(function()
+			return baseFolder:FindFirstChild("BuiltProps")
+		end)
+		if okBuilt and builtProps then
+			snap.hadBuiltProps = true
+			snap.builtPropsFolder = builtProps
+			local okBpChildren, bpChildren = pcall(function()
+				return builtProps:GetChildren()
+			end)
+			if okBpChildren and typeof(bpChildren) == "table" then
+				for _, child in ipairs(bpChildren) do
+					snap.existingBuiltProps[child] = true
+				end
+			end
+		end
+		local okPads, padsFolder = pcall(function()
+			return baseFolder:FindFirstChild("Pads")
+		end)
+		if okPads and padsFolder then
+			local okPadChildren, padChildren = pcall(function()
+				return padsFolder:GetChildren()
+			end)
+			if okPadChildren and typeof(padChildren) == "table" then
+				for _, pad in ipairs(padChildren) do
+					captureAttr(snap.attrs, pad, "Purchased")
+					captureAttr(snap.attrs, pad, "Visible")
+					captureProp(snap.props, pad, "Transparency")
+					local okBtn, btnTop = pcall(function()
+						return pad:FindFirstChild("BtnTop")
+					end)
+					if okBtn and btnTop then
+						captureProp(snap.props, btnTop, "Transparency")
+					end
+					local okTrim, padTrim = pcall(function()
+						return pad:FindFirstChild("PadTrim")
+					end)
+					if okTrim and padTrim then
+						captureProp(snap.props, padTrim, "Transparency")
+					end
+					local okLabel, labelGui = pcall(function()
+						return pad:FindFirstChild("LabelGui")
+					end)
+					if okLabel and labelGui then
+						captureProp(snap.props, labelGui, "Enabled")
+					end
+					local okBeacon, beacon = pcall(function()
+						return pad:FindFirstChild("StarterBeacon")
+					end)
+					if okBeacon and beacon then
+						local okBeaconChildren, beaconChildren = pcall(function()
+							return beacon:GetChildren()
+						end)
+						if okBeaconChildren and typeof(beaconChildren) == "table" then
+							for _, part in ipairs(beaconChildren) do
+								local okPart, isPart = pcall(function()
+									return part:IsA("BasePart")
+								end)
+								if okPart and isPart then
+									captureProp(snap.props, part, "Transparency")
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		local okCore, core = pcall(function()
+			return baseFolder:FindFirstChild("CloneChamberCore")
+		end)
+		if okCore and core then
+			captureProp(snap.props, core, "Color")
+			captureProp(snap.props, core, "Transparency")
+		end
+		local okVat, vat = pcall(function()
+			return baseFolder:FindFirstChild("CloneChamberVat")
+		end)
+		if okVat and vat then
+			local okVatGui, vatGui = pcall(function()
+				return vat:FindFirstChild("VatGui")
+			end)
+			if okVatGui and vatGui then
+				local okFrame, frame = pcall(function()
+					return vatGui:FindFirstChild("Frame")
+				end)
+				if okFrame and frame then
+					local okTitle, title = pcall(function()
+						return frame:FindFirstChild("Title")
+					end)
+					if okTitle and title then
+						captureProp(snap.props, title, "Text")
+						captureProp(snap.props, title, "TextColor3")
+					end
+					local okStroke, stroke = pcall(function()
+						return frame:FindFirstChild("UIStroke")
+					end)
+					if okStroke and stroke then
+						captureProp(snap.props, stroke, "Color")
+					end
+				end
+			end
+		end
+	end)
+	return snap
+end
+
+local function restoreVisualSnapshot(snap: VisualSnapshot?)
+	if not snap then
+		return
+	end
+	pcall(function()
+		local baseFolder = snap.baseFolder
+		local okChildren, baseChildren = pcall(function()
+			return baseFolder:GetChildren()
+		end)
+		if okChildren and typeof(baseChildren) == "table" then
+			for _, child in ipairs(baseChildren) do
+				local okName, name = pcall(function()
+					return child.Name
+				end)
+				if okName and typeof(name) == "string" and string.match(name, "^Launcher_T") and not snap.existingLaunchers[child] then
+					pcall(function()
+						child:Destroy()
+					end)
+				end
+			end
+		end
+		local okBuilt, builtProps = pcall(function()
+			return baseFolder:FindFirstChild("BuiltProps")
+		end)
+		if okBuilt and builtProps then
+			if snap.hadBuiltProps and builtProps == snap.builtPropsFolder then
+				local okBpChildren, bpChildren = pcall(function()
+					return builtProps:GetChildren()
+				end)
+				if okBpChildren and typeof(bpChildren) == "table" then
+					for _, child in ipairs(bpChildren) do
+						if not snap.existingBuiltProps[child] then
+							pcall(function()
+								child:Destroy()
+							end)
+						end
+					end
+				end
+			elseif not snap.hadBuiltProps then
+				pcall(function()
+					builtProps:Destroy()
+				end)
+			end
+		end
+		for _, entry in ipairs(snap.attrs) do
+			pcall(function()
+				entry.inst:SetAttribute(entry.attr, entry.value)
+			end)
+		end
+		for _, entry in ipairs(snap.props) do
+			pcall(function()
+				entry.inst[entry.prop] = entry.value
+			end)
+		end
+	end)
+end
+
+local function resetPadDerivedState(st: any)
+	if typeof(st.ownedPads) == "table" then
+		table.clear(st.ownedPads)
+	else
+		st.ownedPads = {}
+	end
+	if typeof(st.chamber) == "table" then
+		st.chamber.unlocked = false
+		st.chamber.archetype = "jumper"
+		st.chamber.maxClones = 0
+		st.chamber.interval = 6.0
+	end
+	st.incomeRate = 0
+	st.lifeMult = 1.0
+	st.speedMult = 1.0
+	st.magnetMult = 1.0
+	st.hasDash = false
+	st.hasLeap = false
+	st.hasGrapple = false
+	st.tetherBoost = false
+	st.walkSpeedMult = 1.0
+	st.dashCdMult = 1.0
+	st.playerMagnetMult = 1.0
+	st.comboBonus = 0
+	st.comboWindowBonus = 0
+	st.impulseMult = 1.0
+	st.gemRefiner = 0
+	st.solarAura = 1.0
+	st.echoLink = false
+	st.surveyLens = false
+	st.compoundVault = false
+	st.nextInterestAt = math.huge
+	st.maxLauncherTier = 1
+end
+
 local function loadPlayer(plr: any, st: any)
 	if not store or not plr or not st or st.isVirtual then
 		if st then st.dataLoaded = true end
@@ -693,6 +1017,9 @@ local function loadPlayer(plr: any, st: any)
 		end
 	end
 	loadingLocks[userId] = true
+	local stateMutated = false
+	local rolledBack = false
+	local rollbackFn: (() -> ())? = nil
 	local loadOk, loadErr = pcall(function()
 		local loadedInfo: any = nil
 		local ok, data = retryAsync(function()
@@ -829,41 +1156,18 @@ local function loadPlayer(plr: any, st: any)
 				return
 			end
 		end
-		-- Snapshot prior state before mutating so a _G.BuyPad error rolls back cleanly (including originally-nil fields)
-		local snapshotKeys = {
-			"savedWorldSeed", "masteredTiers", "discoveredBlocks", "playerClearedBlocks",
-			"roomClearCd", "lastClearedRoomId", "relics", "equippedRelics", "perks",
-			"ownedPads", "astralShards", "totalShardsEarned", "lifetimeCash",
-			"gemFrac", "cloneGemFrac", "totalPlayerClears", "bestStreak",
-			"ascensionCount", "unbankedRawCash", "unbankedHeat", "chamberSpec",
-			"compoundVault", "nextInterestAt", "clearedVersion",
-		}
-		local prevSnapshot: { [string]: any } = {
-			savedWorldSeed = st.savedWorldSeed,
-			masteredTiers = if typeof(st.masteredTiers) == "table" then table.clone(st.masteredTiers) else st.masteredTiers,
-			discoveredBlocks = if typeof(st.discoveredBlocks) == "table" then table.clone(st.discoveredBlocks) else st.discoveredBlocks,
-			playerClearedBlocks = if typeof(st.playerClearedBlocks) == "table" then table.clone(st.playerClearedBlocks) else st.playerClearedBlocks,
-			roomClearCd = if typeof(st.roomClearCd) == "table" then table.clone(st.roomClearCd) else st.roomClearCd,
-			lastClearedRoomId = st.lastClearedRoomId,
-			relics = if typeof(st.relics) == "table" then table.clone(st.relics) else st.relics,
-			equippedRelics = if typeof(st.equippedRelics) == "table" then table.clone(st.equippedRelics) else st.equippedRelics,
-			perks = if typeof(st.perks) == "table" then table.clone(st.perks) else st.perks,
-			ownedPads = if typeof(st.ownedPads) == "table" then table.clone(st.ownedPads) else st.ownedPads,
-			astralShards = st.astralShards,
-			totalShardsEarned = st.totalShardsEarned,
-			lifetimeCash = st.lifetimeCash,
-			gemFrac = st.gemFrac,
-			cloneGemFrac = st.cloneGemFrac,
-			totalPlayerClears = st.totalPlayerClears,
-			bestStreak = st.bestStreak,
-			ascensionCount = st.ascensionCount,
-			unbankedRawCash = st.unbankedRawCash,
-			unbankedHeat = st.unbankedHeat,
-			chamberSpec = st.chamberSpec,
-			compoundVault = st.compoundVault,
-			nextInterestAt = st.nextInterestAt,
-			clearedVersion = st.clearedVersion,
-		}
+		-- Deep-snapshot state and visual instances before mutating so any load/_G.BuyPad error rolls back completely in place
+		local stateSnapshot = captureTableSnapshot(st, {})
+		local visualSnapshot = captureVisualSnapshot(st.baseFolder)
+		local function rollbackLoadState()
+			if prevCash ~= nil then safeSetLeaderstatNumber(ls, "Cash", prevCash) end
+			if prevGems ~= nil then safeSetLeaderstatNumber(ls, "Gems", prevGems) end
+			if prevCrystals ~= nil then safeSetLeaderstatNumber(ls, "Crystals", prevCrystals) end
+			restoreTableSnapshot(stateSnapshot, {})
+			restoreVisualSnapshot(visualSnapshot)
+		end
+		rollbackFn = rollbackLoadState
+		stateMutated = true
 		-- Capture world seed AFTER async GetAsync yield so mid-load rotation cannot misalign state
 		local currentWorld: any = _G.CurrentWorld
 		local curSeed = currentWorld and currentWorld.seed
@@ -918,6 +1222,7 @@ local function loadPlayer(plr: any, st: any)
 			st.relics = sanitizeStringArrayToSet(data.relics)
 			st.equippedRelics = sanitizeEquippedRelics(data.equippedRelics, st.relics)
 			st.perks = sanitizeStringArrayToSet(data.perks)
+			resetPadDerivedState(st)
 			if hasOwnedPads and gameConfigRef and _G.BuyPad then
 				local ownedSet = sanitizeStringArrayToSet(data.owned)
 				for _, d in ipairs(gameConfigRef.BASE_PADS) do
@@ -925,12 +1230,8 @@ local function loadPlayer(plr: any, st: any)
 						local okBuy, buyErr = pcall(_G.BuyPad, st, d.id, true)
 						local buySucceeded = okBuy and (buyErr ~= false or (typeof(st.ownedPads) == "table" and st.ownedPads[d.id] == true))
 						if not buySucceeded then
-							if prevCash ~= nil then safeSetLeaderstatNumber(ls, "Cash", prevCash) end
-							if prevGems ~= nil then safeSetLeaderstatNumber(ls, "Gems", prevGems) end
-							if prevCrystals ~= nil then safeSetLeaderstatNumber(ls, "Crystals", prevCrystals) end
-							for _, k in ipairs(snapshotKeys) do
-								st[k] = prevSnapshot[k]
-							end
+							rollbackLoadState()
+							rolledBack = true
 							warn("[SaveManager] Failed restoring owned pad '" .. d.id .. "' for " .. plrName .. ": " .. tostring(buyErr) .. "; rolled back and failed closed")
 							st.dataLoaded = false
 							return
@@ -942,10 +1243,14 @@ local function loadPlayer(plr: any, st: any)
 			st.clearedVersion = (st.clearedVersion or 0) + 1
 		end
 		playerLoadedRev[userId] = readMetaRev(loadedInfo)
+		stateMutated = false
 		st.dataLoaded = true
 	end)
 	loadingLocks[userId] = nil
 	if not loadOk then
+		if stateMutated and not rolledBack and rollbackFn then
+			pcall(rollbackFn)
+		end
 		st.dataLoaded = false
 		warn("[SaveManager] Load error for " .. plrName .. ": " .. tostring(loadErr))
 	end
