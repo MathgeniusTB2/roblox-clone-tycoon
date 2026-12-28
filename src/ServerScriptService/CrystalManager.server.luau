@@ -184,41 +184,52 @@ end
 
 type OptionalEconomyKey = "BANK_EFFICIENCY" | "SELF_COMBO_MULT_BONUS" | "SOLAR_AURA_APPLIES_TO_GEMS" | "SOLAR_AURA_APPLIES_TO_MASTERY"
 
-local warnedMalformedEconomyTable = false
-local warnedMalformedEconomyValue: string? = nil
-local warnedEconomyValues: { [string]: string } = {}
-local warnedSolarAuraValue: string? = nil
+local MAX_WARNED_ENTRIES = 64
+local warnedSet: { [string]: boolean } = {}
+local warnedCount = 0
+
+local function safeToString(value: unknown): string
+	local ok, str = pcall(tostring, value)
+	return ok and str or ("<unstringifiable " .. type(value) .. ">")
+end
+
+local function shouldWarnOnce(dedupKey: string): boolean
+	if warnedSet[dedupKey] then
+		return false
+	end
+	if warnedCount >= MAX_WARNED_ENTRIES then
+		return false
+	end
+	warnedSet[dedupKey] = true
+	warnedCount += 1
+	return true
+end
 
 local function warnMalformedEconomyTable(value: unknown)
-	local valueStr = tostring(value)
-	if warnedMalformedEconomyTable and warnedMalformedEconomyValue == valueStr then
+	local valueStr = safeToString(value)
+	local dedupKey = "ECONOMY:" .. type(value) .. ":" .. valueStr
+	if not shouldWarnOnce(dedupKey) then
 		return
 	end
-	warnedMalformedEconomyTable = true
-	warnedMalformedEconomyValue = valueStr
 	warn(string.format("[CrystalManager] Invalid GameConfig.ECONOMY = %s; falling back to {}", valueStr))
 end
 
 local function warnEconomyFallback(key: OptionalEconomyKey, value: unknown, defaultValue: unknown)
-	local valueStr = tostring(value)
-	if warnedEconomyValues[key] == valueStr then
+	local valueStr = safeToString(value)
+	local dedupKey = key .. ":" .. type(value) .. ":" .. valueStr
+	if not shouldWarnOnce(dedupKey) then
 		return
 	end
-	warnedEconomyValues[key] = valueStr
-	warn(string.format("[CrystalManager] Invalid GameConfig.ECONOMY.%s = %s; falling back to %s", key, valueStr, tostring(defaultValue)))
+	warn(string.format("[CrystalManager] Invalid GameConfig.ECONOMY.%s = %s; falling back to %s", key, valueStr, safeToString(defaultValue)))
 end
 
 local function warnSolarAuraFallback(value: unknown)
-	local valueStr = tostring(value)
-	if warnedSolarAuraValue == valueStr then
+	local valueStr = safeToString(value)
+	local dedupKey = "solarAura:" .. type(value) .. ":" .. valueStr
+	if not shouldWarnOnce(dedupKey) then
 		return
 	end
-	warnedSolarAuraValue = valueStr
 	warn(string.format("[CrystalManager] Invalid st.solarAura = %s; falling back to 1.0", valueStr))
-end
-
-local function nonnegativeFinite(value: unknown): boolean
-	return type(value) == "number" and value == value and value >= 0 and value < math.huge
 end
 
 -- Only widens GameConfig.ECONOMY to { [string]: unknown } for reading the 4 optional keys
@@ -247,7 +258,7 @@ end
 
 local function economyNonnegNumber(key: OptionalEconomyKey, defaultValue: number, maxValue: number?): number
 	local value = readOptionalEconomyKey(key)
-	if type(value) ~= "number" or not nonnegativeFinite(value) then
+	if type(value) ~= "number" or value ~= value or value < 0 or value >= math.huge then
 		if value ~= nil then
 			warnEconomyFallback(key, value, defaultValue)
 		end
@@ -271,7 +282,7 @@ local function getSolarAuraMult(st: any): number
 	if aura == nil then
 		return 1.0
 	end
-	if type(aura) ~= "number" or not nonnegativeFinite(aura) or aura <= 0 then
+	if type(aura) ~= "number" or aura ~= aura or aura <= 0 or aura >= math.huge then
 		warnSolarAuraFallback(aura)
 		return 1.0
 	end
