@@ -58,7 +58,7 @@ local function isFiniteAccountNumber(v: any): boolean
 end
 
 local function isFiniteUnitFrac(v: any): boolean
-	return isFiniteNonnegNumber(v) and v < 1
+	return isFiniteNonnegNumber(v) and v <= 1
 end
 
 local function sanitizeNonnegNumber(v: any, defaultVal: number): number
@@ -81,16 +81,16 @@ local function isValidWorldSeed(v: any): boolean
 	return false
 end
 
-local function validateUnbankedPair(rawVal: any, heatVal: any): (boolean, number, number, string?)
+local function validateUnbankedPair(rawVal: any, heatVal: any, allowLegacyNilRaw: boolean?): (boolean, number, number, string?)
 	if rawVal == nil and heatVal == nil then
 		return true, 0, 0, nil
 	end
 	if rawVal == nil then
-		if isFiniteAccountNumber(heatVal) then
+		if allowLegacyNilRaw ~= false and isFiniteAccountNumber(heatVal) then
 			-- Proven legacy pre-unbankedRawCash record: normalize pair atomically to 0, 0
 			return true, 0, 0, nil
 		end
-		return false, 0, 0, "malformed unbankedHeat"
+		return false, 0, 0, if isFiniteAccountNumber(heatVal) then "missing unbankedRawCash with unbankedHeat" else "malformed unbankedHeat"
 	end
 	if not isFiniteAccountNumber(rawVal) then
 		return false, 0, 0, "malformed unbankedRawCash"
@@ -465,7 +465,7 @@ local function savePlayer(plr: any, isFinal: boolean?)
 		local cashVal = safeGetLeaderstatNumber(ls, "Cash")
 		local gemsVal = safeGetLeaderstatNumber(ls, "Gems")
 		local crystalsVal = safeGetLeaderstatNumber(ls, "Crystals")
-		local pairOk, safeUnbankedRawCash, safeUnbankedHeat, pairErr = validateUnbankedPair(st.unbankedRawCash, st.unbankedHeat)
+		local pairOk, safeUnbankedRawCash, safeUnbankedHeat, pairErr = validateUnbankedPair(st.unbankedRawCash, st.unbankedHeat, false)
 		if not pairOk then
 			warn("[SaveManager] Invalid runtime unbanked pair (" .. tostring(pairErr) .. ") for " .. plrName .. "; preserving prior stored pair")
 			safeUnbankedRawCash = 0
@@ -596,7 +596,11 @@ local function savePlayer(plr: any, isFinal: boolean?)
 						nextPayload.relics = table.clone(old.relics)
 					end
 					if not equippedOk and old.equippedRelics ~= nil then
-						nextPayload.equippedRelics = table.clone(old.equippedRelics)
+						local restoredRelicsSet = sanitizeStringArrayToSet(nextPayload.relics)
+						nextPayload.equippedRelics = sanitizeEquippedRelics(old.equippedRelics, restoredRelicsSet)
+					elseif not relicsOk then
+						local restoredRelicsSet = sanitizeStringArrayToSet(nextPayload.relics)
+						nextPayload.equippedRelics = sanitizeEquippedRelics(st.equippedRelics, restoredRelicsSet)
 					end
 					if not perksOk and old.perks ~= nil then
 						nextPayload.perks = table.clone(old.perks)
@@ -759,6 +763,9 @@ local function loadPlayer(plr: any, st: any)
 		-- Pre-check leaderstats children and GameConfig before mutating state so missing dependencies fail closed cleanly
 		local ls: any = nil
 		local gameConfigRef: any = nil
+		local prevCash: number? = nil
+		local prevGems: number? = nil
+		local prevCrystals: number? = nil
 		local hasOwnedPads = typeof(data) == "table" and typeof(data.owned) == "table" and #data.owned > 0
 		if typeof(data) == "table" then
 			local okLs, foundLs = pcall(function()
@@ -803,9 +810,9 @@ local function loadPlayer(plr: any, st: any)
 				gameConfigRef = GameConfig
 			end
 			-- Write leaderstats BEFORE mutating any st field; roll back partial writes on failure
-			local prevCash = safeGetLeaderstatNumber(ls, "Cash")
-			local prevGems = safeGetLeaderstatNumber(ls, "Gems")
-			local prevCrystals = safeGetLeaderstatNumber(ls, "Crystals")
+			prevCash = safeGetLeaderstatNumber(ls, "Cash")
+			prevGems = safeGetLeaderstatNumber(ls, "Gems")
+			prevCrystals = safeGetLeaderstatNumber(ls, "Crystals")
 			local cashSetOk = safeSetLeaderstatNumber(ls, "Cash", validatedCash)
 			local gemsSetOk = cashSetOk and safeSetLeaderstatNumber(ls, "Gems", validatedGems)
 			local crystalsSetOk = gemsSetOk and safeSetLeaderstatNumber(ls, "Crystals", validatedCrystals)
@@ -818,6 +825,30 @@ local function loadPlayer(plr: any, st: any)
 				return
 			end
 		end
+		-- Snapshot prior state before mutating so a _G.BuyPad error rolls back cleanly
+		local prevSnapshot = {
+			savedWorldSeed = st.savedWorldSeed,
+			masteredTiers = if typeof(st.masteredTiers) == "table" then table.clone(st.masteredTiers) else st.masteredTiers,
+			discoveredBlocks = if typeof(st.discoveredBlocks) == "table" then table.clone(st.discoveredBlocks) else st.discoveredBlocks,
+			playerClearedBlocks = if typeof(st.playerClearedBlocks) == "table" then table.clone(st.playerClearedBlocks) else st.playerClearedBlocks,
+			roomClearCd = if typeof(st.roomClearCd) == "table" then table.clone(st.roomClearCd) else st.roomClearCd,
+			lastClearedRoomId = st.lastClearedRoomId,
+			relics = if typeof(st.relics) == "table" then table.clone(st.relics) else st.relics,
+			equippedRelics = if typeof(st.equippedRelics) == "table" then table.clone(st.equippedRelics) else st.equippedRelics,
+			perks = if typeof(st.perks) == "table" then table.clone(st.perks) else st.perks,
+			ownedPads = if typeof(st.ownedPads) == "table" then table.clone(st.ownedPads) else st.ownedPads,
+			astralShards = st.astralShards,
+			totalShardsEarned = st.totalShardsEarned,
+			lifetimeCash = st.lifetimeCash,
+			gemFrac = st.gemFrac,
+			cloneGemFrac = st.cloneGemFrac,
+			totalPlayerClears = st.totalPlayerClears,
+			bestStreak = st.bestStreak,
+			ascensionCount = st.ascensionCount,
+			unbankedRawCash = st.unbankedRawCash,
+			unbankedHeat = st.unbankedHeat,
+			chamberSpec = st.chamberSpec,
+		}
 		-- Capture world seed AFTER async GetAsync yield so mid-load rotation cannot misalign state
 		local currentWorld: any = _G.CurrentWorld
 		local curSeed = currentWorld and currentWorld.seed
@@ -876,7 +907,18 @@ local function loadPlayer(plr: any, st: any)
 				local ownedSet = sanitizeStringArrayToSet(data.owned)
 				for _, d in ipairs(gameConfigRef.BASE_PADS) do
 					if typeof(d) == "table" and isNonEmptyString(d.id) and ownedSet[d.id] then
-						_G.BuyPad(st, d.id, true)
+						local okBuy, buyErr = pcall(_G.BuyPad, st, d.id, true)
+						if not okBuy then
+							if prevCash ~= nil then safeSetLeaderstatNumber(ls, "Cash", prevCash) end
+							if prevGems ~= nil then safeSetLeaderstatNumber(ls, "Gems", prevGems) end
+							if prevCrystals ~= nil then safeSetLeaderstatNumber(ls, "Crystals", prevCrystals) end
+							for k, v in pairs(prevSnapshot) do
+								st[k] = v
+							end
+							warn("[SaveManager] Failed restoring owned pad '" .. d.id .. "' for " .. plrName .. ": " .. tostring(buyErr) .. "; rolled back and failed closed")
+							st.dataLoaded = false
+							return
+						end
 					end
 				end
 			end
@@ -906,6 +948,19 @@ game:BindToClose(function()
 	end
 	local t0 = os.clock()
 	while (rem > 0 or activeSaveCount > 0) and (os.clock() - t0) < 25 do task.wait(0.1) end
+end)
+
+Players.PlayerRemoving:Connect(function(plr: Player)
+	local userId = getSafePlayerInfo(plr)
+	if not userId then return end
+	task.delay(30, function()
+		if not savingLocks[userId] and not loadingLocks[userId] then
+			local tycoonState: any = _G.TycoonState
+			if not tycoonState or tycoonState[userId] == nil then
+				playerLoadedRev[userId] = nil
+			end
+		end
+	end)
 end)
 
 task.spawn(function()
