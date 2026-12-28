@@ -146,7 +146,9 @@ local sections = {
     throughLine(crystal, "tier/flow helpers", "local function getSpec(", "_G.ServerAddFlow = serverAddFlow"),
     between(crystal, "reset visual/chamber cleanup", "local function resetBaseVisuals(", "local function resetBase("),
     beforeScheduler(crystal, "purchase/ascension/clear callbacks", "local ARCHETYPE_RANK =", "_G.ClearRoom = function("),
-    beforeScheduler(quest, "quest callbacks", "local function rollQuest(", "_G.NotifyQuestEvent = function("),
+    -- Start at the last remote binding so lexical declarations before rollQuest
+    -- are included. The already-injected ClaimPopRE mock accepts its Name assignment.
+    beforeScheduler(quest, "quest callbacks", 'ClaimPopRE.Name = "ClaimPop"', "_G.NotifyQuestEvent = function("),
     between(save, "save/load callbacks", "local function retryAsync(", "game:BindToClose(function("),
 }
 local api = luau.load(table.concat(sections, "\n") .. [[
