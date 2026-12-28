@@ -170,6 +170,11 @@ local function isValidState(state: unknown): boolean
 	if type(s.usedSessionIds) ~= "table" then
 		return false
 	end
+	for k, v in pairs(s.usedSessionIds) do
+		if not isNonEmptyString(k) or type(v) ~= "boolean" then
+			return false
+		end
+	end
 	if s.lastCancelReason ~= nil and type(s.lastCancelReason) ~= "string" then
 		return false
 	end
@@ -491,7 +496,7 @@ function FloorTrialProgress.finishTrial(state: State, req: FinishRequest): (bool
 	return true, nil
 end
 
-function FloorTrialProgress.cancelSession(state: State, reason: string?): (boolean, string?)
+function FloorTrialProgress.cancelSession(state: State, reason: unknown): (boolean, string?)
 	if not isValidState(state) then
 		return false, "invalid_state"
 	end
@@ -511,7 +516,7 @@ end
 
 -- Reconciles caller identity against the active session.
 -- Returns (true, "cancelled_identity_mismatch") when cancelled due to mismatch,
--- (false, nil) when identity matches, or (false, reason) on invalid state or no active session.
+-- (false, nil) when identity matches, or (false, reason) on invalid state, no active session, or completed session.
 function FloorTrialProgress.reconcileIdentity(
 	state: State,
 	playerId: unknown,
@@ -524,6 +529,9 @@ function FloorTrialProgress.reconcileIdentity(
 	local session = state.activeSession
 	if session == nil then
 		return false, "no_active_session"
+	end
+	if session.completed then
+		return false, "session_completed"
 	end
 	if not matchesSessionIdentity(session, playerId, characterId, worldId) then
 		FloorTrialProgress.cancelSession(state, "identity_mismatch")

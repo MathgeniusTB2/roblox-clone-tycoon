@@ -242,7 +242,7 @@ local atMaxOk, atMaxErr = FloorTrialProgress.beginSession(progState, {
 	startTick = tickClock + 1,
 	checkpointIds = { "cp1" },
 })
-expectFail(atMaxOk, atMaxErr, "beginSession at floor 5")
+expectFailReason(atMaxOk, atMaxErr, "max_floor_reached", "beginSession at floor 5")
 
 -- 7. Replay of cancelled sessionId rejected & cancelSession default reason / clear on new begin
 local replayState = FloorTrialProgress.newState(1)
@@ -346,7 +346,7 @@ expectFailReason(
 
 -- 8. Invalid beginSession arguments (tier skip, wrong fromFloor, bad checkpoints, bad startTick)
 local badState = FloorTrialProgress.newState(1)
-local function tryBegin(overrides: { [string]: unknown }, label: string)
+local function tryBegin(overrides: { [string]: unknown }, expectedReason: string, label: string)
 	local req: { [string]: unknown } = {
 		sessionId = "bad_" .. label,
 		playerId = "p1",
@@ -361,26 +361,26 @@ local function tryBegin(overrides: { [string]: unknown }, label: string)
 		req[k] = v
 	end
 	local ok, err = FloorTrialProgress.beginSession(badState, req)
-	expectFail(ok, err, label)
+	expectFailReason(ok, err, expectedReason, label)
 end
 
-tryBegin({ fromFloor = 2, targetFloor = 3 }, "wrong_from_floor")
-tryBegin({ fromFloor = 1, targetFloor = 3 }, "skip_tier_1_to_3")
-tryBegin({ fromFloor = 1, targetFloor = 1 }, "same_tier_1_to_1")
-tryBegin({ checkpointIds = {} }, "empty_checkpoints")
-tryBegin({ checkpointIds = { "cp1", "cp1" } }, "duplicate_checkpoints")
-tryBegin({ checkpointIds = { "cp1", 42 } }, "non_string_checkpoint")
-tryBegin({ checkpointIds = { "cp1", "" } }, "empty_string_checkpoint")
-tryBegin({ checkpointIds = { [1] = "cp1", [3] = "cp3" } }, "holey_checkpoints")
-tryBegin({ checkpointIds = { [1] = "cp1", extra = "bad" } }, "extra_key_checkpoints")
-tryBegin({ startTick = -1 }, "negative_start_tick")
-tryBegin({ startTick = 0 / 0 }, "nan_start_tick")
-tryBegin({ startTick = math.huge }, "inf_start_tick")
-tryBegin({ startTick = "10" }, "string_start_tick")
-tryBegin({ sessionId = "" }, "empty_session_id")
-tryBegin({ playerId = "  " }, "whitespace_player_id")
-tryBegin({ characterId = nil }, "nil_character_id")
-tryBegin({ worldId = 99 }, "number_world_id")
+tryBegin({ fromFloor = 2, targetFloor = 3 }, "invalid_from_floor", "wrong_from_floor")
+tryBegin({ fromFloor = 1, targetFloor = 3 }, "invalid_target_floor", "skip_tier_1_to_3")
+tryBegin({ fromFloor = 1, targetFloor = 1 }, "invalid_target_floor", "same_tier_1_to_1")
+tryBegin({ checkpointIds = {} }, "empty_checkpoints", "empty_checkpoints")
+tryBegin({ checkpointIds = { "cp1", "cp1" } }, "duplicate_checkpoint_id", "duplicate_checkpoints")
+tryBegin({ checkpointIds = { "cp1", 42 } }, "invalid_checkpoint_id", "non_string_checkpoint")
+tryBegin({ checkpointIds = { "cp1", "" } }, "invalid_checkpoint_id", "empty_string_checkpoint")
+tryBegin({ checkpointIds = { [1] = "cp1", [3] = "cp3" } }, "sparse_checkpoints", "holey_checkpoints")
+tryBegin({ checkpointIds = { [1] = "cp1", extra = "bad" } }, "invalid_checkpoint_keys", "extra_key_checkpoints")
+tryBegin({ startTick = -1 }, "invalid_start_tick", "negative_start_tick")
+tryBegin({ startTick = 0 / 0 }, "invalid_start_tick", "nan_start_tick")
+tryBegin({ startTick = math.huge }, "invalid_start_tick", "inf_start_tick")
+tryBegin({ startTick = "10" }, "invalid_start_tick", "string_start_tick")
+tryBegin({ sessionId = "" }, "invalid_session_id", "empty_session_id")
+tryBegin({ playerId = "  " }, "invalid_player_id", "whitespace_player_id")
+tryBegin({ characterId = nil }, "invalid_character_id", "nil_character_id")
+tryBegin({ worldId = 99 }, "invalid_world_id", "number_world_id")
 
 -- 9. Active session duplicate begin, identity mismatches, out-of-order/skip/duplicate/unknown checkpoint, ticks, booleans, early finish
 local s = FloorTrialProgress.newState(1)
@@ -406,7 +406,7 @@ local dupBeginOk, dupBeginErr = FloorTrialProgress.beginSession(s, {
 	startTick = 60,
 	checkpointIds = { "cp1" },
 })
-expectFail(dupBeginOk, dupBeginErr, "duplicate beginSession while active")
+expectFailReason(dupBeginOk, dupBeginErr, "session_already_active", "duplicate beginSession while active")
 
 -- recordCheckpoint identity mismatches (sessionId, playerId, characterId, worldId)
 local cpMisSessOk, cpMisSessErr = FloorTrialProgress.recordCheckpoint(s, {
@@ -468,7 +468,7 @@ local skipOk, skipErr = FloorTrialProgress.recordCheckpoint(s, {
 	grounded = true,
 	routeSupported = true,
 })
-expectFail(skipOk, skipErr, "skipped checkpoint cp2 before cp1")
+expectFailReason(skipOk, skipErr, "unexpected_checkpoint", "skipped checkpoint cp2 before cp1")
 
 -- Unknown checkpoint rejected
 local unkOk, unkErr = FloorTrialProgress.recordCheckpoint(s, {
@@ -481,7 +481,7 @@ local unkOk, unkErr = FloorTrialProgress.recordCheckpoint(s, {
 	grounded = true,
 	routeSupported = true,
 })
-expectFail(unkOk, unkErr, "unknown checkpoint")
+expectFailReason(unkOk, unkErr, "unexpected_checkpoint", "unknown checkpoint")
 
 -- Non-monotone / equal / invalid ticks rejected
 for _, badTick in ipairs({ 50, 49, -1, 0 / 0, math.huge, "55" }) do
@@ -495,7 +495,7 @@ for _, badTick in ipairs({ 50, 49, -1, 0 / 0, math.huge, "55" }) do
 		grounded = true,
 		routeSupported = true,
 	})
-	expectFail(tOk, tErr, "bad checkpoint tick " .. tostring(badTick))
+	expectFailReason(tOk, tErr, "invalid_tick", "bad checkpoint tick " .. tostring(badTick))
 end
 
 -- Strict boolean checks for grounded and routeSupported on checkpoint
@@ -519,7 +519,7 @@ for _, entry in ipairs(badBools) do
 		grounded = entry.value,
 		routeSupported = true,
 	})
-	expectFail(gOk, gErr, "non-true grounded on checkpoint: " .. entry.label)
+	expectFailReason(gOk, gErr, "not_grounded", "non-true grounded on checkpoint: " .. entry.label)
 	local rsOk, rsErr = FloorTrialProgress.recordCheckpoint(s, {
 		sessionId = "active_1",
 		playerId = "p1",
@@ -530,7 +530,7 @@ for _, entry in ipairs(badBools) do
 		grounded = true,
 		routeSupported = entry.value,
 	})
-	expectFail(rsOk, rsErr, "non-true routeSupported on checkpoint: " .. entry.label)
+	expectFailReason(rsOk, rsErr, "route_not_supported", "non-true routeSupported on checkpoint: " .. entry.label)
 end
 check(badBoolCount == 5, "all 5 badBool cases executed")
 
@@ -556,7 +556,7 @@ local dupCpOk, dupCpErr = FloorTrialProgress.recordCheckpoint(s, {
 	grounded = true,
 	routeSupported = true,
 })
-expectFail(dupCpOk, dupCpErr, "duplicate cp1 rejected")
+expectFailReason(dupCpOk, dupCpErr, "unexpected_checkpoint", "duplicate cp1 rejected")
 
 local earlyFinOk, earlyFinErr = FloorTrialProgress.finishTrial(s, {
 	sessionId = "active_1",
@@ -568,7 +568,7 @@ local earlyFinOk, earlyFinErr = FloorTrialProgress.finishTrial(s, {
 	grounded = true,
 	routeSupported = true,
 })
-expectFail(earlyFinOk, earlyFinErr, "early finish before cp2 rejected")
+expectFailReason(earlyFinOk, earlyFinErr, "route_incomplete", "early finish before cp2 rejected")
 
 -- Snapshot immutability
 local snap2 = FloorTrialProgress.getActiveSessionSnapshot(s)
@@ -617,7 +617,7 @@ local wrongLandedOk, wrongLandedErr = FloorTrialProgress.finishTrial(s, {
 	grounded = true,
 	routeSupported = true,
 })
-expectFail(wrongLandedOk, wrongLandedErr, "wrong landedFloor 3 rejected")
+expectFailReason(wrongLandedOk, wrongLandedErr, "invalid_landed_floor", "wrong landedFloor 3 rejected")
 
 local finTickOk, finTickErr = FloorTrialProgress.finishTrial(s, {
 	sessionId = "active_1",
@@ -629,7 +629,7 @@ local finTickOk, finTickErr = FloorTrialProgress.finishTrial(s, {
 	grounded = true,
 	routeSupported = true,
 })
-expectFail(finTickOk, finTickErr, "non-monotone finish tick rejected")
+expectFailReason(finTickOk, finTickErr, "invalid_tick", "non-monotone finish tick rejected")
 
 local finGroundOk, finGroundErr = FloorTrialProgress.finishTrial(s, {
 	sessionId = "active_1",
@@ -641,7 +641,7 @@ local finGroundOk, finGroundErr = FloorTrialProgress.finishTrial(s, {
 	grounded = 1,
 	routeSupported = true,
 })
-expectFail(finGroundOk, finGroundErr, "truthy non-boolean grounded on finish rejected")
+expectFailReason(finGroundOk, finGroundErr, "not_grounded", "truthy non-boolean grounded on finish rejected")
 
 local finSupportOk, finSupportErr = FloorTrialProgress.finishTrial(s, {
 	sessionId = "active_1",
@@ -653,7 +653,7 @@ local finSupportOk, finSupportErr = FloorTrialProgress.finishTrial(s, {
 	grounded = true,
 	routeSupported = "true",
 })
-expectFail(finSupportOk, finSupportErr, "truthy non-boolean routeSupported on finish rejected")
+expectFailReason(finSupportOk, finSupportErr, "route_not_supported", "truthy non-boolean routeSupported on finish rejected")
 
 local finIdOk, finIdErr = FloorTrialProgress.finishTrial(s, {
 	sessionId = "active_1",
@@ -665,7 +665,7 @@ local finIdOk, finIdErr = FloorTrialProgress.finishTrial(s, {
 	grounded = true,
 	routeSupported = true,
 })
-expectFail(finIdOk, finIdErr, "identity mismatch on finish rejected")
+expectFailReason(finIdOk, finIdErr, "identity_mismatch", "identity mismatch on finish rejected")
 
 -- Valid finish completes cleanly
 check(FloorTrialProgress.finishTrial(s, {
@@ -713,6 +713,46 @@ local driftOk, driftErr = FloorTrialProgress.finishTrial(driftState, {
 	routeSupported = true,
 })
 expectFailReason(driftOk, driftErr, "state_tier_drift", "finishTrial with mid-session unlockedFloor mutation")
+
+-- 9c. Tampered activeSession.completed = true returns session_completed across mutators
+local completedTamperState = FloorTrialProgress.newState(1)
+check(FloorTrialProgress.beginSession(completedTamperState, {
+	sessionId = "completed_tamper_1",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	fromFloor = 1,
+	targetFloor = 2,
+	startTick = 10,
+	checkpointIds = { "cp1" },
+}) == true, "completed_tamper_1 begun")
+if completedTamperState.activeSession ~= nil then
+	completedTamperState.activeSession.completed = true
+end
+local compCpOk, compCpErr = FloorTrialProgress.recordCheckpoint(completedTamperState, {
+	sessionId = "completed_tamper_1",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	checkpointId = "cp1",
+	tick = 11,
+	grounded = true,
+	routeSupported = true,
+})
+expectFailReason(compCpOk, compCpErr, "session_completed", "recordCheckpoint on tampered completed session")
+local compFinOk, compFinErr = FloorTrialProgress.finishTrial(completedTamperState, {
+	sessionId = "completed_tamper_1",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	landedFloor = 2,
+	tick = 12,
+	grounded = true,
+	routeSupported = true,
+})
+expectFailReason(compFinOk, compFinErr, "session_completed", "finishTrial on tampered completed session")
+local compRecOk, compRecErr = FloorTrialProgress.reconcileIdentity(completedTamperState, "p2", "c1", "w1")
+expectFailReason(compRecOk, compRecErr, "session_completed", "reconcileIdentity on tampered completed session")
 
 -- 10. reconcileIdentity invalidates session on playerId, characterId, or worldId change
 local function testReconcile(changeField: string, label: string)
@@ -901,6 +941,79 @@ local badStates: { { label: string, value: unknown } } = {
 				fromFloor = 1,
 				targetFloor = 2,
 				checkpointIds = { "cp1", 42 },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = {},
+		},
+	},
+	{
+		label = "usedSessionIds_non_string_key",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = { [1] = true },
+		},
+	},
+	{
+		label = "usedSessionIds_non_boolean_value",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = { s1 = "false" },
+		},
+	},
+	{
+		label = "activeSession_whitespace_checkpointIds",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_ws_cp",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "   " },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = {},
+		},
+	},
+	{
+		label = "activeSession_sparse_checkpointIds",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_sparse_cp",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { [1] = "cp1", [3] = "cp3" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = {},
+		},
+	},
+	{
+		label = "activeSession_extra_key_checkpointIds",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_extrakey_cp",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { [1] = "cp1", extra = "bad" },
 				lastTick = 10,
 				nextCheckpointIndex = 1,
 				completed = false,
