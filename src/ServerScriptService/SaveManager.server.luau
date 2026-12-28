@@ -172,7 +172,6 @@ local function validateStoredRecord(data: any): (boolean, string?)
 		return false, "non-table record"
 	end
 	local accountFields = {
-		"cash", "gems", "crystals",
 		"astralShards", "totalShardsEarned", "lifetimeCash",
 		"bestStreak",
 	}
@@ -189,7 +188,7 @@ local function validateStoredRecord(data: any): (boolean, string?)
 			return false, "corrupted fractional field '" .. field .. "'"
 		end
 	end
-	local intFields = { "totalPlayerClears", "ascensionCount" }
+	local intFields = { "cash", "gems", "crystals", "totalPlayerClears", "ascensionCount" }
 	for _, field in ipairs(intFields) do
 		local raw = data[field]
 		if raw ~= nil and not isFiniteExactNonnegInt(raw) then
@@ -433,7 +432,7 @@ local function savePlayer(plr: any, isFinal: boolean?)
 		local discOk = st.discoveredBlocks == nil or typeof(st.discoveredBlocks) == "table"
 		local pClrOk = st.playerClearedBlocks == nil or typeof(st.playerClearedBlocks) == "table"
 		local masteryOk = st.masteredTiers == nil or typeof(st.masteredTiers) == "table"
-		local cdsOk = st.roomClearCd == nil or typeof(st.roomClearCd) == "table"
+		local cdsOk = validateCooldownTable(st.roomClearCd)
 		local specOk = st.chamberSpec == nil or isNonEmptyString(st.chamberSpec)
 		local worldSeedOk = st.savedWorldSeed == nil or isValidWorldSeed(st.savedWorldSeed)
 		local lastRoomOk = st.lastClearedRoomId == nil or isNonEmptyString(st.lastClearedRoomId)
@@ -825,8 +824,15 @@ local function loadPlayer(plr: any, st: any)
 				return
 			end
 		end
-		-- Snapshot prior state before mutating so a _G.BuyPad error rolls back cleanly
-		local prevSnapshot = {
+		-- Snapshot prior state before mutating so a _G.BuyPad error rolls back cleanly (including originally-nil fields)
+		local snapshotKeys = {
+			"savedWorldSeed", "masteredTiers", "discoveredBlocks", "playerClearedBlocks",
+			"roomClearCd", "lastClearedRoomId", "relics", "equippedRelics", "perks",
+			"ownedPads", "astralShards", "totalShardsEarned", "lifetimeCash",
+			"gemFrac", "cloneGemFrac", "totalPlayerClears", "bestStreak",
+			"ascensionCount", "unbankedRawCash", "unbankedHeat", "chamberSpec",
+		}
+		local prevSnapshot: { [string]: any } = {
 			savedWorldSeed = st.savedWorldSeed,
 			masteredTiers = if typeof(st.masteredTiers) == "table" then table.clone(st.masteredTiers) else st.masteredTiers,
 			discoveredBlocks = if typeof(st.discoveredBlocks) == "table" then table.clone(st.discoveredBlocks) else st.discoveredBlocks,
@@ -908,12 +914,13 @@ local function loadPlayer(plr: any, st: any)
 				for _, d in ipairs(gameConfigRef.BASE_PADS) do
 					if typeof(d) == "table" and isNonEmptyString(d.id) and ownedSet[d.id] then
 						local okBuy, buyErr = pcall(_G.BuyPad, st, d.id, true)
-						if not okBuy then
+						local buySucceeded = okBuy and (buyErr ~= false or (typeof(st.ownedPads) == "table" and st.ownedPads[d.id] == true))
+						if not buySucceeded then
 							if prevCash ~= nil then safeSetLeaderstatNumber(ls, "Cash", prevCash) end
 							if prevGems ~= nil then safeSetLeaderstatNumber(ls, "Gems", prevGems) end
 							if prevCrystals ~= nil then safeSetLeaderstatNumber(ls, "Crystals", prevCrystals) end
-							for k, v in pairs(prevSnapshot) do
-								st[k] = v
+							for _, k in ipairs(snapshotKeys) do
+								st[k] = prevSnapshot[k]
 							end
 							warn("[SaveManager] Failed restoring owned pad '" .. d.id .. "' for " .. plrName .. ": " .. tostring(buyErr) .. "; rolled back and failed closed")
 							st.dataLoaded = false
