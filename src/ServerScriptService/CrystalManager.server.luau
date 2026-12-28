@@ -60,8 +60,8 @@ end
 
 local function addCurrencyClamped(current: unknown, delta: number): number
 	local base: number = if type(current) == "number" and current == current and current >= 0 then (if current >= MAX_SAFE_CURRENCY then MAX_SAFE_CURRENCY else current) else 0
-	if delta ~= delta then
-		return base
+	if type(delta) ~= "number" or delta ~= delta then
+		return math.floor(base)
 	end
 	if delta > 0 then
 		if base >= MAX_SAFE_CURRENCY or delta >= MAX_SAFE_CURRENCY then
@@ -86,8 +86,8 @@ local function addCurrencyClamped(current: unknown, delta: number): number
 	return math.floor(sum)
 end
 
-local function addBalance(st: any, currency: string, delta: number)
-	if type(delta) ~= "number" or delta ~= delta then
+local function addBalance(st: any, currency: string, delta: number): ()
+	if type(st) ~= "table" or type(delta) ~= "number" or delta ~= delta then
 		return
 	end
 	if st.isVirtual then
