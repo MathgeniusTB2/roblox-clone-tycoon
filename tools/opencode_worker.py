@@ -179,6 +179,8 @@ with srv._queue_guard():
                     continue
                 if t.get("lane", "code") not in lanes:
                     continue
+                if used_slots + 1 + int(t.get("subagent_budget", 1)) > 13:
+                    continue
                 if any(d not in done_ids for d in (t.get("depends_on") or [])):
                     continue
                 if paths_overlap(t.get("allowed_paths") or [], active_paths):
@@ -228,14 +230,18 @@ with srv._queue_guard():
             print(json.dumps({"ok": True}))
     elif op == "release":
         found = next((t for t in tasks if t["id"] == req["task_id"]), None)
-        if found and req.get("claim_token") and found.get("claim_token") == req.get("claim_token"):
+        if found and found.get("status") == "claimed" and req.get("claim_token") and found.get("claim_token") == req.get("claim_token"):
             found["status"] = "ready"
             found["claimed_by"] = None
             found["claim_token"] = None
             found["claimed_at"] = None
             found["lease_expires_at"] = None
             if req.get("note"):
-                found["note"] = req["note"]
+                prev_note = found.get("note") or ""
+                if "re-queued" in prev_note.lower() and "re-queued" not in req["note"].lower():
+                    found["note"] = "Re-queued audit; " + req["note"]
+                else:
+                    found["note"] = req["note"]
             found["updated_at"] = now
             dirty = True
         if dirty:
@@ -252,6 +258,9 @@ with srv._queue_guard():
             found["pr_url"] = req.get("pr_url")
             found["judge_score"] = float(req.get("judge_score", 0.0))
             found["blocking_defects"] = int(req.get("blocking_defects", 0))
+            found["claimed_by"] = None
+            found["claim_token"] = None
+            found["lease_expires_at"] = None
             found["summary"] = req.get("summary", "")
             found["note"] = req.get("summary", "")
             found["updated_at"] = now
@@ -352,7 +361,8 @@ def run_llm(backend: str, model: str, prompt: str, cwd: Path, timeout: int, file
         ]
     else:
         oc_bin = shutil.which("opencode-native") or shutil.which("opencode") or "opencode-native"
-        inner = ["nice", "-n", "15", oc_bin, "run", "--model", model, "--auto", "--archived"]
+        # --standalone forces a private in-sandbox server so bwrap, readonly_cwd, and OPENCODE_CONFIG are strictly enforced
+        inner = ["nice", "-n", "15", oc_bin, "--standalone", "run", "--model", model, "--auto", "--archived"]
         for fp in (files or []):
             inner.extend(["--file", str(fp)])
         inner.append(prompt)
@@ -456,7 +466,7 @@ def run_deterministic_gate(wt: Path, changed: list, scope_files: list, allowed: 
     if bad:
         return False, f"Out-of-scope files modified (strictly forbidden): {bad}"
 
-    luau_files = [f for f in changed if f.endswith(".luau")]
+    luau_files = [f for f in changed if f.endswith(".luau") and (wt / f).is_file()]
     if luau_files:
         rc, out, err = run_cmd(["bash", "tools/check_luau.sh"], cwd=wt, timeout=180)
         cleanup_build_artifacts(wt)
@@ -494,14 +504,15 @@ def run_deterministic_gate(wt: Path, changed: list, scope_files: list, allowed: 
             if new_errs:
                 return False, "New luau-lsp TypeError/SyntaxError vs origin/main:\n" + "\n".join(new_errs[:25])
 
-    py_files = [f for f in changed if f.endswith(".py")]
+    py_files = [f for f in changed if f.endswith(".py") and (wt / f).is_file()]
     if py_files:
         rc, out, err = run_cmd(["python3", "-m", "py_compile"] + py_files, cwd=wt, timeout=30)
         if rc != 0:
             return False, f"py_compile failed:\n{(out + err)[-600:]}"
 
-    png_files = [f for f in changed if f.endswith(".png")]
-    if lane == "blender":
+    png_files = [f for f in changed if f.endswith(".png") and (wt / f).is_file()]
+    allows_png = any(p.endswith("/") or p.endswith(".png") for p in allowed)
+    if lane == "blender" and allows_png:
         if not png_files:
             return False, "Blender lane requires at least 1 rendered 1080p PNG verified via tools/verify_visual.py."
         missing_meta = [f for f in png_files if not (wt / (f + ".json")).exists()]
@@ -732,7 +743,7 @@ def main() -> int:
                 f"{defect_block}{ruled_block}\n"
                 "Rules:\n"
                 "1. Only create/edit files inside allowed_paths.\n"
-                "2. Run all relevant local checks (`bash tools/check_luau.sh` for Luau, or Blender 5.3.1 + `python3 tools/verify_visual.py` for 3D).\n"
+                "2. Run all relevant local checks (`bash tools/check_luau.sh` for Luau, or Blender 5.3.1 + `/usr/bin/python3 tools/verify_visual.py` for 3D).\n"
                 "3. Do NOT run git push or gh pr create; leave clean changes in the worktree.\n"
             )
 
