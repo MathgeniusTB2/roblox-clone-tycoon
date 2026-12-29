@@ -41,19 +41,76 @@ local function getBalance(st, currency)
 	return (currency == "Gems") and ls.Gems.Value or ls.Cash.Value
 end
 
-local function addBalance(st, currency, delta)
-	if currency == "Cash" and delta > 0 then
-		st.lifetimeCash = (st.lifetimeCash or 0) + delta
+local MAX_SAFE_CURRENCY = 9007199254740991 -- 2^53 - 1: exact IEEE-754 double integer precision bound, strictly below Roblox IntValue int64 max
+local MAX_SELF_COMBO_MULT_BONUS = 100.0 -- finite tuning ceiling per combo pad purchase; rejects extreme overflow values while accepting all realistic tuning values
+
+local function safeCurrencyInt(value: number, minValue: number?): number
+	local floorMin = if minValue ~= nil then minValue else 0
+	if value ~= value then
+		return floorMin
+	end
+	if value >= MAX_SAFE_CURRENCY then
+		return MAX_SAFE_CURRENCY
+	end
+	if value <= -math.huge then
+		return floorMin
+	end
+	return math.max(floorMin, math.floor(value))
+end
+
+local function addCurrencyClamped(current: unknown, delta: number): number
+	local base: number = if type(current) == "number" and current == current and current >= 0 then (if current >= MAX_SAFE_CURRENCY then MAX_SAFE_CURRENCY else current) else 0
+	if type(delta) ~= "number" or delta ~= delta then
+		return math.floor(base)
+	end
+	if delta > 0 then
+		if base >= MAX_SAFE_CURRENCY or delta >= MAX_SAFE_CURRENCY then
+			return MAX_SAFE_CURRENCY
+		end
+		local sum = base + delta
+		if sum >= MAX_SAFE_CURRENCY then
+			return MAX_SAFE_CURRENCY
+		end
+		return math.floor(sum)
+	end
+	if delta <= -base then
+		return 0
+	end
+	local sum = base + delta
+	if sum ~= sum or sum <= 0 then
+		return 0
+	end
+	if sum >= MAX_SAFE_CURRENCY then
+		return MAX_SAFE_CURRENCY
+	end
+	return math.floor(sum)
+end
+
+local function addBalance(st: any, currency: string, delta: number): ()
+	if type(st) ~= "table" or type(delta) ~= "number" or delta ~= delta then
+		return
 	end
 	if st.isVirtual then
-		if currency == "Gems" then st.gems = (st.gems or 0) + delta
-		else st.cash = (st.cash or 0) + delta end
+		if currency == "Gems" then
+			st.gems = addCurrencyClamped(st.gems or 0, delta)
+		elseif currency == "Cash" then
+			st.cash = addCurrencyClamped(st.cash or 0, delta)
+			if delta > 0 then
+				st.lifetimeCash = addCurrencyClamped(st.lifetimeCash or 0, delta)
+			end
+		end
 		return
 	end
 	local ls = st.player and st.player:FindFirstChild("leaderstats")
 	if not ls then return end
-	if currency == "Gems" then ls.Gems.Value += delta
-	else ls.Cash.Value += delta end
+	if currency == "Gems" then
+		ls.Gems.Value = addCurrencyClamped(ls.Gems.Value, delta)
+	elseif currency == "Cash" then
+		ls.Cash.Value = addCurrencyClamped(ls.Cash.Value, delta)
+		if delta > 0 then
+			st.lifetimeCash = addCurrencyClamped(st.lifetimeCash or 0, delta)
+		end
+	end
 end
 _G.AddBalance = addBalance
 
@@ -162,10 +219,38 @@ EquipRelicRE.OnServerEvent:Connect(function(plr, rid)
 	recomputeRelicStats(st)
 end)
 
-local function pendingAstralShards(st)
-	local minLife = GameConfig.ECONOMY.ASCEND_MIN_LIFETIME or 100000
-	local totalFromLife = math.floor(math.sqrt((st.lifetimeCash or 0) / minLife))
-	return math.max(0, totalFromLife - (st.totalShardsEarned or 0))
+local warnMalformedEconomyTable: (value: unknown) -> ()
+local warnInvalidAscendMinLifetime: (value: unknown) -> ()
+
+local function pendingAstralShards(st: any): number
+	if type(st) ~= "table" then
+		return 0
+	end
+	local econ: unknown = GameConfig.ECONOMY
+	local rawMin: unknown
+	if type(econ) == "table" then
+		rawMin = (econ :: { [string]: unknown }).ASCEND_MIN_LIFETIME
+	else
+		if econ ~= nil then
+			warnMalformedEconomyTable(econ)
+		end
+		rawMin = nil
+	end
+	local minLife: number
+	if type(rawMin) == "number" and rawMin == rawMin and rawMin > 0 and rawMin < math.huge then
+		minLife = rawMin
+	else
+		if rawMin ~= nil then
+			warnInvalidAscendMinLifetime(rawMin)
+		end
+		minLife = 100000
+	end
+	local rawLife = st.lifetimeCash
+	local life = if type(rawLife) == "number" and rawLife == rawLife and rawLife > 0 then rawLife else 0
+	local rawEarned = st.totalShardsEarned
+	local earned = if type(rawEarned) == "number" and rawEarned == rawEarned and rawEarned > 0 then rawEarned else 0
+	local totalFromLife = safeCurrencyInt(math.sqrt(life / minLife), 0)
+	return math.max(0, totalFromLife - earned)
 end
 
 _G.TryPhoenixSave = function(plr)
@@ -182,18 +267,205 @@ _G.TryPhoenixSave = function(plr)
 	return true
 end
 
-local function addGemReward(st, exactGems, useCloneFrac, flatBonus)
-	if not st then return 0 end
+type OptionalEconomyBoolKey = "SOLAR_AURA_APPLIES_TO_GEMS" | "SOLAR_AURA_APPLIES_TO_MASTERY"
+type OptionalEconomyNumberKey = "BANK_EFFICIENCY" | "SELF_COMBO_MULT_BONUS"
+type OptionalEconomyKey = OptionalEconomyBoolKey | OptionalEconomyNumberKey
+type WarnBucketName = "config" | "solarAura"
+type WarnBucket = {
+	seen: { [string]: boolean },
+	count: number,
+	capWarned: boolean,
+}
+
+local MAX_WARNED_PER_BUCKET = 32
+local MAX_WARN_VALUE_LEN = 80
+local warnBuckets: { config: WarnBucket, solarAura: WarnBucket } = {
+	config = { seen = {}, count = 0, capWarned = false },
+	solarAura = { seen = {}, count = 0, capWarned = false },
+}
+
+local function hashStringDJB2(str: string): string
+	local hash = 5381
+	for i = 1, #str do
+		hash = (hash * 33 + string.byte(str, i)) % 4294967296
+	end
+	return string.format("%08x", hash)
+end
+
+local function safeToString(value: unknown): string
+	local ok, str = pcall(tostring, value)
+	if not ok or type(str) ~= "string" then
+		return "<unstringifiable " .. typeof(value) .. ">"
+	end
+	if #str > MAX_WARN_VALUE_LEN then
+		return string.sub(str, 1, MAX_WARN_VALUE_LEN) .. "...(truncated len=" .. tostring(#str) .. " hash=" .. hashStringDJB2(str) .. ")"
+	end
+	return str
+end
+
+local function shouldWarnOnce(bucketName: WarnBucketName, dedupKey: string): boolean
+	local bucket = if bucketName == "config" then warnBuckets.config else warnBuckets.solarAura
+	if bucket.seen[dedupKey] then
+		return false
+	end
+	if bucket.count >= MAX_WARNED_PER_BUCKET then
+		if not bucket.capWarned then
+			bucket.capWarned = true
+			warn(string.format("[CrystalManager] Warning dedup cap reached for %s (%d); suppressing further distinct warnings", bucketName, MAX_WARNED_PER_BUCKET))
+		end
+		return false
+	end
+	bucket.seen[dedupKey] = true
+	bucket.count += 1
+	return true
+end
+
+local function warnOnceValue(bucketName: WarnBucketName, scope: string, targetLabel: string, value: unknown, fallbackStr: string)
+	local valueType = typeof(value)
+	local valueStr = safeToString(value)
+	local dedupKey = scope .. ":" .. valueType .. ":" .. valueStr
+	if not shouldWarnOnce(bucketName, dedupKey) then
+		return
+	end
+	local displayStr = if valueType == "string" or string.match(valueStr, '[%c"\\]') ~= nil then string.format("%q", valueStr) else valueStr
+	warn(string.format("[CrystalManager] Invalid %s = %s (%s); falling back to %s", targetLabel, displayStr, valueType, fallbackStr))
+end
+
+warnMalformedEconomyTable = function(value: unknown)
+	warnOnceValue("config", "ECONOMY", "GameConfig.ECONOMY", value, "{}")
+end
+
+warnInvalidAscendMinLifetime = function(value: unknown)
+	warnOnceValue("config", "ASCEND_MIN_LIFETIME", "GameConfig.ECONOMY.ASCEND_MIN_LIFETIME", value, "100000")
+end
+
+local function warnEconomyFallback(key: OptionalEconomyKey, value: unknown, defaultValue: unknown)
+	warnOnceValue("config", key, "GameConfig.ECONOMY." .. key, value, safeToString(defaultValue))
+end
+
+local function warnSolarAuraFallback(value: unknown)
+	warnOnceValue("solarAura", "solarAura", "st.solarAura", value, "1.0")
+end
+
+-- Only widens GameConfig.ECONOMY to { [string]: unknown } for reading the 4 optional keys
+-- not yet declared in GameConfig.luau; all other GameConfig.ECONOMY reads stay strictly typed.
+local function readOptionalEconomyKey(key: OptionalEconomyKey): unknown
+	local econ: unknown = GameConfig.ECONOMY
+	if type(econ) ~= "table" then
+		if econ ~= nil then
+			warnMalformedEconomyTable(econ)
+		end
+		return nil
+	end
+	return (econ :: { [string]: unknown })[key]
+end
+
+local function economyBool(key: OptionalEconomyBoolKey, defaultValue: boolean): boolean
+	local value = readOptionalEconomyKey(key)
+	if type(value) == "boolean" then
+		return value
+	end
+	if value ~= nil then
+		warnEconomyFallback(key, value, defaultValue)
+	end
+	return defaultValue
+end
+
+local function nonnegativeFinite(value: unknown): boolean
+	return type(value) == "number" and value == value and value >= 0 and value < math.huge
+end
+
+local function economyNonnegNumber(key: OptionalEconomyNumberKey, defaultValue: number, maxValue: number?): number
+	local value = readOptionalEconomyKey(key)
+	if not nonnegativeFinite(value) then
+		if value ~= nil then
+			warnEconomyFallback(key, value, defaultValue)
+		end
+		return defaultValue
+	end
+	local num = value :: number
+	if maxValue ~= nil and num > maxValue then
+		warnEconomyFallback(key, value, defaultValue)
+		return defaultValue
+	end
+	return num
+end
+
+-- `main` uses `st.solarAura or 1.0` without clamping finite values in (0, 1).
+-- Guarding only non-finite/non-positive values prevents NaN/Inf/0/-x wipeouts
+-- while remaining compatible with any positive multiplier (including (0, 1)).
+local function getSolarAuraMult(st: any): number
+	if type(st) ~= "table" then
+		return 1.0
+	end
+	local aura: unknown = st.solarAura
+	if aura == nil then
+		return 1.0
+	end
+	if type(aura) ~= "number" or aura ~= aura or aura <= 0 or aura >= math.huge then
+		warnSolarAuraFallback(aura)
+		return 1.0
+	end
+	return aura
+end
+
+-- When `applySolarAura` is true, `solarAura` scales `exactGems` only (not `flatBonus`).
+local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?, applySolarAura: boolean): number
+	if type(st) ~= "table" then return 0 end
 	local hasGolden = (st.perks and st.perks.perk_golden) == true
-	local mult = (1.0 + (st.gemRefiner or 0) + (st.relicGemAdd or 0)) * (hasGolden and 1.5 or 1.0)
-	local addExact = (exactGems or 0) * mult + (flatBonus or 0)
-	if addExact <= 0 then return 0 end
+	local refiner = if type(st.gemRefiner) == "number" and st.gemRefiner == st.gemRefiner and st.gemRefiner > 0 and st.gemRefiner < math.huge then st.gemRefiner else 0
+	local relicAdd = if type(st.relicGemAdd) == "number" and st.relicGemAdd == st.relicGemAdd and st.relicGemAdd > 0 and st.relicGemAdd < math.huge then st.relicGemAdd else 0
+	local mult = (1.0 + refiner + relicAdd) * (hasGolden and 1.5 or 1.0)
+	if applySolarAura then
+		mult *= getSolarAuraMult(st)
+	end
+	local function sanitizeCurrencyBalance(v: unknown): number
+		if type(v) ~= "number" or v ~= v or v < 0 then return 0 end
+		if v >= MAX_SAFE_CURRENCY then return MAX_SAFE_CURRENCY end
+		return v
+	end
+	local scaledGems = if type(exactGems) == "number" and exactGems == exactGems and exactGems > 0 then exactGems * mult else 0
+	local safeFlat = if type(flatBonus) == "number" and flatBonus == flatBonus and flatBonus > 0 then flatBonus else 0
+	local addExact = scaledGems + safeFlat
+	if addExact ~= addExact or addExact <= 0 then return 0 end
+	if not st.isVirtual then
+		local ls = st.player and st.player:FindFirstChild("leaderstats")
+		if not ls then return 0 end
+	end
 	local key = useCloneFrac and "cloneGemFrac" or "gemFrac"
-	local total = (st[key] or 0) + addExact
-	local gain = math.floor(total + 1e-6)
-	st[key] = math.max(0, total - gain)
-	if gain > 0 then addBalance(st, "Gems", gain) end
-	return gain
+	local rawFrac: unknown = st[key]
+	local curFrac = if type(rawFrac) == "number" and rawFrac == rawFrac and rawFrac >= 0 and rawFrac < math.huge then rawFrac else 0
+	if addExact >= MAX_SAFE_CURRENCY or curFrac >= MAX_SAFE_CURRENCY then
+		local before = sanitizeCurrencyBalance(getBalance(st, "Gems"))
+		st[key] = 0
+		addBalance(st, "Gems", MAX_SAFE_CURRENCY)
+		local delta = sanitizeCurrencyBalance(getBalance(st, "Gems")) - before
+		return (delta == delta and delta > 0) and delta or 0
+	end
+	local total = curFrac + addExact
+	local gain = safeCurrencyInt(total + 1e-6, 0)
+	local rem = total - gain
+	if gain >= MAX_SAFE_CURRENCY then
+		st[key] = 0
+	else
+		st[key] = (rem == rem and rem > 0 and rem < math.huge) and rem or 0
+	end
+	if gain > 0 then
+		local before = sanitizeCurrencyBalance(getBalance(st, "Gems"))
+		addBalance(st, "Gems", gain)
+		local after = sanitizeCurrencyBalance(getBalance(st, "Gems"))
+		if after >= MAX_SAFE_CURRENCY then
+			st[key] = 0
+		end
+		local delta = after - before
+		return (delta == delta and delta > 0) and delta or 0
+	end
+	return 0
+end
+
+local function addGemReward(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?): number
+	if type(st) ~= "table" then return 0 end
+	return addGemRewardInternal(st, exactGems, useCloneFrac, flatBonus, economyBool("SOLAR_AURA_APPLIES_TO_GEMS", false))
 end
 _G.AddGemReward = addGemReward
 
@@ -316,10 +588,6 @@ end
 
 -- lastManualClaim is set only by a server-accepted different-room player clear.
 -- Unlike lastManualClear (EchoLink chain state), banking leaves it intact.
-local function nonnegativeFinite(value)
-	return type(value) == "number" and value == value and value >= 0 and value < math.huge
-end
-
 local function economyActivityWithin(st, now, window)
 	local last = st.lastManualClaim
 	return nonnegativeFinite(window) and nonnegativeFinite(last) and last <= now and now - last <= window
@@ -341,7 +609,9 @@ local function bankStreak(st, viaRecall, nowOpt: number?)
 	local bonusMult = 1.0 + math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, heat)
 	local exploreMult = st.relicExploreMult or 1.0
 	local shardMult = 1.0 + (st.astralShards or 0) * (GameConfig.ECONOMY.SHARD_MULT or 0.5)
-	local bankCash = math.floor((st.unbankedRawCash or 0) * (bonusMult - 1.0) * 0.65 * exploreMult * shardMult)
+	-- BANK_EFFICIENCY is a [0, 1] ratio; values outside [0, 1] warn once per distinct invalid value and fall back to 0.65.
+	local bankEff = economyNonnegNumber("BANK_EFFICIENCY", 0.65, 1.0)
+	local bankCash = safeCurrencyInt((st.unbankedRawCash or 0) * (bonusMult - 1.0) * bankEff * exploreMult * shardMult, 0)
 	local bankGems = (heat >= 0.9) and addGemReward(st, heat * 0.75, false, 0) or 0
 	st.bestStreak = math.max(st.bestStreak or 0, bonusMult)
 	local now = nowOpt or os.clock()
@@ -470,10 +740,10 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 		st.unbankedHeat = math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, (st.unbankedHeat or 0) + heatAdd)
 		st.unbankedRawCash = (st.unbankedRawCash or 0) + baseCash * 0.25
 
-		local aura = st.solarAura or 1.0
+		local aura = getSolarAuraMult(st)
 		local flowBonus = (st.flowStacks or 0) * (GameConfig.EVENTS.FLOW_BONUS_PER_STACK or 0.10)
 		local rawCash = baseCash * (1.0 + (st.combo or 0) + (st.comboBonus or 0) + flowBonus) * aura * modCash * stormCash
-		cashGain = math.max(1, math.floor(rawCash * shardMult))
+		cashGain = safeCurrencyInt(rawCash * shardMult, 1)
 		gemGain = addGemReward(st, baseGems * modGem * stormGem, false, 0)
 
 		local flTag = ((st.flowStacks or 0) > 0) and string.format(" FLOW%d", st.flowStacks) or ""
@@ -481,8 +751,8 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 	else
 		local spec = getSpec(st)
 		local activityMult = cloneEconomyMultiplier(st, now)
-		cashGain = math.max(activityMult == 1.0 and 1 or 0, math.floor(baseCash * GameConfig.ECONOMY.CLONE_CLEAR_MULT * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult * activityMult))
-		gemGain = addGemReward(st, baseGems * GameConfig.ECONOMY.CLONE_GEM_MULT * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
+		cashGain = safeCurrencyInt(baseCash * (GameConfig.ECONOMY.CLONE_CLEAR_MULT or 0.25) * spec.payout * getSolarAuraMult(st) * modCash * stormCash * shardMult * activityMult, activityMult == 1.0 and 1 or 0)
+		gemGain = addGemReward(st, baseGems * (GameConfig.ECONOMY.CLONE_GEM_MULT or 0.20) * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
 		multTag = sourceLabel or "Clone"
 	end
 
@@ -721,7 +991,8 @@ local function applyPadEffect(st, def)
 		elseif def.gear == "speed" then st.walkSpeedMult = (st.walkSpeedMult or 1.0) * 1.30
 		elseif def.gear == "cooldown" then st.dashCdMult = (st.dashCdMult or 1.0) * 0.65
 		elseif def.gear == "magnet" then st.playerMagnetMult = (st.playerMagnetMult or 1.0) * 1.55
-		elseif def.gear == "combo" then st.comboBonus = (st.comboBonus or 0) + 0.30; st.comboWindowBonus = (st.comboWindowBonus or 0) + 6.0
+		-- SELF_COMBO_MULT_BONUS values above MAX_SELF_COMBO_MULT_BONUS (100.0) are rejected with a one-time warning and fall back to 0.30 to prevent overflow from extreme tuning values.
+		elseif def.gear == "combo" then st.comboBonus = (st.comboBonus or 0) + economyNonnegNumber("SELF_COMBO_MULT_BONUS", 0.30, MAX_SELF_COMBO_MULT_BONUS); st.comboWindowBonus = (st.comboWindowBonus or 0) + 6.0
 		elseif def.gear == "impulse" then st.impulseMult = (st.impulseMult or 1.0) * 1.20 end
 	elseif def.kind == "utility" then
 		if def.effect == "gemRefiner" then st.gemRefiner = (st.gemRefiner or 0) + (def.mult or 0.30)
@@ -812,7 +1083,7 @@ AscendNowRE.OnServerEvent:Connect(function(plr)
 	refreshPadVisibility(st); updateChamberVisual(st); updateSpecVisual(st)
 	if _G.PushStateSync then _G.PushStateSync(st) end
 	if _G.SavePlayerData then _G.SavePlayerData(plr, true) end
-	RareAlertRE:FireAllClients(string.format("%s ASCENDED! +%d Astral Shards (Global x%.1f!)", plr.Name, gain, 1 + st.astralShards * 0.5), Color3.fromRGB(255, 224, 108))
+	RareAlertRE:FireAllClients(string.format("%s ASCENDED! +%d Astral Shards (Global x%.1f!)", plr.Name, gain, 1 + st.astralShards * (GameConfig.ECONOMY.SHARD_MULT or 0.5)), Color3.fromRGB(255, 224, 108))
 end)
 
 BuyPerkRE.OnServerEvent:Connect(function(plr, perkId)
@@ -928,8 +1199,8 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 		local surveyMult = (firstClear and st.surveyLens) and 1.5 or 1.0
 		local exploreMult = firstClear and (st.relicExploreMult or 1.0) or 1.0
 		local flowBonus = (st.flowStacks or 0) * (GameConfig.EVENTS.FLOW_BONUS_PER_STACK or 0.10)
-		local mult = (1.0 + effCombo + (st.comboBonus or 0) + flowBonus) * (st.solarAura or 1.0) * modCash * stormCash * shardMult * firstMult * surveyMult * exploreMult
-		cashGain = math.max(1, math.floor(baseCash * mult))
+		local mult = (1.0 + effCombo + (st.comboBonus or 0) + flowBonus) * getSolarAuraMult(st) * modCash * stormCash * shardMult * firstMult * surveyMult * exploreMult
+		cashGain = safeCurrencyInt(baseCash * mult, 1)
 		local exactGems = baseGems * (firstClear and 1.5 or 1.0) * modGem * stormGem
 		local flatBonus = (firstClear and hasGolden) and 1.0 or 0
 		gemGain = addGemReward(st, exactGems, false, flatBonus)
@@ -945,8 +1216,11 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 				end
 				if allDone then
 					st.masteredTiers[ti] = true
-					local mCash = math.floor(baseCash * (GameConfig.ECONOMY.TIER_MASTERY_CASH_MULT or 3.0) * shardMult * modCash * stormCash)
-					local mGems = addGemReward(st, math.max(2, baseGems * (GameConfig.ECONOMY.TIER_MASTERY_GEM_MULT or 2.0)) * modGem * stormGem, false, 0)
+					-- SOLAR_AURA_APPLIES_TO_GEMS governs non-mastery gem payouts;
+					-- SOLAR_AURA_APPLIES_TO_MASTERY governs both mastery cash and mastery gems once, never double-multiplied.
+					local masteryAura = economyBool("SOLAR_AURA_APPLIES_TO_MASTERY", false) and getSolarAuraMult(st) or 1.0
+					local mCash = safeCurrencyInt(baseCash * (GameConfig.ECONOMY.TIER_MASTERY_CASH_MULT or 3.0) * shardMult * modCash * stormCash * masteryAura, 0)
+					local mGems = addGemRewardInternal(st, math.max(2, baseGems * (GameConfig.ECONOMY.TIER_MASTERY_GEM_MULT or 2.0)) * modGem * stormGem * masteryAura, false, 0, false)
 					addBalance(st, "Cash", mCash)
 					if not st.isVirtual and st.player and st.player.Parent then
 						RareAlertRE:FireClient(st.player, string.format("TIER %d MASTERED! +$%d +%d◆", ti, mCash, mGems), GameConfig.WORLD_TIERS[ti].color)
@@ -959,7 +1233,7 @@ _G.ClearRoom = function(ownerOrSt, roomId, sourceLabel)
 		st.discoveredBlocks[roomId] = true
 		local spec = getSpec(st)
 		local activityMult = cloneEconomyMultiplier(st, now)
-		cashGain = math.max(activityMult == 1.0 and 1 or 0, math.floor(baseCash * (GameConfig.ECONOMY.CLONE_CLEAR_MULT or 0.25) * spec.payout * (st.solarAura or 1.0) * modCash * stormCash * shardMult * activityMult))
+		cashGain = safeCurrencyInt(baseCash * (GameConfig.ECONOMY.CLONE_CLEAR_MULT or 0.25) * spec.payout * getSolarAuraMult(st) * modCash * stormCash * shardMult * activityMult, activityMult == 1.0 and 1 or 0)
 		gemGain = addGemReward(st, baseGems * (GameConfig.ECONOMY.CLONE_GEM_MULT or 0.20) * (spec.gemMult or 1.0) * modGem * stormGem * activityMult, true, 0)
 		if st.echoLink and not st.onHub and (now - (st.lastManualClear or -999)) <= 45.0 and (st.echoHeatProcs or 0) < 4 then
 			st.unbankedHeat = math.min(GameConfig.ECONOMY.STREAK_CAP or 4.0, (st.unbankedHeat or 0) + 0.05)
@@ -1267,7 +1541,7 @@ local function pushStateSync(st)
 		activeCombo = activeCombo,
 		comboStep = GameConfig.ECONOMY.COMBO_STEP,
 		comboCap = GameConfig.ECONOMY.COMBO_CAP,
-		comboMult = (1.0 + activeCombo + (st.comboBonus or 0) + flowBonus) * (st.solarAura or 1.0) * shardMult * modCash,
+		comboMult = (1.0 + activeCombo + (st.comboBonus or 0) + flowBonus) * getSolarAuraMult(st) * shardMult * modCash,
 		modCash = modCash,
 		modGem = modGem,
 		stormCashMult = (ev and ev.stormCashMult) or 1.0,
@@ -1395,8 +1669,8 @@ local function tickPassiveEconomy(st, now, modCash)
 	if st.incomeRate > 0 and (not tubeNewPolicy or economyActivityWithin(st, now, tubeWindow)) then
 		-- New pad rates are labelled as active rates; no extra legacy 2x multiplier.
 		local kinetic = (not tubeNewPolicy and now < (st.kineticUntil or 0)) and 2.0 or 1.0
-		local mult = kinetic * (st.solarAura or 1.0) * shardMult * modCash
-		addBalance(st, "Cash", math.floor(st.incomeRate * mult))
+		local mult = kinetic * getSolarAuraMult(st) * shardMult * modCash
+		addBalance(st, "Cash", safeCurrencyInt(st.incomeRate * mult, 0))
 	end
 	if st.compoundVault and now >= (st.nextInterestAt or math.huge) then
 		-- Advance even while inactive: no catch-up interest for AFK time.
@@ -1412,9 +1686,9 @@ local function tickPassiveEconomy(st, now, modCash)
 		local bal = getBalance(st, "Cash")
 		local maxTier = math.max(getMaxPlayerTier(st), getMaxCloneTier(st))
 		local roomCash = econ.ROOM_CLEAR_CASH[maxTier] or 60
-		local cap = legacy and math.max(2500, math.floor(roomCash * 1.5)) or math.floor(roomCash * capMult * shardMult)
+		local cap = legacy and math.max(2500, safeCurrencyInt(roomCash * 1.5, 0)) or safeCurrencyInt(roomCash * capMult * shardMult, 0)
 		local rate = legacy and 0.05 or configuredRate
-		local interest = math.min(cap, math.floor(bal * rate))
+		local interest = math.min(cap, safeCurrencyInt(bal * rate, 0))
 		if interest > 0 then addBalance(st, "Cash", interest) end
 	end
 end
