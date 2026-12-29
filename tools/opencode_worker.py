@@ -41,7 +41,7 @@ LUAU_LSP_DEFS = os.environ.get("LUAU_LSP_DEFS", str(Path.home() / ".cache" / "lu
 
 DEFAULT_ACTOR_MODEL = "opencode-go/deepseek-v4.1-flash"
 DEFAULT_CODE_JUDGE_MODEL = "opencode-go/glm-5.3"
-DEFAULT_VISION_JUDGE_MODEL = "opencode-go/kimi-k3.1-pro"
+DEFAULT_VISION_JUDGE_MODEL = "opencode-go/kimi-k3.2-flash"
 DEFAULT_AGY_MODEL = "gemini-4-neon-medium"
 
 MAX_ROLLING_PCT = 60
