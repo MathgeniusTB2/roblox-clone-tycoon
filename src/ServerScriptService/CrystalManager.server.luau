@@ -220,6 +220,7 @@ EquipRelicRE.OnServerEvent:Connect(function(plr, rid)
 end)
 
 local warnMalformedEconomyTable: (value: unknown) -> ()
+local warnInvalidAscendMinLifetime: (value: unknown) -> ()
 
 local function pendingAstralShards(st: any): number
 	if type(st) ~= "table" then
@@ -235,7 +236,15 @@ local function pendingAstralShards(st: any): number
 		end
 		rawMin = nil
 	end
-	local minLife = if type(rawMin) == "number" and rawMin == rawMin and rawMin > 0 and rawMin < math.huge then rawMin else 100000
+	local minLife: number
+	if type(rawMin) == "number" and rawMin == rawMin and rawMin > 0 and rawMin < math.huge then
+		minLife = rawMin
+	else
+		if rawMin ~= nil then
+			warnInvalidAscendMinLifetime(rawMin)
+		end
+		minLife = 100000
+	end
 	local rawLife = st.lifetimeCash
 	local life = if type(rawLife) == "number" and rawLife == rawLife and rawLife > 0 then rawLife else 0
 	local rawEarned = st.totalShardsEarned
@@ -277,14 +286,8 @@ local warnBuckets: { config: WarnBucket, solarAura: WarnBucket } = {
 
 local function hashStringDJB2(str: string): string
 	local hash = 5381
-	local sampleLen = math.min(#str, 4096)
-	for i = 1, sampleLen do
+	for i = 1, #str do
 		hash = (hash * 33 + string.byte(str, i)) % 4294967296
-	end
-	if #str > sampleLen then
-		for i = #str - 255, #str do
-			hash = (hash * 33 + string.byte(str, i)) % 4294967296
-		end
 	end
 	return string.format("%08x", hash)
 end
@@ -330,6 +333,10 @@ end
 
 warnMalformedEconomyTable = function(value: unknown)
 	warnOnceValue("config", "ECONOMY", "GameConfig.ECONOMY", value, "{}")
+end
+
+warnInvalidAscendMinLifetime = function(value: unknown)
+	warnOnceValue("config", "ASCEND_MIN_LIFETIME", "GameConfig.ECONOMY.ASCEND_MIN_LIFETIME", value, "100000")
 end
 
 local function warnEconomyFallback(key: OptionalEconomyKey, value: unknown, defaultValue: unknown)
