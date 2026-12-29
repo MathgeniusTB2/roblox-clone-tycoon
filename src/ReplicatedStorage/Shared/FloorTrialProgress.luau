@@ -311,7 +311,7 @@ local function copyAndValidateCheckpoints(raw: unknown): ({ string }?, string?)
 		return nil, err
 	end
 	local list = raw :: { string }
-	local copied: { string } = table.create(count)
+	local copied: { string } = table.create(count, "")
 	for i = 1, count do
 		copied[i] = list[i]
 	end
@@ -666,7 +666,7 @@ function FloorTrialProgress.getActiveSessionSnapshot(state: State): SessionSnaps
 	if session == nil then
 		return nil
 	end
-	local copiedCheckpoints: { string } = table.create(#session.checkpointIds)
+	local copiedCheckpoints: { string } = table.create(#session.checkpointIds, "")
 	for i = 1, #session.checkpointIds do
 		copiedCheckpoints[i] = session.checkpointIds[i]
 	end
