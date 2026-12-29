@@ -219,12 +219,22 @@ EquipRelicRE.OnServerEvent:Connect(function(plr, rid)
 	recomputeRelicStats(st)
 end)
 
+local warnMalformedEconomyTable: (value: unknown) -> ()
+
 local function pendingAstralShards(st: any): number
 	if type(st) ~= "table" then
 		return 0
 	end
 	local econ: unknown = GameConfig.ECONOMY
-	local rawMin: unknown = if type(econ) == "table" then (econ :: { [string]: unknown }).ASCEND_MIN_LIFETIME else nil
+	local rawMin: unknown
+	if type(econ) == "table" then
+		rawMin = (econ :: { [string]: unknown }).ASCEND_MIN_LIFETIME
+	else
+		if econ ~= nil then
+			warnMalformedEconomyTable(econ)
+		end
+		rawMin = nil
+	end
 	local minLife = if type(rawMin) == "number" and rawMin == rawMin and rawMin > 0 and rawMin < math.huge then rawMin else 100000
 	local rawLife = st.lifetimeCash
 	local life = if type(rawLife) == "number" and rawLife == rawLife and rawLife > 0 then rawLife else 0
@@ -265,13 +275,27 @@ local warnBuckets: { config: WarnBucket, solarAura: WarnBucket } = {
 	solarAura = { seen = {}, count = 0, capWarned = false },
 }
 
+local function hashStringDJB2(str: string): string
+	local hash = 5381
+	local sampleLen = math.min(#str, 4096)
+	for i = 1, sampleLen do
+		hash = (hash * 33 + string.byte(str, i)) % 4294967296
+	end
+	if #str > sampleLen then
+		for i = #str - 255, #str do
+			hash = (hash * 33 + string.byte(str, i)) % 4294967296
+		end
+	end
+	return string.format("%08x", hash)
+end
+
 local function safeToString(value: unknown): string
 	local ok, str = pcall(tostring, value)
 	if not ok or type(str) ~= "string" then
 		return "<unstringifiable " .. typeof(value) .. ">"
 	end
 	if #str > MAX_WARN_VALUE_LEN then
-		return string.sub(str, 1, MAX_WARN_VALUE_LEN) .. "...(truncated len=" .. tostring(#str) .. ")"
+		return string.sub(str, 1, MAX_WARN_VALUE_LEN) .. "...(truncated len=" .. tostring(#str) .. " hash=" .. hashStringDJB2(str) .. ")"
 	end
 	return str
 end
@@ -304,7 +328,7 @@ local function warnOnceValue(bucketName: WarnBucketName, scope: string, targetLa
 	warn(string.format("[CrystalManager] Invalid %s = %s (%s); falling back to %s", targetLabel, displayStr, valueType, fallbackStr))
 end
 
-local function warnMalformedEconomyTable(value: unknown)
+warnMalformedEconomyTable = function(value: unknown)
 	warnOnceValue("config", "ECONOMY", "GameConfig.ECONOMY", value, "{}")
 end
 
