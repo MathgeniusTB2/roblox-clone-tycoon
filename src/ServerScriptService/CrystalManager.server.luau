@@ -710,8 +710,17 @@ AbilityUseRE.OnServerEvent:Connect(function(plr, kind)
 	end
 end)
 
+local function isLiveCrystalInstance(value: unknown): boolean
+	if typeof(value) ~= "Instance" then
+		return false
+	end
+	local crystal = value :: Instance
+	return crystal:IsA("BasePart") and crystal.Parent ~= nil
+end
+
 _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 	local st = resolveState(ownerOrSt)
+	if not isLiveCrystalInstance(crystal) then return false end
 	if not st or not st.dataLoaded or not crystal or not crystal.Parent or crystal:GetAttribute("Claimed") then return false end
 	crystal:SetAttribute("Claimed", true)
 	local baseCash = crystal:GetAttribute("Cash") or 20
