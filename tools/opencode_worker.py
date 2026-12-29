@@ -406,11 +406,12 @@ def run_llm(backend: str, model: str, prompt: str, cwd: Path, timeout: int, file
 
 
 def _normalize_lsp_diag(line: str):
-    """Normalize a luau-lsp diagnostic by stripping line/col numbers so line shifts don't false-fail."""
+    """Normalize a luau-lsp diagnostic by stripping line/col numbers and synthetic type IDs (t11 -> tN)."""
     m = re.search(r"([^\s/\\]+\.luau).*?(TypeError|SyntaxError):\s*(.+)$", line)
     if not m:
         return None
-    return (m.group(1), m.group(2), m.group(3).strip())
+    msg = re.sub(r"\bt\d+\b", "tN", m.group(3).strip())
+    return (m.group(1), m.group(2), msg)
 
 
 def _repo_git_lock():
@@ -881,6 +882,8 @@ def main() -> int:
                 timeout=20,
             )
             pr_url = pr_view.strip() if rc2 == 0 else ""
+        if not pr_url:
+            raise RuntimeError(f"Failed to create or locate PR URL for {branch}; refusing to mark in_review.")
 
         res_ir = oracle_op({
             "op": "in_review",
