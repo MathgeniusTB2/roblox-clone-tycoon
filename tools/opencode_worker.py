@@ -294,7 +294,7 @@ def oracle_op(payload: dict) -> dict:
 
 def path_allowed(rel: str, allowed_paths) -> bool:
     rp = posixpath.normpath(rel.replace("\\", "/").lstrip("/"))
-    if not rp or rp.startswith("../") or rp == "..":
+    if not rp or rp == "." or rp.startswith("../") or rp == "..":
         return False
     for pat in allowed_paths:
         pat = pat.replace("\\", "/").lstrip("/")
@@ -759,12 +759,7 @@ def main() -> int:
                 continue
 
             has_png = any(f.endswith(".png") for f in changed) or task["lane"] == "blender"
-            if args.judge_model:
-                j_model = args.judge_model
-            elif args.backend == "agy":
-                j_model = DEFAULT_VISION_JUDGE_MODEL if has_png else DEFAULT_CODE_JUDGE_MODEL
-            else:
-                j_model = DEFAULT_VISION_JUDGE_MODEL if has_png else DEFAULT_CODE_JUDGE_MODEL
+            j_model = args.judge_model or (DEFAULT_VISION_JUDGE_MODEL if has_png else DEFAULT_CODE_JUDGE_MODEL)
             j_backend = "opencode" if j_model.startswith("opencode-go/") else args.backend
 
             log(f"Round {rnd}: Deterministic gate PASS. Running FRESH Cross-Family Blind Judge ({j_backend}/{j_model})...")
