@@ -221,7 +221,7 @@ def get_changed_files(wt: Path):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--lane", choices=["blender", "code"], default="blender")
+    ap.add_argument("--lane", choices=["all", "blender", "code", "concept", "pm"], default="all")
     ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--worker-id", default="opencode-go-local")
     ap.add_argument("--timeout", type=int, default=1800, help="Actor timeout in seconds (default 30m)")
@@ -239,8 +239,9 @@ def main() -> int:
     if not check_go_quota():
         return 0
 
-    log(f"Claiming next task from Oracle (lane={args.lane}, model={args.model})...")
-    claim = oracle_op({"op": "claim", "lanes": [args.lane], "worker_id": args.worker_id})
+    lanes = ["code", "blender"] if args.lane == "all" else [args.lane]
+    log(f"Claiming next task from Oracle (lanes={lanes}, model={args.model})...")
+    claim = oracle_op({"op": "claim", "lanes": lanes, "worker_id": args.worker_id})
     if not claim.get("claimed"):
         log(f"No claimable tasks in lane={args.lane}.")
         return 0
