@@ -26,7 +26,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REPO_SLUG = "MathgeniusTB2/roblox-clone-tycoon"
 ORACLE_HOST = os.environ.get("SWARM_ORACLE_HOST", "oracle")
-LOCK_PATH = "/tmp/opencode-go-worker.lock"
+LOCK_DIR = "/tmp"
 ISOLATED_CONFIG = str(REPO_ROOT / "tools" / "opencode_worker_config.jsonc")
 
 DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash"
@@ -228,11 +228,12 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="Claim, create worktree, heartbeat, and release cleanly")
     args = ap.parse_args()
 
-    lock_f = open(LOCK_PATH, "w")
+    lock_path = f"{LOCK_DIR}/opencode-go-worker-{args.worker_id}.lock"
+    lock_f = open(lock_path, "w")
     try:
         fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        log("Another opencode_worker instance is already running; exiting.")
+        log(f"Worker {args.worker_id} is already running; exiting.")
         return 0
 
     if not check_go_quota():
