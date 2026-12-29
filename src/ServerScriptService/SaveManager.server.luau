@@ -14,7 +14,7 @@ local loadingLocks: { [number]: boolean } = {}
 local playerLoadedRev: { [number]: number } = {}
 local activeSaveCount = 0
 local MAX_EXACT_INT = 9007199254740991 -- 2^53 - 1 (exact IEEE-754 integer bound)
-local FINAL_LOCK_WAIT_SEC = 18.0
+local FINAL_LOCK_WAIT_SEC = 8.0
 local serverSessionId = "s_" .. tostring(math.floor(os.time())) .. "_" .. tostring(math.floor(os.clock() * 1e6) % 1000000000)
 
 type SavePayload = {
@@ -147,13 +147,18 @@ local function validateMasteredTiers(tbl: any): (boolean, string?)
 	if typeof(tbl) ~= "table" then
 		return false, "non-table masteredTiers"
 	end
+	local countKeys = 0
 	for k, v in pairs(tbl) do
+		countKeys += 1
 		if typeof(k) ~= "number" or k < 1 or k > 5 or k % 1 ~= 0 then
 			return false, "invalid index in masteredTiers"
 		end
 		if typeof(v) ~= "boolean" then
 			return false, "non-boolean element in masteredTiers"
 		end
+	end
+	if countKeys ~= #tbl then
+		return false, "sparse array in masteredTiers"
 	end
 	return true, nil
 end
@@ -196,14 +201,14 @@ local function validateStoredRecord(data: any): (boolean, string?)
 	local fracFields = { "gemFrac", "cloneGemFrac" }
 	for _, field in ipairs(fracFields) do
 		local raw = data[field]
-		if raw ~= nil and not isFiniteUnitFrac(raw) then
+		if raw ~= nil and not isFiniteNonnegNumber(raw) then
 			return false, "corrupted fractional field '" .. field .. "'"
 		end
 	end
 	local intFields = { "cash", "gems", "crystals", "totalPlayerClears", "ascensionCount" }
 	for _, field in ipairs(intFields) do
 		local raw = data[field]
-		if raw ~= nil and not isFiniteExactNonnegInt(raw) then
+		if raw ~= nil and not isFiniteAccountNumber(raw) then
 			return false, "corrupted integer field '" .. field .. "'"
 		end
 	end
@@ -502,11 +507,11 @@ local function savePlayer(plr: any, isFinal: boolean?)
 		local astralShardsOk = isFiniteAccountNumber(st.astralShards)
 		local totalShardsEarnedOk = isFiniteAccountNumber(st.totalShardsEarned)
 		local lifetimeCashOk = isFiniteAccountNumber(st.lifetimeCash)
-		local gemFracOk = isFiniteUnitFrac(st.gemFrac)
-		local cloneGemFracOk = isFiniteUnitFrac(st.cloneGemFrac)
-		local totalPlayerClearsOk = isFiniteExactNonnegInt(st.totalPlayerClears)
+		local gemFracOk = isFiniteNonnegNumber(st.gemFrac)
+		local cloneGemFracOk = isFiniteNonnegNumber(st.cloneGemFrac)
+		local totalPlayerClearsOk = isFiniteAccountNumber(st.totalPlayerClears)
 		local bestStreakOk = isFiniteAccountNumber(st.bestStreak)
-		local ascensionCountOk = isFiniteExactNonnegInt(st.ascensionCount)
+		local ascensionCountOk = isFiniteAccountNumber(st.ascensionCount)
 		local safeAstralShards = if astralShardsOk then st.astralShards else 0
 		local safeTotalShardsEarned = math.max(if totalShardsEarnedOk then st.totalShardsEarned else 0, safeAstralShards)
 		local safeLifetimeCash = math.max(if lifetimeCashOk then st.lifetimeCash else 0, cashVal or 0)
@@ -538,17 +543,17 @@ local function savePlayer(plr: any, isFinal: boolean?)
 			perks = perksList,
 			unbankedHeat = safeUnbankedHeat,
 			unbankedRawCash = safeUnbankedRawCash,
-			gemFrac = if gemFracOk then st.gemFrac else 0,
-			cloneGemFrac = if cloneGemFracOk then st.cloneGemFrac else 0,
+			gemFrac = if gemFracOk then math.clamp(st.gemFrac, 0, 1) else 0,
+			cloneGemFrac = if cloneGemFracOk then math.clamp(st.cloneGemFrac, 0, 1) else 0,
 			worldSeed = worldSeed,
 			discoveredBlocks = discList,
 			playerClearedBlocks = pClrList,
 			masteredTiers = mastery,
 			roomClearCd = cds,
 			lastClearedRoomId = lastClearedRoomId,
-			totalPlayerClears = if totalPlayerClearsOk then st.totalPlayerClears else 0,
+			totalPlayerClears = if totalPlayerClearsOk then math.floor(st.totalPlayerClears) else 0,
 			bestStreak = if bestStreakOk then st.bestStreak else 0,
-			ascensionCount = if ascensionCountOk then st.ascensionCount else 0,
+			ascensionCount = if ascensionCountOk then math.floor(st.ascensionCount) else 0,
 			ts = nowEpoch,
 		}
 		local expectedRev = playerLoadedRev[userId] or 0
@@ -577,16 +582,16 @@ local function savePlayer(plr: any, isFinal: boolean?)
 						return nil
 					end
 					if cashVal == nil then
-						nextPayload.cash = if old.cash ~= nil then old.cash else 0
+						nextPayload.cash = if old.cash ~= nil then math.floor(old.cash) else 0
 						if old.lifetimeCash ~= nil then
 							nextPayload.lifetimeCash = math.max(nextPayload.lifetimeCash, old.lifetimeCash)
 						end
 					end
 					if gemsVal == nil then
-						nextPayload.gems = if old.gems ~= nil then old.gems else 0
+						nextPayload.gems = if old.gems ~= nil then math.floor(old.gems) else 0
 					end
 					if crystalsVal == nil then
-						nextPayload.crystals = if old.crystals ~= nil then old.crystals else 0
+						nextPayload.crystals = if old.crystals ~= nil then math.floor(old.crystals) else 0
 					end
 					if not astralShardsOk then
 						nextPayload.astralShards = if old.astralShards ~= nil then old.astralShards else 0
@@ -598,19 +603,19 @@ local function savePlayer(plr: any, isFinal: boolean?)
 						nextPayload.lifetimeCash = if old.lifetimeCash ~= nil then old.lifetimeCash else 0
 					end
 					if not gemFracOk then
-						nextPayload.gemFrac = if old.gemFrac ~= nil then old.gemFrac else 0
+						nextPayload.gemFrac = if old.gemFrac ~= nil then math.clamp(old.gemFrac, 0, 1) else 0
 					end
 					if not cloneGemFracOk then
-						nextPayload.cloneGemFrac = if old.cloneGemFrac ~= nil then old.cloneGemFrac else 0
+						nextPayload.cloneGemFrac = if old.cloneGemFrac ~= nil then math.clamp(old.cloneGemFrac, 0, 1) else 0
 					end
 					if not totalPlayerClearsOk then
-						nextPayload.totalPlayerClears = if old.totalPlayerClears ~= nil then old.totalPlayerClears else 0
+						nextPayload.totalPlayerClears = if old.totalPlayerClears ~= nil then math.floor(old.totalPlayerClears) else 0
 					end
 					if not bestStreakOk then
 						nextPayload.bestStreak = if old.bestStreak ~= nil then old.bestStreak else 0
 					end
 					if not ascensionCountOk then
-						nextPayload.ascensionCount = if old.ascensionCount ~= nil then old.ascensionCount else 0
+						nextPayload.ascensionCount = if old.ascensionCount ~= nil then math.floor(old.ascensionCount) else 0
 					end
 					if not pairOk then
 						local _, oldRaw, oldHeat = validateUnbankedPair(old.unbankedRawCash, old.unbankedHeat)
@@ -650,6 +655,16 @@ local function savePlayer(plr: any, isFinal: boolean?)
 					end
 					if not worldSeedOk and old.worldSeed ~= nil then
 						nextPayload.worldSeed = old.worldSeed
+						nextPayload.discoveredBlocks = if typeof(old.discoveredBlocks) == "table" then table.clone(old.discoveredBlocks) else {}
+						nextPayload.playerClearedBlocks = if typeof(old.playerClearedBlocks) == "table" then table.clone(old.playerClearedBlocks) else {}
+						local oldMastery = { false, false, false, false, false }
+						if typeof(old.masteredTiers) == "table" then
+							for i = 1, 5 do
+								oldMastery[i] = (old.masteredTiers[i] == true)
+							end
+						end
+						nextPayload.masteredTiers = oldMastery
+						nextPayload.roomClearCd = if typeof(old.roomClearCd) == "table" then sanitizeCooldowns(old.roomClearCd, nowEpoch) else {}
 					end
 					if not lastRoomOk and old.lastClearedRoomId ~= nil then
 						nextPayload.lastClearedRoomId = old.lastClearedRoomId
@@ -1103,35 +1118,17 @@ local function loadPlayer(plr: any, st: any)
 			local _, safeRaw, safeHeat = validateUnbankedPair(data.unbankedRawCash, data.unbankedHeat)
 			validatedUnbankedRawCash = safeRaw
 			validatedUnbankedHeat = safeHeat
-			validatedCash = if data.cash ~= nil then data.cash else 0
-			validatedGems = if data.gems ~= nil then data.gems else 0
-			validatedCrystals = if data.crystals ~= nil then data.crystals else 0
+			validatedCash = if data.cash ~= nil then math.floor(data.cash) else 0
+			validatedGems = if data.gems ~= nil then math.floor(data.gems) else 0
+			validatedCrystals = if data.crystals ~= nil then math.floor(data.crystals) else 0
 			validatedAstralShards = if data.astralShards ~= nil then data.astralShards else 0
-			if data.totalShardsEarned == nil then
-				validatedTotalShardsEarned = validatedAstralShards
-			else
-				validatedTotalShardsEarned = data.totalShardsEarned
-				if validatedAstralShards > validatedTotalShardsEarned then
-					warn("[SaveManager] Invalid shards domain (held > earned) for " .. plrName .. "; failing closed")
-					st.dataLoaded = false
-					return
-				end
-			end
-			if data.lifetimeCash == nil then
-				validatedLifetimeCash = validatedCash
-			else
-				validatedLifetimeCash = data.lifetimeCash
-				if validatedCash > validatedLifetimeCash then
-					warn("[SaveManager] Invalid cash domain (cash > lifetimeCash) for " .. plrName .. "; failing closed")
-					st.dataLoaded = false
-					return
-				end
-			end
-			validatedGemFrac = if data.gemFrac ~= nil then data.gemFrac else 0
-			validatedCloneGemFrac = if data.cloneGemFrac ~= nil then data.cloneGemFrac else 0
-			validatedTotalPlayerClears = if data.totalPlayerClears ~= nil then data.totalPlayerClears else 0
+			validatedTotalShardsEarned = if data.totalShardsEarned ~= nil then math.max(data.totalShardsEarned, validatedAstralShards) else validatedAstralShards
+			validatedLifetimeCash = if data.lifetimeCash ~= nil then math.max(data.lifetimeCash, validatedCash) else validatedCash
+			validatedGemFrac = if data.gemFrac ~= nil then math.clamp(data.gemFrac, 0, 1) else 0
+			validatedCloneGemFrac = if data.cloneGemFrac ~= nil then math.clamp(data.cloneGemFrac, 0, 1) else 0
+			validatedTotalPlayerClears = if data.totalPlayerClears ~= nil then math.floor(data.totalPlayerClears) else 0
 			validatedBestStreak = if data.bestStreak ~= nil then data.bestStreak else 0
-			validatedAscensionCount = if data.ascensionCount ~= nil then data.ascensionCount else 0
+			validatedAscensionCount = if data.ascensionCount ~= nil then math.floor(data.ascensionCount) else 0
 		end
 		-- Pre-check leaderstats children and GameConfig before mutating state so missing dependencies fail closed cleanly
 		local ls: any = nil
