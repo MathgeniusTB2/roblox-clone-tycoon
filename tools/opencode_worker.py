@@ -292,9 +292,10 @@ def main() -> int:
         env = os.environ.copy()
         env["OPENCODE_CONFIG"] = ISOLATED_CONFIG
 
-        log(f"Running OpenCode Go actor ({args.model})...")
+        opencode_bin = shutil.which("opencode-native") or shutil.which("opencode") or "opencode-native"
+        log(f"Running OpenCode Go actor ({opencode_bin}, {args.model})...")
         rc, out, err = run_cmd(
-            ["nice", "-n", "15", "opencode", "run", "--model", args.model, "--auto", "--archived", prompt],
+            ["nice", "-n", "15", opencode_bin, "run", "--model", args.model, "--auto", "--archived", prompt],
             cwd=wt,
             env=env,
             timeout=args.timeout,
