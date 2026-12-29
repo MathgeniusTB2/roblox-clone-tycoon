@@ -345,7 +345,7 @@ def cleanup_build_artifacts(wt: Path) -> None:
             jp.unlink()
 
 
-def run_llm(backend: str, model: str, prompt: str, cwd: Path, timeout: int, files=None, readonly_cwd: bool = False):
+def run_llm(backend: str, model: str, prompt: str, cwd: Path, timeout: int, files=None, readonly_cwd: bool = False, allow_unsandboxed: bool = False):
     env = os.environ.copy()
     env["OPENCODE_CONFIG"] = ISOLATED_CONFIG
     home = Path.home()
@@ -402,6 +402,8 @@ def run_llm(backend: str, model: str, prompt: str, cwd: Path, timeout: int, file
         cmd.extend(inner)
         return run_cmd(cmd, cwd=cwd, env=env, timeout=timeout)
 
+    if not allow_unsandboxed:
+        raise RuntimeError("bwrap sandbox binary not found; refusing unsandboxed execution (pass --allow-unsandboxed to override).")
     return run_cmd(inner, cwd=cwd, env=env, timeout=timeout)
 
 
@@ -473,7 +475,7 @@ def _find_pil_python() -> str:
     return "/usr/bin/python3"
 
 
-def run_deterministic_gate(wt: Path, changed: list, scope_files: list, allowed: list, lane: str, allow_empty_audit: bool = False):
+def run_deterministic_gate(wt: Path, changed: list, scope_files: list, allowed: list, lane: str, base_sha: str, allow_empty_audit: bool = False):
     """Default-FAIL deterministic gate: scope + check_luau.sh + race-free differential luau-lsp + mandatory visual check."""
     if not changed:
         if allow_empty_audit:
@@ -497,21 +499,23 @@ def run_deterministic_gate(wt: Path, changed: list, scope_files: list, allowed: 
         if not ok_c:
             return False, f"luau-lsp gate error: {err_c}"
         if cand_counts:
-            # Race-free baseline: inspect origin/main in an isolated temporary detached worktree
-            base_counts = collections.Counter()
+            # Race-free baseline: inspect pinned base_sha in an isolated temporary detached worktree
+            base_counts = None
             base_wt = Path(tempfile.mkdtemp(prefix="opencode-base-lsp-"))
             try:
                 with _repo_git_lock():
-                    rc_b, _, _ = run_cmd(
-                        ["git", "worktree", "add", "--force", "--detach", str(base_wt), "origin/main"],
+                    rc_b, _, err_b = run_cmd(
+                        ["git", "worktree", "add", "--force", "--detach", str(base_wt), base_sha],
                         cwd=REPO_ROOT,
                         timeout=30,
                     )
-                if rc_b == 0:
-                    base_targets = ["src/"] + [f for f in luau_files if not f.startswith("src/") and (base_wt / f).is_file()]
-                    ok_b, bc, _ = _run_luau_lsp(base_wt, base_targets)
-                    if ok_b and bc is not None:
-                        base_counts = bc
+                if rc_b != 0:
+                    return False, f"luau-lsp baseline worktree failed for {base_sha[:10]}: {err_b[:200]}"
+                base_targets = ["src/"] + [f for f in luau_files if not f.startswith("src/") and (base_wt / f).is_file()]
+                ok_b, bc, err_l = _run_luau_lsp(base_wt, base_targets)
+                if not ok_b or bc is None:
+                    return False, f"luau-lsp baseline analysis failed for {base_sha[:10]}: {err_l}"
+                base_counts = bc
             finally:
                 with _repo_git_lock():
                     run_cmd(["git", "worktree", "remove", "--force", str(base_wt)], cwd=REPO_ROOT, timeout=20)
@@ -608,13 +612,13 @@ def _collect_target_file_snapshots(wt: Path, allowed: list, changed: list, max_c
     return "\n".join(chunks)
 
 
-def run_blind_harsh_judge(backend: str, judge_model: str, wt: Path, task: dict, changed: list, timeout: int) -> dict:
+def run_blind_harsh_judge(backend: str, judge_model: str, wt: Path, task: dict, changed: list, base_sha: str, timeout: int, allow_unsandboxed: bool = False) -> dict:
     diff_out = ""
     if changed:
         existing_changed = [f for f in changed if (wt / f).exists()]
         if existing_changed:
             run_cmd(["git", "add", "-N", "--"] + existing_changed, cwd=wt, timeout=15)
-        _, diff_out, _ = run_cmd(["git", "diff", "origin/main", "--"] + changed, cwd=wt, timeout=20)
+        _, diff_out, _ = run_cmd(["git", "diff", base_sha, "--"] + changed, cwd=wt, timeout=20)
         run_cmd(["git", "reset", "--quiet"], cwd=wt, timeout=15)
 
     diff_excerpt = diff_out[:24000]
@@ -645,7 +649,7 @@ def run_blind_harsh_judge(backend: str, judge_model: str, wt: Path, task: dict, 
         "{\"score\": 0.0, \"blocking_defects\": 0, \"structural\": false, \"defects\": [\"concrete defect 1\"], \"summary\": \"1-2 sentence audit summary\"}\n"
     )
 
-    rc, out, err = run_llm(backend, judge_model, judge_prompt, cwd=wt, timeout=min(timeout, 420), files=pngs, readonly_cwd=True)
+    rc, out, err = run_llm(backend, judge_model, judge_prompt, cwd=wt, timeout=min(timeout, 420), files=pngs, readonly_cwd=True, allow_unsandboxed=allow_unsandboxed)
     if rc != 0 and not out.strip():
         return {
             "score": 0.0,
@@ -669,6 +673,7 @@ def main() -> int:
     ap.add_argument("--worker-id", default="opencode-go-local")
     ap.add_argument("--max-rounds", type=int, default=MAX_ROUNDS)
     ap.add_argument("--timeout", type=int, default=1500, help="Per-round actor timeout in seconds (default 25m)")
+    ap.add_argument("--allow-unsandboxed", action="store_true", help="Allow running without bwrap if bwrap is absent")
     ap.add_argument("--dry-run", action="store_true", help="Claim, create worktree, heartbeat, and release cleanly")
     args = ap.parse_args()
 
@@ -721,6 +726,11 @@ def main() -> int:
             if rc != 0:
                 raise RuntimeError(f"git worktree add failed: {err}")
 
+        _, base_sha_out, _ = run_cmd(["git", "rev-parse", "HEAD"], cwd=wt, timeout=15)
+        base_sha = base_sha_out.strip()
+        if not base_sha:
+            raise RuntimeError("Could not resolve pinned base_sha in worktree")
+
         hb = oracle_op({"op": "heartbeat", "task_id": tid, "claim_token": tok})
         if not hb.get("ok"):
             raise RuntimeError("Lease heartbeat failed")
@@ -745,9 +755,14 @@ def main() -> int:
                 raise RuntimeError("Lost Oracle lease before round " + str(rnd))
 
             if mode == "rebuild":
-                log(f"Round {rnd}: REBUILD FROM SCRATCH (resetting worktree to origin/main)")
+                log(f"Round {rnd}: REBUILD FROM SCRATCH (resetting worktree to latest origin/main)")
+                with _repo_git_lock():
+                    run_cmd(["git", "fetch", "origin", "main"], cwd=REPO_ROOT, timeout=30)
                 run_cmd(["git", "reset", "--hard", "origin/main"], cwd=wt, timeout=20)
                 run_cmd(["git", "clean", "-fd"], cwd=wt, timeout=20)
+                _, new_base, _ = run_cmd(["git", "rev-parse", "HEAD"], cwd=wt, timeout=15)
+                if new_base.strip():
+                    base_sha = new_base.strip()
 
             defect_block = ""
             if last_defects:
@@ -772,7 +787,7 @@ def main() -> int:
             )
 
             log(f"Round {rnd}/{args.max_rounds}: Running FRESH Actor ({args.backend}/{actor_model}, mode={mode})...")
-            rc, _, err = run_llm(args.backend, actor_model, actor_prompt, cwd=wt, timeout=args.timeout)
+            rc, _, err = run_llm(args.backend, actor_model, actor_prompt, cwd=wt, timeout=args.timeout, allow_unsandboxed=args.allow_unsandboxed)
             hb_post = oracle_op({"op": "heartbeat", "task_id": tid, "claim_token": tok})
             if not hb_post.get("ok"):
                 raise RuntimeError("Lost Oracle lease after actor round " + str(rnd))
@@ -785,7 +800,7 @@ def main() -> int:
             changed, scope_files = get_changed_files(wt)
 
             ok_det, det_msg = run_deterministic_gate(
-                wt, changed, scope_files, allowed, task["lane"], allow_empty_audit=is_requeued_audit
+                wt, changed, scope_files, allowed, task["lane"], base_sha, allow_empty_audit=is_requeued_audit
             )
             if not ok_det:
                 log(f"Round {rnd}: DETERMINISTIC GATE FAILED -> {det_msg[:220]}")
@@ -798,7 +813,7 @@ def main() -> int:
             j_backend = "opencode" if j_model.startswith("opencode-go/") else args.backend
 
             log(f"Round {rnd}: Deterministic gate PASS. Running FRESH Cross-Family Blind Judge ({j_backend}/{j_model})...")
-            verdict = run_blind_harsh_judge(j_backend, j_model, wt, task, changed, args.timeout)
+            verdict = run_blind_harsh_judge(j_backend, j_model, wt, task, changed, base_sha, args.timeout, allow_unsandboxed=args.allow_unsandboxed)
             score = verdict["score"]
             blocking = verdict["blocking_defects"]
             log(f"Round {rnd}: Blind Judge -> score={score}/{target_score}, blocking={blocking}, structural={verdict['structural']}")
