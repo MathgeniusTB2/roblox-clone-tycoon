@@ -49,10 +49,10 @@ do
 	sky.SkyboxLf = "rbxassetid://679786679"
 	sky.SunAngularSize = 4; sky.MoonAngularSize = 7
 	local bloom = Instance.new("BloomEffect", Lighting)
-	bloom.Intensity = 0.04; bloom.Size = 8; bloom.Threshold = 2.6
+	bloom.Intensity = 0.03; bloom.Size = 8; bloom.Threshold = 2.8
 	local cc = Instance.new("ColorCorrectionEffect", Lighting)
-	cc.Saturation = 0.08; cc.Contrast = 0.06; cc.Brightness = -0.01
-	cc.TintColor = Color3.fromRGB(255, 251, 244)
+	cc.Saturation = 0.06; cc.Contrast = 0.06; cc.Brightness = -0.02
+	cc.TintColor = Color3.fromRGB(255, 249, 238)
 	local sr = Instance.new("SunRaysEffect", Lighting)
 	sr.Intensity = 0.0; sr.Spread = 0.3
 end
@@ -323,22 +323,22 @@ local function tagPulse(p, speed, amp, mode, altCol, phase)
 	CollectionService:AddTag(p, "BaseAnimPulse")
 end
 
--- Unified rounded dark-slate & brushed-brass pill signage (LightInfluence=0.12)
+-- Unified rounded dark-slate & brushed-brass pill signage (tuned LightInfluence=0.12 for Realistic readability)
 local function addRoundedPlaque(part, face, text, accentCol)
 	local sg = Instance.new("SurfaceGui", part)
 	sg.Face = face; sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud; sg.PixelsPerStud = 42
 	sg.LightInfluence = 0.12; sg.AlwaysOnTop = false
 	local bg = Instance.new("Frame", sg); bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = Color3.fromRGB(16, 22, 34); bg.BackgroundTransparency = 0.06
+	bg.BackgroundColor3 = Color3.fromRGB(20, 26, 38); bg.BackgroundTransparency = 0.10
 	Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 14)
 	local pad = Instance.new("UIPadding", bg)
 	pad.PaddingLeft = UDim.new(0, 10); pad.PaddingRight = UDim.new(0, 10)
 	pad.PaddingTop = UDim.new(0, 6); pad.PaddingBottom = UDim.new(0, 6)
-	local st = Instance.new("UIStroke", bg); st.Color = accentCol or BRASS; st.Thickness = 1.2; st.Transparency = 0.42
-	local tl = Instance.new("TextLabel", bg); tl.Size = UDim2.fromScale(1, 1); tl.Position = UDim2.new(0, 0, 0, 0)
+	local st = Instance.new("UIStroke", bg); st.Color = accentCol or BRASS; st.Thickness = 1.0; st.Transparency = 0.45
+	local tl = Instance.new("TextLabel", bg); tl.Size = UDim2.fromScale(1, 1); tl.Position = UDim2.fromScale(0, 0)
 	tl.BackgroundTransparency = 1; tl.Font = Enum.Font.GothamBold; tl.TextScaled = true
-	tl.TextStrokeTransparency = 0.92; tl.TextStrokeColor3 = Color3.fromRGB(8, 12, 18)
-	tl.TextColor3 = Color3.fromRGB(240, 236, 224); tl.Text = text
+	tl.TextStrokeTransparency = 0.92; tl.TextStrokeColor3 = Color3.fromRGB(10, 14, 22)
+	tl.TextColor3 = Color3.fromRGB(236, 234, 226); tl.Text = text
 end
 
 local function makeCypressUrn(parent, cf)
@@ -362,6 +362,9 @@ local function makeRopeBeam(parent, pA, offA, pB, offB)
 end
 
 local REQ_ANY_HINTS = {
+	chamber_unlock = "via Dash or Strider Boots",
+	vault_tube_1 = "via Dash or Strider Boots",
+	vault_scout = "via Dash or Strider Boots",
 	launcher_t2 = "via Dash or Dasher",
 	launcher_t3 = "via Leap or Leaper",
 	launcher_t4 = "via Grapple or Grappler",
@@ -381,7 +384,7 @@ local EAST_CONDUIT_COLOR = {
 
 -- Index pad positions by id for crisp local conduit strips
 local PAD_POS_BY_ID = {}
-for _, d in ipairs(GameConfig.BASE_PADS) do
+for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do
 	PAD_POS_BY_ID[d.id] = d.pos
 end
 
@@ -644,16 +647,16 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 	local vbb = Instance.new("BillboardGui", vat)
 	vbb.Name = "VatGui"; vbb.Size = UDim2.new(13.0, 0, 3.0, 0); vbb.StudsOffset = Vector3.new(0, 12.2, 0); vbb.MaxDistance = 140; vbb.AlwaysOnTop = false; vbb.LightInfluence = 0.12
 	local vbg = Instance.new("Frame", vbb); vbg.Size = UDim2.fromScale(1, 1)
-	vbg.BackgroundColor3 = Color3.fromRGB(16, 22, 34); vbg.BackgroundTransparency = 0.06
+	vbg.BackgroundColor3 = Color3.fromRGB(20, 26, 38); vbg.BackgroundTransparency = 0.10
 	Instance.new("UICorner", vbg).CornerRadius = UDim.new(0, 8)
 	local vpad = Instance.new("UIPadding", vbg)
-	vpad.PaddingLeft = UDim.new(0, 10); vpad.PaddingRight = UDim.new(0, 10)
-	vpad.PaddingTop = UDim.new(0, 6); vpad.PaddingBottom = UDim.new(0, 6)
-	local vst = Instance.new("UIStroke", vbg); vst.Color = BRASS; vst.Thickness = 1.2; vst.Transparency = 0.42
+	vpad.PaddingLeft = UDim.new(0, 8); vpad.PaddingRight = UDim.new(0, 8)
+	vpad.PaddingTop = UDim.new(0, 5); vpad.PaddingBottom = UDim.new(0, 5)
+	local vst = Instance.new("UIStroke", vbg); vst.Color = BRASS; vst.Thickness = 1.0; vst.Transparency = 0.45
 	local vtl = Instance.new("TextLabel", vbg); vtl.Name = "Title"
-	vtl.Size = UDim2.fromScale(1, 1); vtl.Position = UDim2.new(0, 0, 0, 0); vtl.BackgroundTransparency = 1
-	vtl.Font = Enum.Font.GothamBold; vtl.TextScaled = true; vtl.TextColor3 = Color3.fromRGB(238, 220, 152)
-	vtl.TextStrokeTransparency = 0.92; vtl.TextStrokeColor3 = Color3.fromRGB(8, 12, 18)
+	vtl.Size = UDim2.fromScale(1, 1); vtl.Position = UDim2.fromScale(0, 0); vtl.BackgroundTransparency = 1
+	vtl.Font = Enum.Font.GothamBold; vtl.TextScaled = true; vtl.TextColor3 = Color3.fromRGB(236, 220, 168)
+	vtl.TextStrokeTransparency = 0.92; vtl.TextStrokeColor3 = Color3.fromRGB(10, 14, 22)
 	vtl.Text = "CLONE CHAMBER\nLOCKED"
 
 	-- === 8. CLONE ROLES DAIS (-58, 0, 72) ===
@@ -679,15 +682,17 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 			local sg = Instance.new("SurfaceGui", kiosk)
 			sg.Face = face; sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud; sg.PixelsPerStud = 48
 			sg.LightInfluence = 0.12; sg.AlwaysOnTop = false
-			local sbg = Instance.new("Frame", sg); sbg.Size = UDim2.fromScale(1, 1); sbg.BackgroundColor3 = Color3.fromRGB(16, 22, 34)
-			local bar = Instance.new("Frame", sbg); bar.Size = UDim2.new(1, 0, 0.10, 0); bar.BackgroundColor3 = spDef.color; bar.BackgroundTransparency = 0.20; bar.BorderSizePixel = 0
-			local titleCol = spDef.color:Lerp(Color3.fromRGB(240, 238, 230), 0.35)
-			local htl = Instance.new("TextLabel", sbg); htl.Size = UDim2.new(1, -20, 0.40, 0); htl.Position = UDim2.new(0, 10, 0.16, 0); htl.BackgroundTransparency = 1
-			htl.Font = Enum.Font.GothamBold; htl.TextScaled = true; htl.TextColor3 = titleCol
-			htl.TextStrokeTransparency = 0.92; htl.TextStrokeColor3 = Color3.fromRGB(8, 12, 18); htl.Text = string.upper(spDef.label)
-			local stl = Instance.new("TextLabel", sbg); stl.Size = UDim2.new(1, -20, 0.34, 0); stl.Position = UDim2.new(0, 10, 0.58, 0); stl.BackgroundTransparency = 1
-			stl.Font = Enum.Font.GothamMedium; stl.TextScaled = true; stl.TextColor3 = Color3.fromRGB(230, 234, 242)
-			stl.TextStrokeTransparency = 0.92; stl.TextStrokeColor3 = Color3.fromRGB(8, 12, 18); stl.Text = specDesc[sid] or ""
+			local sbg = Instance.new("Frame", sg); sbg.Size = UDim2.fromScale(1, 1); sbg.BackgroundColor3 = Color3.fromRGB(20, 26, 38); sbg.BackgroundTransparency = 0.10
+			local spad = Instance.new("UIPadding", sbg)
+			spad.PaddingLeft = UDim.new(0, 8); spad.PaddingRight = UDim.new(0, 8)
+			spad.PaddingTop = UDim.new(0, 5); spad.PaddingBottom = UDim.new(0, 5)
+			local bar = Instance.new("Frame", sbg); bar.Size = UDim2.new(1, 0, 0.10, 0); bar.BackgroundColor3 = spDef.color; bar.BackgroundTransparency = 0.25; bar.BorderSizePixel = 0
+			local htl = Instance.new("TextLabel", sbg); htl.Size = UDim2.new(1, 0, 0.42, 0); htl.Position = UDim2.new(0, 0, 0.18, 0); htl.BackgroundTransparency = 1
+			htl.Font = Enum.Font.GothamBold; htl.TextScaled = true; htl.TextColor3 = spDef.color:Lerp(Color3.fromRGB(236, 238, 242), 0.55); htl.Text = string.upper(spDef.label)
+			htl.TextStrokeTransparency = 0.92; htl.TextStrokeColor3 = Color3.fromRGB(10, 14, 22)
+			local stl = Instance.new("TextLabel", sbg); stl.Size = UDim2.new(1, 0, 0.34, 0); stl.Position = UDim2.new(0, 0, 0.62, 0); stl.BackgroundTransparency = 1
+			stl.Font = Enum.Font.GothamMedium; stl.TextScaled = true; stl.TextColor3 = Color3.fromRGB(224, 228, 236); stl.Text = specDesc[sid] or ""
+			stl.TextStrokeTransparency = 0.95; stl.TextStrokeColor3 = Color3.fromRGB(10, 14, 22)
 		end
 	end
 
@@ -779,15 +784,15 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 	local cjBB = Instance.new("BillboardGui", cjPad)
 	cjBB.Size = UDim2.new(9.2, 0, 1.9, 0); cjBB.StudsOffset = Vector3.new(0, 3.6, 0); cjBB.MaxDistance = 85; cjBB.AlwaysOnTop = false; cjBB.LightInfluence = 0.12
 	local cjBg = Instance.new("Frame", cjBB); cjBg.Size = UDim2.fromScale(1, 1)
-	cjBg.BackgroundColor3 = Color3.fromRGB(16, 22, 34); cjBg.BackgroundTransparency = 0.06
+	cjBg.BackgroundColor3 = Color3.fromRGB(20, 26, 38); cjBg.BackgroundTransparency = 0.10
 	Instance.new("UICorner", cjBg).CornerRadius = UDim.new(0, 8)
 	local cjPadUI = Instance.new("UIPadding", cjBg)
-	cjPadUI.PaddingLeft = UDim.new(0, 10); cjPadUI.PaddingRight = UDim.new(0, 10)
+	cjPadUI.PaddingLeft = UDim.new(0, 8); cjPadUI.PaddingRight = UDim.new(0, 8)
 	cjPadUI.PaddingTop = UDim.new(0, 5); cjPadUI.PaddingBottom = UDim.new(0, 5)
-	local cjSt = Instance.new("UIStroke", cjBg); cjSt.Color = Color3.fromRGB(116, 206, 198); cjSt.Thickness = 1.1; cjSt.Transparency = 0.45
-	local cjTl = Instance.new("TextLabel", cjBg); cjTl.Size = UDim2.fromScale(1, 1); cjTl.Position = UDim2.new(0, 0, 0, 0); cjTl.BackgroundTransparency = 1
-	cjTl.Font = Enum.Font.GothamBold; cjTl.TextScaled = true; cjTl.TextColor3 = Color3.fromRGB(234, 242, 246)
-	cjTl.TextStrokeTransparency = 0.92; cjTl.TextStrokeColor3 = Color3.fromRGB(8, 12, 18); cjTl.Text = "LAUNCH PAD -> T1"
+	local cjSt = Instance.new("UIStroke", cjBg); cjSt.Color = Color3.fromRGB(82, 212, 198); cjSt.Thickness = 1.0; cjSt.Transparency = 0.45
+	local cjTl = Instance.new("TextLabel", cjBg); cjTl.Size = UDim2.fromScale(1, 1); cjTl.Position = UDim2.fromScale(0, 0); cjTl.BackgroundTransparency = 1
+	cjTl.Font = Enum.Font.GothamBold; cjTl.TextScaled = true; cjTl.TextColor3 = Color3.fromRGB(228, 236, 242); cjTl.Text = "LAUNCH PAD -> T1"
+	cjTl.TextStrokeTransparency = 0.92; cjTl.TextStrokeColor3 = Color3.fromRGB(10, 14, 22)
 	do
 		local padCd = {}
 		local ClaimRE = remotes:WaitForChild("ClaimPop")
@@ -813,7 +818,7 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 	-- === 13. LOCAL PER-WING FLOOR CIRCUIT CONDUITS (0 crossings, color-coded!) ===
 	local condFolder = Instance.new("Folder", bf); condFolder.Name = "Conduits"
 	local cIdx = 0
-	for _, d in ipairs(GameConfig.BASE_PADS) do
+	for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do
 		if d.req and PAD_POS_BY_ID[d.req] then
 			cIdx += 1
 			local a = PAD_POS_BY_ID[d.req]
@@ -939,9 +944,9 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 	sp.CFrame = baseCF * CFrame.new(0, 0.6, 62)
 	sp.Anchored = true; sp.Transparency = 1; sp.CanCollide = false; sp.Neutral = false
 
-	-- === 15. ALL 34 UPGRADE PADS (Gem violet/gold trim, vertical Frame-1 stagger, LightInfluence=0!) ===
+	-- === 15. ALL 34 UPGRADE PADS (Gem violet/gold trim, vertical Frame-1 stagger, LightInfluence=0.12) ===
 	local pads = Instance.new("Folder", bf); pads.Name = "Pads"
-	for _, d in ipairs(GameConfig.BASE_PADS) do
+	for _, d in ipairs(GameConfig.BASE_PADS :: {GameConfig.PadDef}) do
 		local isRoot = (d.req == nil and d.reqAny == nil)
 		local isGem = (d.currency == "Gems")
 		local pColor = ZONE_COLORS[d.zone] or plotColors[b]
@@ -972,30 +977,29 @@ for b = 1, GameConfig.MAP.NUM_BASES do
 				{ Vector3.new(0.44, 0.24, 8.16), CFrame.new( 4.3, 0.14, 0) },
 				{ Vector3.new(0.44, 0.24, 8.16), CFrame.new(-4.3, 0.14, 0) },
 			}) do
-				makeNoShadowPart(sbFolder, "GlowEdge", bs[1], baseCF * CFrame.new(d.pos) * bs[2], Color3.fromRGB(255, 222, 92), Enum.Material.Neon, 0.18)
+				makeNoShadowPart(sbFolder, "GlowEdge", bs[1] :: Vector3, baseCF * CFrame.new(d.pos) * (bs[2] :: CFrame), Color3.fromRGB(255, 222, 92), Enum.Material.Neon, isRoot and 0.18 or 1)
 			end
 		end
 
 		local bg = Instance.new("Frame", bb); bg.Size = UDim2.fromScale(1, 1)
-		bg.BackgroundColor3 = Color3.fromRGB(14, 18, 28); bg.BackgroundTransparency = 0.06
+		bg.BackgroundColor3 = Color3.fromRGB(18, 24, 36); bg.BackgroundTransparency = 0.10
 		Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 8)
 		local bpad = Instance.new("UIPadding", bg)
 		bpad.PaddingLeft = UDim.new(0, 10); bpad.PaddingRight = UDim.new(0, 10)
 		bpad.PaddingTop = UDim.new(0, 5); bpad.PaddingBottom = UDim.new(0, 5)
-		local stroke = Instance.new("UIStroke", bg); stroke.Color = isGem and Color3.fromRGB(206, 168, 236) or pColor; stroke.Thickness = 1.1; stroke.Transparency = 0.42
+		local stroke = Instance.new("UIStroke", bg); stroke.Color = isGem and Color3.fromRGB(206, 158, 236) or pColor; stroke.Thickness = 1.0; stroke.Transparency = 0.45
 		local hint = REQ_ANY_HINTS[d.id]
 		local tl = Instance.new("TextLabel", bg); tl.Size = UDim2.new(1, 0, hint and 0.42 or 0.54, 0); tl.Position = UDim2.new(0, 0, 0, 0)
-		tl.BackgroundTransparency = 1; tl.Font = Enum.Font.GothamBold; tl.TextScaled = true; tl.TextColor3 = Color3.fromRGB(240, 236, 226)
-		tl.TextStrokeTransparency = 0.92; tl.TextStrokeColor3 = Color3.fromRGB(8, 12, 18); tl.Text = d.label
+		tl.BackgroundTransparency = 1; tl.Font = Enum.Font.GothamBold; tl.TextScaled = true; tl.TextColor3 = Color3.fromRGB(236, 235, 228); tl.Text = d.label
+		tl.TextStrokeTransparency = 0.92; tl.TextStrokeColor3 = Color3.fromRGB(10, 14, 22)
 		local cl = Instance.new("TextLabel", bg); cl.Size = UDim2.new(1, 0, hint and 0.34 or 0.44, 0); cl.Position = UDim2.new(0, 0, hint and 0.42 or 0.54, 0)
 		cl.BackgroundTransparency = 1; cl.Font = Enum.Font.GothamBold; cl.TextScaled = true
-		cl.TextStrokeTransparency = 0.92; cl.TextStrokeColor3 = Color3.fromRGB(8, 12, 18)
-		cl.TextColor3 = isGem and Color3.fromRGB(242, 222, 146) or Color3.fromRGB(148, 228, 184)
+		cl.TextStrokeTransparency = 0.90; cl.TextStrokeColor3 = Color3.fromRGB(10, 14, 22)
+		cl.TextColor3 = isGem and Color3.fromRGB(236, 214, 152) or Color3.fromRGB(158, 228, 192)
 		cl.Text = fmtPrice(d.cost, d.currency)
 		if hint then
 			local hl = Instance.new("TextLabel", bg); hl.Size = UDim2.new(1, 0, 0.24, 0); hl.Position = UDim2.new(0, 0, 0.76, 0)
-			hl.BackgroundTransparency = 1; hl.Font = Enum.Font.GothamMedium; hl.TextScaled = true; hl.TextColor3 = Color3.fromRGB(198, 210, 228)
-			hl.TextStrokeTransparency = 0.95; hl.TextStrokeColor3 = Color3.fromRGB(8, 12, 18); hl.Text = hint
+			hl.BackgroundTransparency = 1; hl.Font = Enum.Font.Gotham; hl.TextScaled = true; hl.TextColor3 = Color3.fromRGB(198, 208, 224); hl.Text = hint
 		end
 	end
 end
