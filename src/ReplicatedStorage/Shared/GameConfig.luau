@@ -59,7 +59,7 @@ GameConfig.ECONOMY = {
 	COMBO_STEP = 0.125,
 	COMBO_CAP = 0.75,
 	COMBO_WINDOW = 22.0,
-	ROOM_CLEAR_CASH = { 60, 240, 960, 3800, 14000 }, -- Primary payout per tier for actually clearing a room's upgrade gate!
+	ROOM_CLEAR_CASH = { 80, 800, 8000, 80000, 800000 }, -- Heavy 10x/tier inflation for clear T1..T5 separation!
 	ROOM_CLEAR_GEMS = { 0, 1, 3, 7, 16 },
 	FIRST_CLEAR_MULT = 2.2,
 	CLONE_CLEAR_MULT = 0.25,
@@ -72,17 +72,17 @@ GameConfig.ECONOMY = {
 	STREAK_CAP = 4.0,           -- Up to +400% (5.0x total!) if you survive & bank!
 	TIER_MASTERY_CASH_MULT = 3.0, -- Paid once per world seed on 100% player clear of a tier
 	TIER_MASTERY_GEM_MULT = 2.0,  -- min 2 Gems
-	ASCEND_MIN_LIFETIME = 100000,
+	ASCEND_MIN_LIFETIME = 18000000,
 	SHARD_MULT = 0.50,          -- +50% permanent global multiplier per Astral Shard!
 }
 
 -- Visual tint/size metadata for boss drops (SurgeShard/VaultDrop); payouts come from ROOM_CLEAR_CASH/GEMS.
 GameConfig.RARITIES = {
-	{ id = "Common",    color = Color3.fromRGB(255, 206, 92),  cash = 20,   gems = 0,  beacon = false, size = 4.2 },
-	{ id = "Rare",      color = Color3.fromRGB(64, 214, 255),  cash = 70,   gems = 0,  beacon = false, size = 5.2 },
-	{ id = "Epic",      color = Color3.fromRGB(190, 112, 255), cash = 225,  gems = 1,  beacon = true,  size = 6.4 },
-	{ id = "Legendary", color = Color3.fromRGB(255, 118, 48),  cash = 780,  gems = 3,  beacon = true,  size = 7.6 },
-	{ id = "Mythic",    color = Color3.fromRGB(255, 240, 92),  cash = 2600, gems = 10, beacon = true,  size = 9.2 },
+	{ id = "Common",    color = Color3.fromRGB(255, 206, 92),  cash = 25,     gems = 0,  beacon = false, size = 4.2 },
+	{ id = "Rare",      color = Color3.fromRGB(64, 214, 255),  cash = 220,    gems = 0,  beacon = false, size = 5.2 },
+	{ id = "Epic",      color = Color3.fromRGB(190, 112, 255), cash = 2000,   gems = 1,  beacon = true,  size = 6.4 },
+	{ id = "Legendary", color = Color3.fromRGB(255, 118, 48),  cash = 18000,  gems = 3,  beacon = true,  size = 7.6 },
+	{ id = "Mythic",    color = Color3.fromRGB(255, 240, 92),  cash = 160000, gems = 10, beacon = true,  size = 9.2 },
 }
 
 -- Random-Size Room Maze with Empty Gaps (W x H grid initialized to -1 void, rooms rw,rh in 1..4)
@@ -192,46 +192,46 @@ export type PadDef = {
 }
 GameConfig.BASE_PADS = {
 	-- === BRANCH 1: CLONES (West Wing — Unbraided U-Spine + Inner Support Pocket) ===
-	{ id = "chamber_unlock",     label = "Unlock Clone Chamber",    cost = 0,     currency = "Cash", zone = "chamber", kind = "chamber", archetype = "jumper",   maxClones = 2, interval = 5.5, reqAny = { "self_dash", "self_speed" }, pos = Vector3.new(-26, 0,  20) },
-	{ id = "chamber_cap_1",      label = "Clone Bay +1 (Max 3)",    cost = 180,   currency = "Cash", zone = "chamber", kind = "chamber", maxClones = 3, req = "chamber_unlock",    pos = Vector3.new(-26, 0,  42) },
-	{ id = "chamber_rate_1",     label = "Fast Vat (4.2s)",         cost = 650,   currency = "Cash", zone = "chamber", kind = "chamber", interval = 4.2,    req = "chamber_unlock",    pos = Vector3.new(-46, 0,  20) },
-	{ id = "chamber_tier_dash",  label = "Evolve: DASHER (T2)",     cost = 950,   currency = "Cash", zone = "chamber", kind = "chamber", archetype = "dasher",   req = "chamber_cap_1",     pos = Vector3.new(-46, 0,  42) },
-	{ id = "chamber_echo_link",  label = "Echo-Link (Clones+Heat)", cost = 2400,  currency = "Cash", zone = "chamber", kind = "utility", effect = "echoLink",  req = "chamber_rate_1",    pos = Vector3.new(-46, 0,   0) },
-	{ id = "chamber_magnet_1",   label = "Hive Magnet (+40%)",      cost = 3200,  currency = "Cash", zone = "chamber", kind = "chamber", magnetMult = 1.40, req = "chamber_tier_dash", pos = Vector3.new(-66, 0,  42) },
-	{ id = "chamber_life_1",     label = "Battery (+45% Life)",     cost = 2100,  currency = "Cash", zone = "chamber", kind = "chamber", lifeMult = 1.45,   req = "chamber_rate_1",    pos = Vector3.new(-66, 0,  20) },
-	{ id = "chamber_tier_leap",  label = "Evolve: LEAPER (T3)",     cost = 7800,  currency = "Cash", zone = "chamber", kind = "chamber", archetype = "leaper",   req = "chamber_magnet_1",  pos = Vector3.new(-86, 0,  42) },
-	{ id = "chamber_cap_2",      label = "Clone Bay +2 (Max 5)",    cost = 11500, currency = "Cash", zone = "chamber", kind = "chamber", maxClones = 5, req = "chamber_tier_leap", pos = Vector3.new(-86, 0,  22) },
-	{ id = "chamber_speed_1",    label = "Speed Rig (+25% Spd)",    cost = 16500, currency = "Cash", zone = "chamber", kind = "chamber", speedMult = 1.25,  req = "chamber_life_1",    pos = Vector3.new(-66, 0,   0) },
-	{ id = "chamber_tier_grap",  label = "Evolve: GRAPPLER (T4)",   cost = 36000, currency = "Cash", zone = "chamber", kind = "chamber", archetype = "grappler", req = "chamber_cap_2",     pos = Vector3.new(-86, 0,   2) },
-	{ id = "chamber_tier_apex",  label = "Evolve: APEX (T5)",       cost = 85,    currency = "Gems", zone = "chamber", kind = "chamber", archetype = "apex",     req = "chamber_tier_grap", pos = Vector3.new(-86, 0, -18) },
-	{ id = "chamber_cap_3",      label = "Mega Bay +3 (Max 8)",     cost = 135,   currency = "Gems", zone = "chamber", kind = "chamber", maxClones = 8, req = "chamber_tier_apex", pos = Vector3.new(-86, 0, -38) },
-	{ id = "chamber_overclock",  label = "Hive Overclock (3.2s)",   cost = 185,   currency = "Gems", zone = "chamber", kind = "chamber", interval = 3.2, lifeMult = 1.75, speedMult = 1.25, req = "chamber_cap_3", pos = Vector3.new(-86, 0, -58) },
+	{ id = "chamber_unlock",     label = "Unlock Clone Chamber",    cost = 850,     currency = "Cash", zone = "chamber", kind = "chamber", archetype = "jumper",   maxClones = 2, interval = 5.5, reqAny = { "self_dash", "self_speed" }, pos = Vector3.new(-26, 0,  20) },
+	{ id = "chamber_cap_1",      label = "Clone Bay +1 (Max 3)",    cost = 1100,   currency = "Cash", zone = "chamber", kind = "chamber", maxClones = 3, req = "chamber_unlock",    pos = Vector3.new(-26, 0,  42) },
+	{ id = "chamber_rate_1",     label = "Fast Vat (4.2s)",         cost = 2600,   currency = "Cash", zone = "chamber", kind = "chamber", interval = 4.2,    req = "chamber_unlock",    pos = Vector3.new(-46, 0,  20) },
+	{ id = "chamber_tier_dash",  label = "Evolve: DASHER (T2)",     cost = 7500,   currency = "Cash", zone = "chamber", kind = "chamber", archetype = "dasher",   req = "chamber_cap_1",     pos = Vector3.new(-46, 0,  42) },
+	{ id = "chamber_echo_link",  label = "Echo-Link (Clones+Heat)", cost = 14000,  currency = "Cash", zone = "chamber", kind = "utility", effect = "echoLink",  req = "chamber_rate_1",    pos = Vector3.new(-46, 0,   0) },
+	{ id = "chamber_magnet_1",   label = "Hive Magnet (+40%)",      cost = 24000,  currency = "Cash", zone = "chamber", kind = "chamber", magnetMult = 1.40, req = "chamber_tier_dash", pos = Vector3.new(-66, 0,  42) },
+	{ id = "chamber_life_1",     label = "Battery (+45% Life)",     cost = 11000,  currency = "Cash", zone = "chamber", kind = "chamber", lifeMult = 1.45,   req = "chamber_rate_1",    pos = Vector3.new(-66, 0,  20) },
+	{ id = "chamber_tier_leap",  label = "Evolve: LEAPER (T3)",     cost = 82000,  currency = "Cash", zone = "chamber", kind = "chamber", archetype = "leaper",   req = "chamber_magnet_1",  pos = Vector3.new(-86, 0,  42) },
+	{ id = "chamber_cap_2",      label = "Clone Bay +2 (Max 5)",    cost = 130000, currency = "Cash", zone = "chamber", kind = "chamber", maxClones = 5, req = "chamber_tier_leap", pos = Vector3.new(-86, 0,  22) },
+	{ id = "chamber_speed_1",    label = "Speed Rig (+25% Spd)",    cost = 190000, currency = "Cash", zone = "chamber", kind = "chamber", speedMult = 1.25,  req = "chamber_life_1",    pos = Vector3.new(-66, 0,   0) },
+	{ id = "chamber_tier_grap",  label = "Evolve: GRAPPLER (T4)",   cost = 820000, currency = "Cash", zone = "chamber", kind = "chamber", archetype = "grappler", req = "chamber_cap_2",     pos = Vector3.new(-86, 0,   2) },
+	{ id = "chamber_tier_apex",  label = "Evolve: APEX (T5)",       cost = 240,    currency = "Gems", zone = "chamber", kind = "chamber", archetype = "apex",     req = "chamber_tier_grap", pos = Vector3.new(-86, 0, -18) },
+	{ id = "chamber_cap_3",      label = "Mega Bay +3 (Max 8)",     cost = 280,   currency = "Gems", zone = "chamber", kind = "chamber", maxClones = 8, req = "chamber_tier_apex", pos = Vector3.new(-86, 0, -38) },
+	{ id = "chamber_overclock",  label = "Hive Overclock (3.2s)",   cost = 340,   currency = "Gems", zone = "chamber", kind = "chamber", interval = 3.2, lifeMult = 1.75, speedMult = 1.25, req = "chamber_cap_3", pos = Vector3.new(-86, 0, -58) },
 
 	-- === BRANCH 2: ACROBAT (East Wing — 3 Unbraided Columns, Roots Closest to Spawn!) ===
-	{ id = "self_dash",      label = "Dash Boots (Q)",          cost = 220,   currency = "Cash", zone = "armory", kind = "selfGear", gear = "dash",     pos = Vector3.new(50, 0,  10) },
-	{ id = "self_speed",     label = "Strider Boots (+30% Spd)",cost = 460,   currency = "Cash", zone = "armory", kind = "selfGear", gear = "speed",    pos = Vector3.new(28, 0,  10) },
-	{ id = "self_dash_cd",   label = "Twin Coil (-35% CD)",     cost = 1350,  currency = "Cash", zone = "armory", kind = "selfGear", gear = "cooldown", req = "self_dash",    pos = Vector3.new(72, 0,  10) },
-	{ id = "self_magnet",    label = "Aura Magnet (+55% Drop / +24% Pad)", cost = 2600, currency = "Cash", zone = "armory", kind = "selfGear", gear = "magnet", req = "self_speed", pos = Vector3.new(28, 0, -12) },
-	{ id = "self_leap",      label = "Leap Thrusters (E)",      cost = 3900,  currency = "Cash", zone = "armory", kind = "selfGear", gear = "leap",     req = "self_dash",    pos = Vector3.new(50, 0, -12) },
-	{ id = "self_combo",     label = "Thermal Flow (+30% Mult)",cost = 7800,  currency = "Cash", zone = "armory", kind = "selfGear", gear = "combo",    req = "self_leap",    pos = Vector3.new(72, 0, -34) },
-	{ id = "self_air_boost", label = "Impulse Coil (+20% Pwr)", cost = 13500, currency = "Cash", zone = "armory", kind = "selfGear", gear = "impulse",  req = "self_dash_cd", pos = Vector3.new(72, 0, -12) },
-	{ id = "self_grapple",   label = "Grapple Hook (R/F)",      cost = 21500, currency = "Cash", zone = "armory", kind = "selfGear", gear = "grapple",  req = "self_leap",    pos = Vector3.new(50, 0, -34) },
-	{ id = "self_tether",    label = "Long Tether (+45%)",      cost = 72000, currency = "Cash", zone = "armory", kind = "selfGear", gear = "tether",   req = "self_grapple", pos = Vector3.new(28, 0, -34) },
+	{ id = "self_dash",      label = "Dash Boots (Q)",          cost = 480,   currency = "Cash", zone = "armory", kind = "selfGear", gear = "dash",     pos = Vector3.new(50, 0,  10) },
+	{ id = "self_speed",     label = "Strider Boots (+30% Spd)",cost = 720,   currency = "Cash", zone = "armory", kind = "selfGear", gear = "speed",    pos = Vector3.new(28, 0,  10) },
+	{ id = "self_dash_cd",   label = "Twin Coil (-35% CD)",     cost = 3200,  currency = "Cash", zone = "armory", kind = "selfGear", gear = "cooldown", req = "self_dash",    pos = Vector3.new(72, 0,  10) },
+	{ id = "self_magnet",    label = "Aura Magnet (+55% Drop / +24% Pad)", cost = 12000, currency = "Cash", zone = "armory", kind = "selfGear", gear = "magnet", req = "self_speed", pos = Vector3.new(28, 0, -12) },
+	{ id = "self_leap",      label = "Leap Thrusters (E)",      cost = 20000,  currency = "Cash", zone = "armory", kind = "selfGear", gear = "leap",     req = "self_dash",    pos = Vector3.new(50, 0, -12) },
+	{ id = "self_combo",     label = "Thermal Flow (+30% Mult)",cost = 85000,  currency = "Cash", zone = "armory", kind = "selfGear", gear = "combo",    req = "self_leap",    pos = Vector3.new(72, 0, -34) },
+	{ id = "self_air_boost", label = "Impulse Coil (+20% Pwr)", cost = 140000, currency = "Cash", zone = "armory", kind = "selfGear", gear = "impulse",  req = "self_dash_cd", pos = Vector3.new(72, 0, -12) },
+	{ id = "self_grapple",   label = "Grapple Hook (R/F)",      cost = 300000, currency = "Cash", zone = "armory", kind = "selfGear", gear = "grapple",  req = "self_leap",    pos = Vector3.new(50, 0, -34) },
+	{ id = "self_tether",    label = "Long Tether (+45%)",      cost = 1800000, currency = "Cash", zone = "armory", kind = "selfGear", gear = "tether",   req = "self_grapple", pos = Vector3.new(28, 0, -34) },
 
 	-- === BRANCH 3: CARTOGRAPHER & CANNONS (North Battery Curved Arc!) ===
-	{ id = "launcher_t2",    label = "Cannon -> T2",            cost = 1400,  currency = "Cash", zone = "launch", kind = "launcher", targetTier = 2, reqAny = { "chamber_tier_dash", "self_dash" },    pos = Vector3.new(-62, 0, -52) },
-	{ id = "launcher_t3",    label = "Cannon -> T3",            cost = 12500, currency = "Cash", zone = "launch", kind = "launcher", targetTier = 3, reqAny = { "chamber_tier_leap", "self_leap" },    pos = Vector3.new(-28, 0, -62) },
-	{ id = "launcher_t4",    label = "Cannon -> T4",            cost = 52000, currency = "Cash", zone = "launch", kind = "launcher", targetTier = 4, reqAny = { "chamber_tier_grap", "self_grapple" }, pos = Vector3.new( 28, 0, -62) },
-	{ id = "launcher_t5",    label = "Cannon -> T5",            cost = 115,   currency = "Gems", zone = "launch", kind = "launcher", targetTier = 5, reqAny = { "chamber_tier_apex", "self_tether" },  pos = Vector3.new( 62, 0, -52) },
+	{ id = "launcher_t2",    label = "Cannon -> T2",            cost = 8000,  currency = "Cash", zone = "launch", kind = "launcher", targetTier = 2, reqAny = { "chamber_tier_dash", "self_dash" },    pos = Vector3.new(-62, 0, -52) },
+	{ id = "launcher_t3",    label = "Cannon -> T3",            cost = 85000, currency = "Cash", zone = "launch", kind = "launcher", targetTier = 3, reqAny = { "chamber_tier_leap", "self_leap" },    pos = Vector3.new(-28, 0, -62) },
+	{ id = "launcher_t4",    label = "Cannon -> T4",            cost = 960000, currency = "Cash", zone = "launch", kind = "launcher", targetTier = 4, reqAny = { "chamber_tier_grap", "self_grapple" }, pos = Vector3.new( 28, 0, -62) },
+	{ id = "launcher_t5",    label = "Cannon -> T5",            cost = 360,   currency = "Gems", zone = "launch", kind = "launcher", targetTier = 5, reqAny = { "chamber_tier_apex", "self_tether" },  pos = Vector3.new( 62, 0, -52) },
 
 	-- === BRANCH 4: INDUSTRY & VAULT (South-East Wing + Centered Solar Crown!) ===
-	{ id = "vault_tube_1",   label = "Cash Drip I (+$4/s)",     cost = 35,    currency = "Cash", zone = "utility", kind = "income",  rate = 4,    reqAny = { "self_dash", "self_speed" }, pos = Vector3.new(28, 0, 32) },
-	{ id = "vault_scout",    label = "Survey Lens (+50% 1st/Shift)", cost = 420, currency = "Cash", zone = "utility", kind = "utility", effect = "surveyLens", reqAny = { "self_dash", "self_speed" }, pos = Vector3.new(28, 0, 54) },
-	{ id = "vault_tube_2",   label = "Kinetic Reactor (+$32/s)",cost = 4200,  currency = "Cash", zone = "utility", kind = "income",  rate = 32,   req = "vault_tube_1",     pos = Vector3.new(50, 0, 32) },
-	{ id = "vault_interest", label = "Compound Vault (+5%/m)",  cost = 14000, currency = "Cash", zone = "utility", kind = "utility", effect = "compound",   req = "vault_scout",      pos = Vector3.new(50, 0, 54) },
-	{ id = "vault_tube_3",   label = "Turbine Drip (+$160/s)",  cost = 44000, currency = "Cash", zone = "utility", kind = "income",  rate = 160,  req = "vault_tube_2",     pos = Vector3.new(72, 0, 32) },
-	{ id = "gem_refiner",    label = "Gem Refiner (+30% ◆)",    cost = 46000, currency = "Cash", zone = "utility", kind = "utility", effect = "gemRefiner", mult = 0.30, req = "vault_interest", pos = Vector3.new(72, 0, 54) },
-	{ id = "gem_crown_aura", label = "Solar Crown (+45% All)",  cost = 240,   currency = "Gems", zone = "utility", kind = "utility", effect = "solarAura",  mult = 1.45, reqAny = { "chamber_tier_apex", "self_tether" }, pos = Vector3.new(0, 0, 10) },
+	{ id = "vault_tube_1",   label = "Cash Drip I (+$6/s)",     cost = 520,    currency = "Cash", zone = "utility", kind = "income",  rate = 6,    reqAny = { "self_dash", "self_speed" }, pos = Vector3.new(28, 0, 32) },
+	{ id = "vault_scout",    label = "Survey Lens (+50% 1st/Shift)", cost = 1600, currency = "Cash", zone = "utility", kind = "utility", effect = "surveyLens", reqAny = { "self_dash", "self_speed" }, pos = Vector3.new(28, 0, 54) },
+	{ id = "vault_tube_2",   label = "Kinetic Reactor (+$65/s)",cost = 24000,  currency = "Cash", zone = "utility", kind = "income",  rate = 65,   req = "vault_tube_1",     pos = Vector3.new(50, 0, 32) },
+	{ id = "vault_interest", label = "Compound Vault (+5%/m)",  cost = 195000, currency = "Cash", zone = "utility", kind = "utility", effect = "compound",   req = "vault_scout",      pos = Vector3.new(50, 0, 54) },
+	{ id = "vault_tube_3",   label = "Turbine Drip (+$750/s)",  cost = 780000, currency = "Cash", zone = "utility", kind = "income",  rate = 750,  req = "vault_tube_2",     pos = Vector3.new(72, 0, 32) },
+	{ id = "gem_refiner",    label = "Gem Refiner (+30% ◆)",    cost = 960000, currency = "Cash", zone = "utility", kind = "utility", effect = "gemRefiner", mult = 0.30, req = "vault_interest", pos = Vector3.new(72, 0, 54) },
+	{ id = "gem_crown_aura", label = "Solar Crown (+45% All)",  cost = 420,   currency = "Gems", zone = "utility", kind = "utility", effect = "solarAura",  mult = 1.45, reqAny = { "chamber_tier_apex", "self_tether" }, pos = Vector3.new(0, 0, 10) },
 }
 
 GameConfig.MAP = {

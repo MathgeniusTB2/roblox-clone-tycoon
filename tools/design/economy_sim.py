@@ -31,6 +31,7 @@ class PadDef:
     # Archetype preference weights (higher = bought earlier when affordable)
     tags: Tuple[str, ...] = ()
     req: Optional[str] = None
+    drip_rate: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -96,42 +97,42 @@ class ArchetypeProfile:
 def build_current_config() -> EconomyConfig:
     pads = (
         # Clones (West, 14 pads)
-        PadDef("chamber_unlock", "clones", 0, 0, (), "unlock 2 jumper clones, 5.5s", ("clones", "core")),
-        PadDef("chamber_cap_1", "clones", 180, 0, (), "max 3 clones", ("clones",)),
-        PadDef("chamber_rate_1", "clones", 650, 0, (), "spawn rate 4.2s", ("clones",)),
-        PadDef("chamber_tier_dash", "clones", 950, 0, (), "clone tier T2", ("clones", "tier")),
-        PadDef("chamber_life_1", "clones", 2100, 0, (), "clone life 1.45x", ("clones",)),
-        PadDef("chamber_echo_link", "clones", 2400, 0, (), "echo link synergy", ("clones", "core")),
-        PadDef("chamber_magnet_1", "clones", 3200, 0, (), "clone magnet 1.4x (weak post-clutter)", ("clones", "filler")),
-        PadDef("chamber_tier_leap", "clones", 7800, 0, (), "clone tier T3", ("clones", "tier")),
-        PadDef("chamber_cap_2", "clones", 11500, 0, (), "max 5 clones", ("clones",)),
-        PadDef("chamber_speed_1", "clones", 16500, 0, (), "clone speed 1.25x", ("clones",)),
-        PadDef("chamber_tier_grap", "clones", 36000, 0, (), "clone tier T4", ("clones", "tier")),
-        PadDef("chamber_tier_apex", "clones", 0, 85, (), "clone tier T5", ("clones", "tier", "gem")),
-        PadDef("chamber_cap_3", "clones", 0, 135, (), "max 8 clones", ("clones", "gem")),
-        PadDef("chamber_overclock", "clones", 0, 185, (), "3.2s, 1.75x life, 1.25x spd", ("clones", "gem")),
+        PadDef("chamber_unlock", "clones", 0, 0, ("self_dash", "self_speed"), "unlock 2 jumper clones, 5.5s", ("clones", "core")),
+        PadDef("chamber_cap_1", "clones", 180, 0, (), "max 3 clones", ("clones",), req="chamber_unlock"),
+        PadDef("chamber_rate_1", "clones", 650, 0, (), "spawn rate 4.2s", ("clones",), req="chamber_unlock"),
+        PadDef("chamber_tier_dash", "clones", 950, 0, (), "clone tier T2", ("clones", "tier"), req="chamber_cap_1"),
+        PadDef("chamber_life_1", "clones", 2100, 0, (), "clone life 1.45x", ("clones",), req="chamber_rate_1"),
+        PadDef("chamber_echo_link", "clones", 2400, 0, (), "echo link synergy", ("clones", "core"), req="chamber_rate_1"),
+        PadDef("chamber_magnet_1", "clones", 3200, 0, (), "clone magnet 1.4x (weak post-clutter)", ("clones", "filler"), req="chamber_tier_dash"),
+        PadDef("chamber_tier_leap", "clones", 7800, 0, (), "clone tier T3", ("clones", "tier"), req="chamber_magnet_1"),
+        PadDef("chamber_cap_2", "clones", 11500, 0, (), "max 5 clones", ("clones",), req="chamber_tier_leap"),
+        PadDef("chamber_speed_1", "clones", 16500, 0, (), "clone speed 1.25x", ("clones",), req="chamber_life_1"),
+        PadDef("chamber_tier_grap", "clones", 36000, 0, (), "clone tier T4", ("clones", "tier"), req="chamber_cap_2"),
+        PadDef("chamber_tier_apex", "clones", 0, 85, (), "clone tier T5", ("clones", "tier", "gem"), req="chamber_tier_grap"),
+        PadDef("chamber_cap_3", "clones", 0, 135, (), "max 8 clones", ("clones", "gem"), req="chamber_tier_apex"),
+        PadDef("chamber_overclock", "clones", 0, 185, (), "3.2s, 1.75x life, 1.25x spd", ("clones", "gem"), req="chamber_cap_3"),
         # Acrobat (East, 9 pads)
         PadDef("self_dash", "acrobat", 220, 0, (), "dash unlock", ("acrobat", "core")),
         PadDef("self_speed", "acrobat", 460, 0, (), "speed 1.3x", ("acrobat",)),
-        PadDef("self_dash_cd", "acrobat", 1350, 0, (), "dash CD 0.65x", ("acrobat",)),
-        PadDef("self_magnet", "acrobat", 2600, 0, (), "magnet 1.55x drop / +24% pad (weak)", ("acrobat", "filler")),
-        PadDef("self_leap", "acrobat", 3900, 0, (), "leap unlock", ("acrobat", "core")),
-        PadDef("self_combo", "acrobat", 7800, 0, (), "combo +0.30 mult / +6s win", ("acrobat", "streak")),
-        PadDef("self_air_boost", "acrobat", 13500, 0, (), "air boost 1.2x", ("acrobat",)),
-        PadDef("self_grapple", "acrobat", 21500, 0, (), "grapple unlock", ("acrobat", "core")),
-        PadDef("self_tether", "acrobat", 72000, 0, (), "tether unlock (T5)", ("acrobat", "tier")),
+        PadDef("self_dash_cd", "acrobat", 1350, 0, (), "dash CD 0.65x", ("acrobat",), req="self_dash"),
+        PadDef("self_magnet", "acrobat", 2600, 0, (), "magnet 1.55x drop / +24% pad (weak)", ("acrobat", "filler"), req="self_speed"),
+        PadDef("self_leap", "acrobat", 3900, 0, (), "leap unlock", ("acrobat", "core"), req="self_dash"),
+        PadDef("self_combo", "acrobat", 7800, 0, (), "combo +0.30 mult / +6s win", ("acrobat", "streak"), req="self_leap"),
+        PadDef("self_air_boost", "acrobat", 13500, 0, (), "air boost 1.2x", ("acrobat",), req="self_dash_cd"),
+        PadDef("self_grapple", "acrobat", 21500, 0, (), "grapple unlock", ("acrobat", "core"), req="self_leap"),
+        PadDef("self_tether", "acrobat", 72000, 0, (), "tether unlock (T5)", ("acrobat", "tier"), req="self_grapple"),
         # Launchers (North, 4 pads)
         PadDef("launcher_t2", "launchers", 1400, 0, ("chamber_tier_dash", "self_dash"), "unlock T2 rooms", ("launchers", "tier")),
         PadDef("launcher_t3", "launchers", 12500, 0, ("chamber_tier_leap", "self_leap"), "unlock T3 rooms", ("launchers", "tier")),
         PadDef("launcher_t4", "launchers", 52000, 0, ("chamber_tier_grap", "self_grapple"), "unlock T4 rooms", ("launchers", "tier")),
         PadDef("launcher_t5", "launchers", 0, 115, ("chamber_tier_apex", "self_tether"), "unlock T5 rooms", ("launchers", "tier", "gem")),
         # Vault & Industry (SE, 7 pads)
-        PadDef("vault_tube_1", "vault", 35, 0, (), "+$4/s flat drip", ("vault", "drip")),
-        PadDef("vault_scout", "vault", 420, 0, (), "+50% 1st/Shift", ("vault", "core")),
-        PadDef("vault_tube_2", "vault", 4200, 0, (), "+$32/s flat drip", ("vault", "drip")),
-        PadDef("vault_interest", "vault", 14000, 0, (), "+5%/min uncapped compound interest", ("vault", "interest")),
-        PadDef("vault_tube_3", "vault", 44000, 0, (), "+$160/s flat drip", ("vault", "drip")),
-        PadDef("gem_refiner", "vault", 46000, 0, (), "+30% gems", ("vault", "gem_boost")),
+        PadDef("vault_tube_1", "vault", 35, 0, ("self_dash", "self_speed"), "+$4/s flat drip", ("vault", "drip"), drip_rate=4.0),
+        PadDef("vault_scout", "vault", 420, 0, ("self_dash", "self_speed"), "+50% 1st/Shift", ("vault", "core")),
+        PadDef("vault_tube_2", "vault", 4200, 0, (), "+$32/s flat drip", ("vault", "drip"), req="vault_tube_1", drip_rate=32.0),
+        PadDef("vault_interest", "vault", 14000, 0, (), "+5%/min uncapped compound interest", ("vault", "interest"), req="vault_scout"),
+        PadDef("vault_tube_3", "vault", 44000, 0, (), "+$160/s flat drip", ("vault", "drip"), req="vault_tube_2", drip_rate=160.0),
+        PadDef("gem_refiner", "vault", 46000, 0, (), "+30% gems", ("vault", "gem_boost"), req="vault_interest"),
         PadDef("gem_crown_aura", "vault", 0, 240, ("chamber_tier_apex", "self_tether"), "+45% all", ("vault", "gem")),
     )
     return EconomyConfig(
@@ -163,52 +164,54 @@ def build_current_config() -> EconomyConfig:
 
 
 def build_proposed_config() -> EconomyConfig:
+    """Exact mirror of the rebalanced src/ReplicatedStorage/Shared/GameConfig.luau."""
     pads = (
-        # Clones (West, 14 pads -> reworked magnet)
-        PadDef("chamber_unlock", "clones", 0, 0, (), "unlock 2 jumper clones, 5.5s", ("clones", "core")),
-        PadDef("chamber_cap_1", "clones", 180, 0, (), "max 3 clones", ("clones",)),
-        PadDef("chamber_rate_1", "clones", 600, 0, (), "spawn rate 4.2s", ("clones",)),
-        PadDef("chamber_tier_dash", "clones", 900, 0, (), "clone tier T2", ("clones", "tier")),
-        PadDef("chamber_life_1", "clones", 1900, 0, (), "clone life 1.45x", ("clones",)),
-        PadDef("chamber_echo_link", "clones", 2200, 0, (), "echo link synergy (+15% clone)", ("clones", "core")),
-        PadDef("chamber_pickup_aura", "clones", 2800, 0, (), "reworked magnet: +15% clone cash", ("clones",)),
-        PadDef("chamber_tier_leap", "clones", 7200, 0, (), "clone tier T3", ("clones", "tier")),
-        PadDef("chamber_cap_2", "clones", 10500, 0, (), "max 5 clones", ("clones",)),
-        PadDef("chamber_speed_1", "clones", 15000, 0, (), "clone speed 1.25x", ("clones",)),
-        PadDef("chamber_tier_grap", "clones", 32000, 0, (), "clone tier T4", ("clones", "tier")),
-        PadDef("chamber_tier_apex", "clones", 0, 360, (), "clone tier T5", ("clones", "tier", "gem")),
-        PadDef("chamber_cap_3", "clones", 0, 120, (), "max 8 clones", ("clones", "gem")),
-        PadDef("chamber_overclock", "clones", 0, 160, (), "3.2s, 1.75x life, 1.25x spd", ("clones", "gem")),
-        # Acrobat (East, 9 pads -> reworked magnet)
-        PadDef("self_dash", "acrobat", 220, 0, (), "dash unlock", ("acrobat", "core")),
-        PadDef("self_speed", "acrobat", 440, 0, (), "speed 1.3x", ("acrobat",)),
-        PadDef("self_dash_cd", "acrobat", 1250, 0, (), "dash CD 0.65x", ("acrobat",)),
-        PadDef("self_momentum_aura", "acrobat", 2800, 0, (), "reworked magnet: +15% bank eff", ("acrobat", "streak")),
-        PadDef("self_leap", "acrobat", 3600, 0, (), "leap unlock", ("acrobat", "core")),
-        PadDef("self_combo", "acrobat", 7200, 0, (), "combo +0.30 mult / +6s win", ("acrobat", "streak")),
-        PadDef("self_air_boost", "acrobat", 12500, 0, (), "air boost 1.2x", ("acrobat",)),
-        PadDef("self_grapple", "acrobat", 20000, 0, (), "grapple unlock", ("acrobat", "core")),
-        PadDef("self_tether", "acrobat", 75000, 0, (), "tether unlock (T5)", ("acrobat", "tier")),
+        # Clones (West, 14 pads) — gated behind first personal movement gear AND priced at $850
+        PadDef("chamber_unlock", "clones", 850, 0, ("self_dash", "self_speed"), "unlock 2 jumper clones, 5.5s", ("clones", "core")),
+        PadDef("chamber_cap_1", "clones", 1100, 0, (), "max 3 clones", ("clones",), req="chamber_unlock"),
+        PadDef("chamber_rate_1", "clones", 2600, 0, (), "spawn rate 4.2s", ("clones",), req="chamber_unlock"),
+        PadDef("chamber_tier_dash", "clones", 7500, 0, (), "clone tier T2", ("clones", "tier"), req="chamber_cap_1"),
+        PadDef("chamber_echo_link", "clones", 14000, 0, (), "echo link synergy", ("clones", "core"), req="chamber_rate_1"),
+        PadDef("chamber_magnet_1", "clones", 24000, 0, (), "clone magnet 1.4x", ("clones",), req="chamber_tier_dash"),
+        PadDef("chamber_life_1", "clones", 11000, 0, (), "clone life 1.45x", ("clones",), req="chamber_rate_1"),
+        PadDef("chamber_tier_leap", "clones", 82000, 0, (), "clone tier T3", ("clones", "tier"), req="chamber_magnet_1"),
+        PadDef("chamber_cap_2", "clones", 130000, 0, (), "max 5 clones", ("clones",), req="chamber_tier_leap"),
+        PadDef("chamber_speed_1", "clones", 190000, 0, (), "clone speed 1.25x", ("clones",), req="chamber_life_1"),
+        PadDef("chamber_tier_grap", "clones", 820000, 0, (), "clone tier T4", ("clones", "tier"), req="chamber_cap_2"),
+        PadDef("chamber_tier_apex", "clones", 0, 240, (), "clone tier T5", ("clones", "tier", "gem"), req="chamber_tier_grap"),
+        PadDef("chamber_cap_3", "clones", 0, 280, (), "max 8 clones", ("clones", "gem"), req="chamber_tier_apex"),
+        PadDef("chamber_overclock", "clones", 0, 340, (), "3.2s, 1.75x life, 1.25x spd", ("clones", "gem"), req="chamber_cap_3"),
+        # Acrobat (East, 9 pads) — roots reachable from manual T1 runs
+        PadDef("self_dash", "acrobat", 480, 0, (), "dash unlock", ("acrobat", "core")),
+        PadDef("self_speed", "acrobat", 720, 0, (), "speed 1.3x", ("acrobat",)),
+        PadDef("self_dash_cd", "acrobat", 3200, 0, (), "dash CD 0.65x", ("acrobat",), req="self_dash"),
+        PadDef("self_magnet", "acrobat", 12000, 0, (), "magnet 1.55x drop / +24% pad", ("acrobat",), req="self_speed"),
+        PadDef("self_leap", "acrobat", 20000, 0, (), "leap unlock", ("acrobat", "core"), req="self_dash"),
+        PadDef("self_combo", "acrobat", 85000, 0, (), "combo +0.30 mult / +6s win", ("acrobat", "streak"), req="self_leap"),
+        PadDef("self_air_boost", "acrobat", 140000, 0, (), "air boost 1.2x", ("acrobat",), req="self_dash_cd"),
+        PadDef("self_grapple", "acrobat", 300000, 0, (), "grapple unlock", ("acrobat", "core"), req="self_leap"),
+        PadDef("self_tether", "acrobat", 1800000, 0, (), "tether unlock (T5)", ("acrobat", "tier"), req="self_grapple"),
         # Launchers (North, 4 pads)
-        PadDef("launcher_t2", "launchers", 1700, 0, ("chamber_tier_dash", "self_dash"), "unlock T2 rooms", ("launchers", "tier")),
-        PadDef("launcher_t3", "launchers", 11500, 0, ("chamber_tier_leap", "self_leap"), "unlock T3 rooms", ("launchers", "tier")),
-        PadDef("launcher_t4", "launchers", 46000, 0, ("chamber_tier_grap", "self_grapple"), "unlock T4 rooms", ("launchers", "tier")),
-        PadDef("launcher_t5", "launchers", 0, 480, ("chamber_tier_apex", "self_tether"), "unlock T5 rooms", ("launchers", "tier", "gem")),
-        # Vault & Industry (SE, 6 pads -> cut 3 flat drip tubes, merged into 2 active relays)
-        PadDef("vault_scout", "vault", 420, 0, (), "+50% 1st/Shift", ("vault", "core")),
-        PadDef("vault_relay_1", "vault", 600, 0, (), "+8% active room-clear cash", ("vault", "relay")),
-        PadDef("vault_dividend", "vault", 14000, 0, (), "+3.0%/min capped 2.15*T_cash*shard_mult/min, kinetic-only", ("vault", "interest")),
-        PadDef("vault_relay_2", "vault", 18000, 0, (), "+15% active room-clear cash", ("vault", "relay")),
-        PadDef("gem_refiner", "vault", 40000, 0, (), "+30% gems", ("vault", "gem_boost")),
-        PadDef("gem_crown_aura", "vault", 0, 220, (), "+45% all", ("vault", "gem"), req="launcher_t5"),
+        PadDef("launcher_t2", "launchers", 8000, 0, ("chamber_tier_dash", "self_dash"), "unlock T2 rooms", ("launchers", "tier")),
+        PadDef("launcher_t3", "launchers", 85000, 0, ("chamber_tier_leap", "self_leap"), "unlock T3 rooms", ("launchers", "tier")),
+        PadDef("launcher_t4", "launchers", 960000, 0, ("chamber_tier_grap", "self_grapple"), "unlock T4 rooms", ("launchers", "tier")),
+        PadDef("launcher_t5", "launchers", 0, 360, ("chamber_tier_apex", "self_tether"), "unlock T5 rooms", ("launchers", "tier", "gem")),
+        # Vault & Industry (SE, 7 pads) — passive drip gated behind first personal movement gear
+        PadDef("vault_tube_1", "vault", 520, 0, ("self_dash", "self_speed"), "+$6/s flat drip", ("vault", "drip"), drip_rate=6.0),
+        PadDef("vault_scout", "vault", 1600, 0, ("self_dash", "self_speed"), "+50% 1st/Shift", ("vault", "core")),
+        PadDef("vault_tube_2", "vault", 24000, 0, (), "+$65/s flat drip", ("vault", "drip"), req="vault_tube_1", drip_rate=65.0),
+        PadDef("vault_interest", "vault", 195000, 0, (), "+5%/m compound interest", ("vault", "interest"), req="vault_scout"),
+        PadDef("vault_tube_3", "vault", 780000, 0, (), "+$750/s flat drip", ("vault", "drip"), req="vault_tube_2", drip_rate=750.0),
+        PadDef("gem_refiner", "vault", 960000, 0, (), "+30% gems", ("vault", "gem_boost"), req="vault_interest"),
+        PadDef("gem_crown_aura", "vault", 0, 420, ("chamber_tier_apex", "self_tether"), "+45% all", ("vault", "gem")),
     )
     return EconomyConfig(
         name="PROPOSED",
-        room_clear_cash=(85.0, 290.0, 1080.0, 4400.0, 17500.0),
-        room_clear_gems=(1.0, 2.0, 5.0, 10.0, 22.0),
+        room_clear_cash=(80.0, 800.0, 8000.0, 80000.0, 800000.0),
+        room_clear_gems=(0.0, 1.0, 3.0, 7.0, 16.0),
         first_clear_mult=2.2,
-        clone_clear_mult=0.28,
-        clone_gem_mult=0.30,
+        clone_clear_mult=0.25,
+        clone_gem_mult=0.20,
         room_clear_cd_player=20.0,
         room_clear_cd_clone=28.0,
         combo_step=0.125,
@@ -220,17 +223,14 @@ def build_proposed_config() -> EconomyConfig:
         death_streak_loss=0.50,
         tier_mastery_cash_mult=3.0,
         tier_mastery_gem_mult=2.0,
-        ascend_min_lifetime=6500000.0,
-        shard_mult=0.95,
-        ascend_shard_exp=0.75,
-        interest_rate_per_min=0.03,
+        ascend_min_lifetime=18000000.0,
+        shard_mult=0.50,
+        interest_rate_per_min=0.05,
         interest_cap_per_min=None,
-        interest_cap_tier_mult=2.15,
-        interest_requires_kinetic=True,
-        kinetic_window_sec=60.0,
+        interest_requires_kinetic=False,
+        kinetic_window_sec=0.0,
         pads=pads,
     )
-
 
 ARCHETYPES: Tuple[ArchetypeProfile, ...] = (
     ArchetypeProfile(
@@ -352,6 +352,12 @@ def simulate(
     dividend_t4_t5_cash = 0.0
     room_cash_t4_t5 = 0.0
 
+    # Early pacing trackers
+    manual_clears = 0
+    manual_clears_at_first_gear: Optional[int] = None
+    manual_clears_at_chamber: Optional[int] = None
+    manual_clears_at_vault_tube_1: Optional[int] = None
+
     # Timers
     player_cd_timer = 0.0
     clone_cd_timer = 0.0
@@ -359,6 +365,9 @@ def simulate(
 
     # Milestones (in minutes)
     milestones: Dict[str, Optional[float]] = {
+        "first_self_gear": None,
+        "chamber_unlock": None,
+        "vault_tube_1": None,
         "t2_unlock": None,
         "t3_unlock": None,
         "t4_unlock": None,
@@ -441,14 +450,7 @@ def simulate(
         return m
 
     def drip_rate_per_sec() -> float:
-        r = 0.0
-        if "vault_tube_1" in owned:
-            r += 4.0
-        if "vault_tube_2" in owned:
-            r += 32.0
-        if "vault_tube_3" in owned:
-            r += 160.0
-        return r
+        return sum(p.drip_rate for p in cfg.pads if p.pad_id in owned)
 
     def player_speed_factor() -> float:
         f = arch.player_skill
@@ -550,7 +552,9 @@ def simulate(
             cash = 0.0
             gems = 0.0
             owned.clear()
-            owned.add("chamber_unlock")
+            chamber_pad = next((p for p in cfg.pads if p.pad_id == "chamber_unlock"), None)
+            if chamber_pad is not None and chamber_pad.cash_cost == 0 and chamber_pad.gem_cost == 0 and not chamber_pad.req and not chamber_pad.req_any:
+                owned.add("chamber_unlock")
             if "perk_dash" in perks:
                 owned.add("self_dash")
             cleared_first_tier.clear()
@@ -676,6 +680,7 @@ def simulate(
                 income_room_cash += payout_cash
                 if tier >= 4:
                     room_cash_t4_t5 += payout_cash
+                manual_clears += 1
                 last_kinetic_time = t_sec
                 if interest_acquired_at is not None:
                     post_interest_room_cash += payout_cash
@@ -751,6 +756,15 @@ def simulate(
         ever_owned_gem.update(owned & all_gem_pad_ids)
 
         # 8. Track milestones
+        if milestones["first_self_gear"] is None and ("self_dash" in owned or "self_speed" in owned):
+            milestones["first_self_gear"] = round(t_min, 2)
+            manual_clears_at_first_gear = manual_clears
+        if milestones["chamber_unlock"] is None and "chamber_unlock" in owned:
+            milestones["chamber_unlock"] = round(t_min, 2)
+            manual_clears_at_chamber = manual_clears
+        if milestones["vault_tube_1"] is None and "vault_tube_1" in owned:
+            milestones["vault_tube_1"] = round(t_min, 2)
+            manual_clears_at_vault_tube_1 = manual_clears
         if milestones["t2_unlock"] is None and "launcher_t2" in owned:
             milestones["t2_unlock"] = round(t_min, 2)
             tier_unlock_ascension["t2_unlock"] = ascension_count
@@ -803,6 +817,11 @@ def simulate(
         "highest_tier": highest_unlocked_tier(),
         "milestones": milestones,
         "tier_unlock_ascension": tier_unlock_ascension,
+        "early_pacing": {
+            "manual_clears_at_first_gear": manual_clears_at_first_gear,
+            "manual_clears_at_chamber": manual_clears_at_chamber,
+            "manual_clears_at_vault_tube_1": manual_clears_at_vault_tube_1,
+        },
         "income_breakdown": {
             "room_cash": round(income_room_cash, 2),
             "clone_cash": round(income_clone_cash, 2),
@@ -825,6 +844,124 @@ def simulate(
         },
     }
 
+
+
+# ---------------------------------------------------------------------------
+# DAG, early-gate, and GameConfig.luau verification
+# ---------------------------------------------------------------------------
+
+def validate_pad_dag(pads: Tuple[PadDef, ...]) -> Dict:
+    """Validate that req / req_any form a valid DAG with zero broken IDs or unreachable nodes."""
+    by_id = {p.pad_id: p for p in pads}
+    broken_refs: List[str] = []
+    for p in pads:
+        if p.req is not None and p.req not in by_id:
+            broken_refs.append(f"{p.pad_id}.req->{p.req}")
+        for r in p.req_any:
+            if r not in by_id:
+                broken_refs.append(f"{p.pad_id}.reqAny->{r}")
+
+    # Reachability via fixed-point iteration from roots
+    reachable: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for p in pads:
+            if p.pad_id in reachable:
+                continue
+            req_ok = (p.req is None) or (p.req in reachable)
+            any_ok = (not p.req_any) or any(r in reachable for r in p.req_any)
+            if req_ok and any_ok:
+                reachable.add(p.pad_id)
+                changed = True
+    unreachable = sorted(set(by_id.keys()) - reachable)
+
+    # Cycle detection (DFS over directed dependency edges)
+    deps = {}
+    for p in pads:
+        d = []
+        if p.req is not None and p.req in by_id:
+            d.append(p.req)
+        d.extend(r for r in p.req_any if r in by_id)
+        deps[p.pad_id] = d
+
+    state: Dict[str, int] = {}
+    cycles: List[str] = []
+
+    def dfs(node: str) -> None:
+        state[node] = 1
+        for nxt in deps.get(node, []):
+            st = state.get(nxt, 0)
+            if st == 1:
+                cycles.append(f"{node}->{nxt}")
+            elif st == 0:
+                dfs(nxt)
+        state[node] = 2
+
+    for pid in by_id:
+        if state.get(pid, 0) == 0:
+            dfs(pid)
+
+    return {
+        "pad_count": len(pads),
+        "broken_refs": broken_refs,
+        "unreachable": unreachable,
+        "cycles": cycles,
+        "valid": (not broken_refs and not unreachable and not cycles),
+    }
+
+
+def validate_early_economy_gates(cfg: EconomyConfig) -> Dict:
+    """Verify course-before-automation gating and exponential tier inflation."""
+    by_id = {p.pad_id: p for p in cfg.pads}
+    chamber = by_id.get("chamber_unlock")
+    vault1 = by_id.get("vault_tube_1")
+    ratios = [
+        round(cfg.room_clear_cash[i] / cfg.room_clear_cash[i - 1], 2)
+        for i in range(1, len(cfg.room_clear_cash))
+    ]
+    chamber_gated = bool(
+        chamber
+        and chamber.cash_cost > 0
+        and any(r in ("self_dash", "self_speed") for r in chamber.req_any)
+    )
+    vault1_gated = bool(
+        vault1
+        and vault1.cash_cost > 0
+        and any(r in ("self_dash", "self_speed") for r in vault1.req_any)
+    )
+    inflation_ok = all(8.0 <= r <= 12.0 for r in ratios)
+    return {
+        "chamber_cost": chamber.cash_cost if chamber else None,
+        "chamber_req_any": list(chamber.req_any) if chamber else [],
+        "chamber_gated": chamber_gated,
+        "vault_tube_1_cost": vault1.cash_cost if vault1 else None,
+        "vault_tube_1_req_any": list(vault1.req_any) if vault1 else [],
+        "vault_tube_1_gated": vault1_gated,
+        "room_clear_ratios": ratios,
+        "inflation_in_8x_12x": inflation_ok,
+    }
+
+
+def format_pacing_arc(results: List[Dict]) -> str:
+    lines = ["Early Arc & Per-Tier Stage Durations:"]
+    for r in results:
+        if r["archetype"] in ("afk_interest_probe", "afk_clones_on_probe"):
+            continue
+        m = r["milestones"]
+        ep = r["early_pacing"]
+        t1_dur = m["t2_unlock"]
+        t2_dur = (m["t3_unlock"] - m["t2_unlock"]) if (m["t3_unlock"] is not None and m["t2_unlock"] is not None) else None
+        t3_dur = (m["t4_unlock"] - m["t3_unlock"]) if (m["t4_unlock"] is not None and m["t3_unlock"] is not None) else None
+        t4_dur = (m["t5_unlock"] - m["t4_unlock"]) if (m["t5_unlock"] is not None and m["t4_unlock"] is not None) else None
+        lines.append(
+            f"  [{r['mode']:<8}] {r['archetype']:<15} | "
+            f"1stGear={fmt_m(m['first_self_gear'])}({ep['manual_clears_at_first_gear'] or '-'}clr) "
+            f"Chamber={fmt_m(m['chamber_unlock'])}({ep['manual_clears_at_chamber'] or '-'}clr) "
+            f"Tube1={fmt_m(m['vault_tube_1'])}({ep['manual_clears_at_vault_tube_1'] or '-'}clr) | "
+            f"T1={fmt_m(t1_dur)} T2={fmt_m(t2_dur)} T3={fmt_m(t3_dur)} T4={fmt_m(t4_dur)}"
+        )
+    return "\n".join(lines)
 
 def fmt_m(val: Optional[float], decimals: int = 2) -> str:
     """Format an optional minute value safely without raising TypeError on None."""
@@ -957,6 +1094,20 @@ def main(argv: Optional[List[str]] = None) -> int:
                 f"perk_golden={fmt_m(m['perk_golden'])} | 6★={fmt_m(m['monument_6star'])} | 10★+={fmt_m(m['monument_10star'])} | "
                 f"Perks={len(r['perks'])} ({','.join(r['perks']) or '-'})"
             )
+    print()
+    print(format_pacing_arc(results))
+    print()
+    print("DAG & Early-Economy Gate Checks:")
+    for cfg in configs:
+        dag = validate_pad_dag(cfg.pads)
+        gates = validate_early_economy_gates(cfg)
+        print(
+            f"  [{cfg.name:<8}] DAG valid={dag['valid']} (pads={dag['pad_count']}, "
+            f"broken={len(dag['broken_refs'])}, unreachable={len(dag['unreachable'])}, cycles={len(dag['cycles'])}) | "
+            f"chamber_gated={gates['chamber_gated']} (${gates['chamber_cost']:,.0f}) | "
+            f"vault1_gated={gates['vault_tube_1_gated']} (${gates['vault_tube_1_cost']:,.0f}) | "
+            f"ratios={gates['room_clear_ratios']} (8x-12x={gates['inflation_in_8x_12x']})"
+        )
     return 0
 
 
