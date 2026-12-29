@@ -471,6 +471,10 @@ local function tryBegin(
 end
 
 tryBegin({ fromFloor = 2, targetFloor = 3 }, "invalid_from_floor", "wrong_from_floor")
+tryBegin({ fromFloor = 0, targetFloor = 2 }, "invalid_from_floor", "zero_from_floor")
+tryBegin({ fromFloor = 6, targetFloor = 2 }, "invalid_from_floor", "over_max_from_floor")
+tryBegin({ fromFloor = 1.5, targetFloor = 2 }, "invalid_from_floor", "fractional_from_floor")
+tryBegin({}, "invalid_from_floor", "nil_from_floor", { "fromFloor" })
 tryBegin({ fromFloor = 1, targetFloor = 3 }, "invalid_target_floor", "skip_tier_1_to_3")
 tryBegin({ fromFloor = 1, targetFloor = 1 }, "invalid_target_floor", "same_tier_1_to_1")
 tryBegin({ checkpointIds = {} }, "empty_checkpoints", "empty_checkpoints")
@@ -625,7 +629,7 @@ local numCpOk, numCpErr = FloorTrialProgress.recordCheckpoint(s, {
 expectFailReason(numCpOk, numCpErr, "unexpected_checkpoint", "number checkpointId")
 
 -- Non-monotone / equal / invalid ticks rejected
-for _, badTick in ipairs({ 50, 49, -1, 0 / 0, math.huge, "55", 9007199254740992 }) do
+for _, badTick in ipairs({ 50, 49, -1, 0 / 0, math.huge, "55", 9007199254740991, 9007199254740992 }) do
 	local tOk, tErr = FloorTrialProgress.recordCheckpoint(s, {
 		sessionId = "active_1",
 		playerId = "p1",
@@ -1588,6 +1592,45 @@ local badStates: { { label: string, value: unknown } } = {
 				completed = false,
 			},
 			usedSessionIds = { s_tick_maxp1 = true },
+		},
+	},
+	{
+		label = "activeSession_lastTick_max_safe_int",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_tick_max",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 9007199254740991,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_tick_max = true },
+		},
+	},
+	{
+		label = "activeSession_with_lastCancelReason",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_with_cancel",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_with_cancel = true },
+			lastCancelReason = "prior_cancel",
 		},
 	},
 }

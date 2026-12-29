@@ -178,6 +178,9 @@ local function isValidState(state: unknown): boolean
 	end
 	local session = s.activeSession
 	if session ~= nil then
+		if s.lastCancelReason ~= nil then
+			return false
+		end
 		if not isPlainTable(session) then
 			return false
 		end
@@ -209,7 +212,7 @@ local function isValidState(state: unknown): boolean
 		if not cpOk then
 			return false
 		end
-		if not isValidTick(session.lastTick) then
+		if not isValidTick(session.lastTick) or session.lastTick >= MAX_SAFE_INT then
 			return false
 		end
 		if not isFiniteInt(session.nextCheckpointIndex, 1, cpCount + 1) then
@@ -423,7 +426,7 @@ function FloorTrialProgress.recordCheckpoint(state: State, req: CheckpointReques
 	end
 
 	local tick = req.tick
-	if type(tick) ~= "number" or not isValidTick(tick) or tick <= session.lastTick then
+	if type(tick) ~= "number" or not isValidTick(tick) or tick <= session.lastTick or tick >= MAX_SAFE_INT then
 		return false, "invalid_tick"
 	end
 
