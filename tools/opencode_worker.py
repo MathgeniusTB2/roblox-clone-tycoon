@@ -41,7 +41,7 @@ LUAU_LSP_DEFS = os.environ.get("LUAU_LSP_DEFS", str(Path.home() / ".cache" / "lu
 
 DEFAULT_ACTOR_MODEL = "opencode-go/deepseek-v4.1-flash"
 DEFAULT_CODE_JUDGE_MODEL = "opencode-go/glm-5.3"
-DEFAULT_VISION_JUDGE_MODEL = "opencode-go/glm-5.3-flash"
+DEFAULT_VISION_JUDGE_MODEL = "opencode-go/kimi-k3.1-pro"
 DEFAULT_AGY_MODEL = "gemini-4-neon-medium"
 
 MAX_ROLLING_PCT = 60
@@ -316,7 +316,7 @@ def path_allowed(rel: str, allowed_paths) -> bool:
 
 def get_changed_files(wt: Path):
     """Use -uall so untracked files inside new directories are listed individually.
-    Returns (commit_paths, scope_check_paths) where renames validate BOTH source and destination."""
+    Returns (commit_paths, scope_check_paths) including BOTH source and destination on renames."""
     rc, out, _ = run_cmd(["git", "status", "--porcelain", "-uall"], cwd=wt, timeout=15)
     if rc != 0:
         return [], []
@@ -329,7 +329,7 @@ def get_changed_files(wt: Path):
                 src, dst = raw.split(" -> ", 1)
                 src = src.strip().strip('"')
                 dst = dst.strip().strip('"')
-                commit_files.append(dst)
+                commit_files.extend([src, dst])
                 scope_files.extend([src, dst])
             else:
                 p = raw.strip('"')
@@ -857,7 +857,9 @@ def main() -> int:
         if not hb_pre.get("ok"):
             raise RuntimeError("Lost Oracle lease before push/PR creation")
 
-        run_cmd(["git", "add", "--"] + final_changed, cwd=wt, timeout=30)
+        rc_add, _, aerr = run_cmd(["git", "add", "-A", "--"] + final_changed, cwd=wt, timeout=30)
+        if rc_add != 0:
+            raise RuntimeError(f"git add failed: {aerr}")
         rc, _, cerr = run_cmd(
             ["git", "commit", "-m", f"{args.backend} {tid}: {task['title'][:64]}"],
             cwd=wt,
