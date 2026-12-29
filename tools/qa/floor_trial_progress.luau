@@ -36,6 +36,9 @@ end
 -- 1. Constants & validation helpers
 check(FloorTrialProgress.MIN_FLOOR == 1, "MIN_FLOOR == 1")
 check(FloorTrialProgress.MAX_FLOOR == 5, "MAX_FLOOR == 5")
+check(FloorTrialProgress.MAX_ID_LEN == 128, "MAX_ID_LEN == 128")
+check(FloorTrialProgress.MAX_REASON_LEN == 256, "MAX_REASON_LEN == 256")
+check(FloorTrialProgress.MAX_CHECKPOINTS == 64, "MAX_CHECKPOINTS == 64")
 check(FloorTrialProgress.isFiniteInt(0, 0) == true, "isFiniteInt(0, 0)")
 check(FloorTrialProgress.isFiniteInt(-1, 0) == false, "isFiniteInt(-1, 0)")
 check(FloorTrialProgress.isFiniteInt(1.5, 0) == false, "isFiniteInt(1.5, 0)")
@@ -50,6 +53,8 @@ check(FloorTrialProgress.isFiniteInt(-9007199254740991) == true, "isFiniteInt(-M
 check(FloorTrialProgress.isFiniteInt(-9007199254740992) == false, "isFiniteInt(-MAX_SAFE_INT - 1)")
 
 check(FloorTrialProgress.isNonEmptyString("abc") == true, "isNonEmptyString('abc')")
+check(FloorTrialProgress.isNonEmptyString("abc", 3) == true, "isNonEmptyString('abc', 3) exact limit")
+check(FloorTrialProgress.isNonEmptyString("abcd", 3) == false, "isNonEmptyString('abcd', 3) over limit")
 check(FloorTrialProgress.isNonEmptyString("") == false, "isNonEmptyString('')")
 check(FloorTrialProgress.isNonEmptyString("   ") == false, "isNonEmptyString('   ')")
 check(FloorTrialProgress.isNonEmptyString(123) == false, "isNonEmptyString(123)")
@@ -1688,6 +1693,415 @@ for _, entry in ipairs(badReqs) do
 	expectFailReason(fOk, fErr, "invalid_request", "finishTrial non-table req: " .. entry.label)
 end
 check(badReqCount == 5, "all 5 badReq cases executed")
+
+-- 13. String length and checkpoint count caps: exact-limit PASS & overlong rejections
+local maxIdLen = FloorTrialProgress.MAX_ID_LEN
+local maxReasonLen = FloorTrialProgress.MAX_REASON_LEN
+local maxCheckpoints = FloorTrialProgress.MAX_CHECKPOINTS
+
+local exactSessionId = string.rep("s", maxIdLen)
+local exactPlayerId = string.rep("p", maxIdLen)
+local exactCharId = string.rep("c", maxIdLen)
+local exactWorldId = string.rep("w", maxIdLen)
+local exactCpId = string.rep("k", maxIdLen)
+local exactReason = string.rep("r", maxReasonLen)
+
+local overSessionId = string.rep("s", maxIdLen + 1)
+local overPlayerId = string.rep("p", maxIdLen + 1)
+local overCharId = string.rep("c", maxIdLen + 1)
+local overWorldId = string.rep("w", maxIdLen + 1)
+local overCpId = string.rep("k", maxIdLen + 1)
+local overReason = string.rep("r", maxReasonLen + 1)
+
+local exactRoute: { string } = {}
+for i = 1, maxCheckpoints do
+	exactRoute[i] = "cp_" .. i
+end
+local overRoute: { string } = {}
+for i = 1, maxCheckpoints + 1 do
+	overRoute[i] = "cp_" .. i
+end
+
+-- 13a. beginSession overlong rejections
+local capState = FloorTrialProgress.newState(1)
+local overBeginCases: { { label: string, overrides: { [string]: unknown }, expected: string } } = {
+	{ label = "overlong_sessionId", overrides = { sessionId = overSessionId }, expected = "session_id_too_long" },
+	{ label = "overlong_playerId", overrides = { playerId = overPlayerId }, expected = "player_id_too_long" },
+	{ label = "overlong_characterId", overrides = { characterId = overCharId }, expected = "character_id_too_long" },
+	{ label = "overlong_worldId", overrides = { worldId = overWorldId }, expected = "world_id_too_long" },
+	{ label = "overlong_checkpointId", overrides = { checkpointIds = { overCpId } }, expected = "checkpoint_id_too_long" },
+	{ label = "over_max_checkpoints", overrides = { checkpointIds = overRoute }, expected = "too_many_checkpoints" },
+}
+local overBeginCount = 0
+for _, entry in ipairs(overBeginCases) do
+	overBeginCount += 1
+	local req: { [string]: unknown } = {
+		sessionId = "cap_" .. entry.label,
+		playerId = "p1",
+		characterId = "c1",
+		worldId = "w1",
+		fromFloor = 1,
+		targetFloor = 2,
+		startTick = 10,
+		checkpointIds = { "cp1" },
+	}
+	for k, v in pairs(entry.overrides) do
+		req[k] = v
+	end
+	local bOk, bErr = FloorTrialProgress.beginSession(capState, req)
+	expectFailReason(bOk, bErr, entry.expected, "beginSession " .. entry.label)
+end
+check(overBeginCount == 6, "all 6 overBeginCases executed")
+check(FloorTrialProgress.getActiveSessionSnapshot(capState) == nil, "rejected overlong beginSession left no activeSession")
+
+-- 13b. Exact-limit PASS cases for IDs (MAX_ID_LEN), checkpointId (MAX_ID_LEN), and reason (MAX_REASON_LEN)
+local exactIdState = FloorTrialProgress.newState(1)
+local exBeginOk, exBeginErr = FloorTrialProgress.beginSession(exactIdState, {
+	sessionId = exactSessionId,
+	playerId = exactPlayerId,
+	characterId = exactCharId,
+	worldId = exactWorldId,
+	fromFloor = 1,
+	targetFloor = 2,
+	startTick = 10,
+	checkpointIds = { exactCpId },
+})
+check(exBeginOk == true and exBeginErr == nil, "beginSession accepts exact MAX_ID_LEN IDs and checkpointId")
+
+local exRecOk, exRecErr = FloorTrialProgress.reconcileIdentity(exactIdState, exactPlayerId, exactCharId, exactWorldId)
+check(exRecOk == false and exRecErr == nil, "reconcileIdentity accepts exact MAX_ID_LEN matching identity")
+
+-- Overlong rejections on recordCheckpoint
+local overCpCases: { { label: string, overrides: { [string]: unknown }, expected: string } } = {
+	{ label = "overlong_sessionId", overrides = { sessionId = overSessionId }, expected = "session_id_too_long" },
+	{ label = "overlong_playerId", overrides = { playerId = overPlayerId }, expected = "player_id_too_long" },
+	{ label = "overlong_characterId", overrides = { characterId = overCharId }, expected = "character_id_too_long" },
+	{ label = "overlong_worldId", overrides = { worldId = overWorldId }, expected = "world_id_too_long" },
+	{ label = "overlong_checkpointId", overrides = { checkpointId = overCpId }, expected = "checkpoint_id_too_long" },
+}
+local overCpCount = 0
+for _, entry in ipairs(overCpCases) do
+	overCpCount += 1
+	local req: { [string]: unknown } = {
+		sessionId = exactSessionId,
+		playerId = exactPlayerId,
+		characterId = exactCharId,
+		worldId = exactWorldId,
+		checkpointId = exactCpId,
+		tick = 11,
+		grounded = true,
+		routeSupported = true,
+	}
+	for k, v in pairs(entry.overrides) do
+		req[k] = v
+	end
+	local cOk, cErr = FloorTrialProgress.recordCheckpoint(exactIdState, req)
+	expectFailReason(cOk, cErr, entry.expected, "recordCheckpoint " .. entry.label)
+end
+check(overCpCount == 5, "all 5 overCpCases executed")
+
+-- Overlong rejections on reconcileIdentity (must preserve active session)
+local overRecCases: { { label: string, pid: unknown, cid: unknown, wid: unknown, expected: string } } = {
+	{ label = "overlong_playerId", pid = overPlayerId, cid = exactCharId, wid = exactWorldId, expected = "player_id_too_long" },
+	{ label = "overlong_characterId", pid = exactPlayerId, cid = overCharId, wid = exactWorldId, expected = "character_id_too_long" },
+	{ label = "overlong_worldId", pid = exactPlayerId, cid = exactCharId, wid = overWorldId, expected = "world_id_too_long" },
+}
+local overRecCount = 0
+for _, entry in ipairs(overRecCases) do
+	overRecCount += 1
+	local rOk, rErr = FloorTrialProgress.reconcileIdentity(exactIdState, entry.pid, entry.cid, entry.wid)
+	expectFailReason(rOk, rErr, entry.expected, "reconcileIdentity " .. entry.label)
+	check(FloorTrialProgress.getActiveSessionSnapshot(exactIdState) ~= nil, "activeSession preserved after " .. entry.label)
+end
+check(overRecCount == 3, "all 3 overRecCases executed")
+
+-- Exact-limit recordCheckpoint succeeds
+local exCpOk, exCpErr = FloorTrialProgress.recordCheckpoint(exactIdState, {
+	sessionId = exactSessionId,
+	playerId = exactPlayerId,
+	characterId = exactCharId,
+	worldId = exactWorldId,
+	checkpointId = exactCpId,
+	tick = 11,
+	grounded = true,
+	routeSupported = true,
+})
+check(exCpOk == true and exCpErr == nil, "recordCheckpoint accepts exact MAX_ID_LEN IDs and checkpointId")
+
+-- Overlong cancel reason rejected without cancelling, exact MAX_REASON_LEN succeeds
+local overCancelOk, overCancelErr = FloorTrialProgress.cancelSession(exactIdState, overReason)
+expectFailReason(overCancelOk, overCancelErr, "cancel_reason_too_long", "cancelSession rejects overlong reason")
+check(FloorTrialProgress.getActiveSessionSnapshot(exactIdState) ~= nil, "activeSession preserved after overlong cancel reason")
+check(FloorTrialProgress.getLastCancelReason(exactIdState) == nil, "lastCancelReason unchanged after overlong cancel reason")
+
+local exCancelOk, exCancelErr = FloorTrialProgress.cancelSession(exactIdState, exactReason)
+check(exCancelOk == true and exCancelErr == nil, "cancelSession accepts exact MAX_REASON_LEN reason")
+check(FloorTrialProgress.getLastCancelReason(exactIdState) == exactReason, "lastCancelReason stores exact MAX_REASON_LEN reason")
+
+-- 13c. Exact MAX_CHECKPOINTS route (64 checkpoints) begins, records all, and finishes cleanly
+local maxCpState = FloorTrialProgress.newState(1)
+local maxCpBeginOk, maxCpBeginErr = FloorTrialProgress.beginSession(maxCpState, {
+	sessionId = "max_cp_route",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	fromFloor = 1,
+	targetFloor = 2,
+	startTick = 1,
+	checkpointIds = exactRoute,
+})
+check(maxCpBeginOk == true and maxCpBeginErr == nil, "beginSession accepts exact MAX_CHECKPOINTS route")
+local maxCpRecorded = 0
+for i = 1, maxCheckpoints do
+	maxCpRecorded += 1
+	local ok, err = FloorTrialProgress.recordCheckpoint(maxCpState, {
+		sessionId = "max_cp_route",
+		playerId = "p1",
+		characterId = "c1",
+		worldId = "w1",
+		checkpointId = exactRoute[i],
+		tick = 1 + i,
+		grounded = true,
+		routeSupported = true,
+	})
+	check(ok == true and err == nil, "recordCheckpoint max route index " .. i)
+end
+check(maxCpRecorded == maxCheckpoints, "all " .. maxCheckpoints .. " checkpoints recorded")
+local maxCpFinOk, maxCpFinErr = FloorTrialProgress.finishTrial(maxCpState, {
+	sessionId = "max_cp_route",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	landedFloor = 2,
+	tick = 1 + maxCheckpoints + 1,
+	grounded = true,
+	routeSupported = true,
+})
+check(maxCpFinOk == true and maxCpFinErr == nil, "finishTrial succeeds after exact MAX_CHECKPOINTS route")
+check(FloorTrialProgress.getUnlockedFloor(maxCpState) == 2, "unlockedFloor advanced after exact MAX_CHECKPOINTS route")
+
+-- 14. Overlong fields and extra unexpected table keys rejected by isValidState and all public functions
+local strictTamperStates: { { label: string, value: unknown } } = {
+	{
+		label = "overlong_lastCancelReason",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = {},
+			lastCancelReason = overReason,
+		},
+	},
+	{
+		label = "overlong_usedSessionIds_key",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = { [overSessionId] = true },
+		},
+	},
+	{
+		label = "overlong_activeSession_sessionId",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = overSessionId,
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { [overSessionId] = true },
+		},
+	},
+	{
+		label = "overlong_activeSession_playerId",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_over_pid",
+				playerId = overPlayerId,
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_over_pid = true },
+		},
+	},
+	{
+		label = "overlong_activeSession_characterId",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_over_cid",
+				playerId = "p1",
+				characterId = overCharId,
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_over_cid = true },
+		},
+	},
+	{
+		label = "overlong_activeSession_worldId",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_over_wid",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = overWorldId,
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_over_wid = true },
+		},
+	},
+	{
+		label = "overlong_activeSession_checkpointId",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_over_cpid",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { overCpId },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_over_cpid = true },
+		},
+	},
+	{
+		label = "over_max_activeSession_checkpointIds",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_over_route",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = overRoute,
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+			},
+			usedSessionIds = { s_over_route = true },
+		},
+	},
+	{
+		label = "extra_string_key_on_state",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = {},
+			injected = true,
+		},
+	},
+	{
+		label = "extra_numeric_key_on_state",
+		value = {
+			unlockedFloor = 1,
+			activeSession = nil,
+			usedSessionIds = {},
+			[1] = "injected",
+		},
+	},
+	{
+		label = "extra_string_key_on_activeSession",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_extra_sess",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+				injected = true,
+			},
+			usedSessionIds = { s_extra_sess = true },
+		},
+	},
+	{
+		label = "extra_numeric_key_on_activeSession",
+		value = {
+			unlockedFloor = 1,
+			activeSession = {
+				sessionId = "s_extra_num_sess",
+				playerId = "p1",
+				characterId = "c1",
+				worldId = "w1",
+				fromFloor = 1,
+				targetFloor = 2,
+				checkpointIds = { "cp1" },
+				lastTick = 10,
+				nextCheckpointIndex = 1,
+				completed = false,
+				[1] = "injected",
+			},
+			usedSessionIds = { s_extra_num_sess = true },
+		},
+	},
+}
+
+local strictTamperCount = 0
+for _, entry in ipairs(strictTamperStates) do
+	strictTamperCount += 1
+	local st: unknown = entry.value
+	local label = entry.label
+	local bOk, bErr = FloorTrialProgress.beginSession(st, {})
+	expectFailReason(bOk, bErr, "invalid_state", "beginSession " .. label)
+
+	local cOk, cErr = FloorTrialProgress.recordCheckpoint(st, {})
+	expectFailReason(cOk, cErr, "invalid_state", "recordCheckpoint " .. label)
+
+	local fOk, fErr = FloorTrialProgress.finishTrial(st, {})
+	expectFailReason(fOk, fErr, "invalid_state", "finishTrial " .. label)
+
+	local xOk, xErr = FloorTrialProgress.cancelSession(st, "x")
+	expectFailReason(xOk, xErr, "invalid_state", "cancelSession " .. label)
+
+	local rOk, rErr = FloorTrialProgress.reconcileIdentity(st, "p", "c", "w")
+	expectFailReason(rOk, rErr, "invalid_state", "reconcileIdentity " .. label)
+
+	check(FloorTrialProgress.getUnlockedFloor(st) == 1, "getUnlockedFloor fallback " .. label)
+	check(FloorTrialProgress.canAccessFloor(st, 1) == false, "canAccessFloor false " .. label)
+	check(FloorTrialProgress.getActiveSessionSnapshot(st) == nil, "getActiveSessionSnapshot nil " .. label)
+	check(FloorTrialProgress.getLastCancelReason(st) == nil, "getLastCancelReason nil " .. label)
+
+	local cap, capErr = FloorTrialProgress.getEffectiveCloneCap(st, 1, 1)
+	check(cap == 0 and capErr == "invalid_state", "getEffectiveCloneCap invalid_state " .. label)
+end
+check(strictTamperCount == 12, "all 12 strictTamperStates cases executed")
 
 print(string.format("FLOOR_TRIAL_PROGRESS_QA PASS: %d assertions (authority contract only, not Roblox physics)", passed))
 return true

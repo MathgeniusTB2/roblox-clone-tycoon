@@ -11,6 +11,29 @@
 local MIN_FLOOR = 1
 local MAX_FLOOR = 5
 local MAX_SAFE_INT = 9007199254740991 -- 2^53 - 1 (IEEE 754 exact integer ceiling)
+local MAX_ID_LEN = 128 -- UTF-8 byte length
+local MAX_REASON_LEN = 256 -- UTF-8 byte length
+local MAX_CHECKPOINTS = 64
+
+local ALLOWED_STATE_KEYS: { [string]: boolean } = {
+	unlockedFloor = true,
+	activeSession = true,
+	usedSessionIds = true,
+	lastCancelReason = true,
+}
+
+local ALLOWED_SESSION_KEYS: { [string]: boolean } = {
+	sessionId = true,
+	playerId = true,
+	characterId = true,
+	worldId = true,
+	fromFloor = true,
+	targetFloor = true,
+	checkpointIds = true,
+	lastTick = true,
+	nextCheckpointIndex = true,
+	completed = true,
+}
 
 export type ActiveSession = {
 	sessionId: string,
@@ -72,6 +95,9 @@ local FloorTrialProgress = {}
 
 FloorTrialProgress.MIN_FLOOR = MIN_FLOOR
 FloorTrialProgress.MAX_FLOOR = MAX_FLOOR
+FloorTrialProgress.MAX_ID_LEN = MAX_ID_LEN
+FloorTrialProgress.MAX_REASON_LEN = MAX_REASON_LEN
+FloorTrialProgress.MAX_CHECKPOINTS = MAX_CHECKPOINTS
 
 local function isFiniteInt(value: unknown, minVal: number?, maxVal: number?): boolean
 	if type(value) ~= "number" then
@@ -99,8 +125,18 @@ local function isValidFloor(floor: unknown): boolean
 	return isFiniteInt(floor, MIN_FLOOR, MAX_FLOOR)
 end
 
-local function isNonEmptyString(value: unknown): boolean
-	return type(value) == "string" and #value > 0 and string.match(value, "%S") ~= nil
+local function isNonEmptyString(value: unknown, maxLen: number?): boolean
+	if type(value) ~= "string" then
+		return false
+	end
+	local len = #value
+	if len == 0 or string.match(value, "%S") == nil then
+		return false
+	end
+	if maxLen ~= nil and len > maxLen then
+		return false
+	end
+	return true
 end
 
 local function isValidTick(tick: unknown): boolean
@@ -115,6 +151,15 @@ end
 
 local function isPlainTable(value: unknown): boolean
 	return type(value) == "table" and getmetatable(value :: { [unknown]: unknown }) == nil
+end
+
+local function hasOnlyAllowedKeys(tbl: { [unknown]: unknown }, allowed: { [string]: boolean }): boolean
+	for k in pairs(tbl) do
+		if type(k) ~= "string" or not allowed[k] then
+			return false
+		end
+	end
+	return true
 end
 
 local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
@@ -137,6 +182,9 @@ local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
 	if keyCount == 0 then
 		return false, 0, "empty_checkpoints"
 	end
+	if keyCount > MAX_CHECKPOINTS then
+		return false, 0, "too_many_checkpoints"
+	end
 	if maxKey ~= keyCount then
 		return false, 0, "sparse_checkpoints"
 	end
@@ -147,6 +195,9 @@ local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
 		local id = arr[i]
 		if type(id) ~= "string" or not isNonEmptyString(id) then
 			return false, 0, "invalid_checkpoint_id"
+		end
+		if #id > MAX_ID_LEN then
+			return false, 0, "checkpoint_id_too_long"
 		end
 		if seen[id] then
 			return false, 0, "duplicate_checkpoint_id"
@@ -161,6 +212,9 @@ local function isValidState(state: unknown): boolean
 	if not isPlainTable(state) then
 		return false
 	end
+	if not hasOnlyAllowedKeys(state :: { [unknown]: unknown }, ALLOWED_STATE_KEYS) then
+		return false
+	end
 	local s = state :: State
 	if not isValidFloor(s.unlockedFloor) then
 		return false
@@ -169,11 +223,11 @@ local function isValidState(state: unknown): boolean
 		return false
 	end
 	for k, v in pairs(s.usedSessionIds) do
-		if not isNonEmptyString(k) or v ~= true then
+		if not isNonEmptyString(k, MAX_ID_LEN) or v ~= true then
 			return false
 		end
 	end
-	if s.lastCancelReason ~= nil and not isNonEmptyString(s.lastCancelReason) then
+	if s.lastCancelReason ~= nil and not isNonEmptyString(s.lastCancelReason, MAX_REASON_LEN) then
 		return false
 	end
 	local session = s.activeSession
@@ -184,19 +238,22 @@ local function isValidState(state: unknown): boolean
 		if not isPlainTable(session) then
 			return false
 		end
-		if not isNonEmptyString(session.sessionId) then
+		if not hasOnlyAllowedKeys((session :: unknown) :: { [unknown]: unknown }, ALLOWED_SESSION_KEYS) then
+			return false
+		end
+		if not isNonEmptyString(session.sessionId, MAX_ID_LEN) then
 			return false
 		end
 		if s.usedSessionIds[session.sessionId] ~= true then
 			return false
 		end
-		if not isNonEmptyString(session.playerId) then
+		if not isNonEmptyString(session.playerId, MAX_ID_LEN) then
 			return false
 		end
-		if not isNonEmptyString(session.characterId) then
+		if not isNonEmptyString(session.characterId, MAX_ID_LEN) then
 			return false
 		end
-		if not isNonEmptyString(session.worldId) then
+		if not isNonEmptyString(session.worldId, MAX_ID_LEN) then
 			return false
 		end
 		if not isValidFloor(session.fromFloor) then
@@ -252,6 +309,13 @@ local function matchesSessionIdentity(
 		and worldId == session.worldId
 end
 
+local function validateIdLength(value: unknown, errCode: string): string?
+	if type(value) == "string" and #value > MAX_ID_LEN then
+		return errCode
+	end
+	return nil
+end
+
 local function validateIdentityMatch(
 	session: ActiveSession,
 	sessionId: unknown,
@@ -259,6 +323,13 @@ local function validateIdentityMatch(
 	characterId: unknown,
 	worldId: unknown
 ): (boolean, string?)
+	local lenErr = validateIdLength(sessionId, "session_id_too_long")
+		or validateIdLength(playerId, "player_id_too_long")
+		or validateIdLength(characterId, "character_id_too_long")
+		or validateIdLength(worldId, "world_id_too_long")
+	if lenErr ~= nil then
+		return false, lenErr
+	end
 	if type(sessionId) ~= "string" or sessionId ~= session.sessionId then
 		return false, "session_mismatch"
 	end
@@ -348,6 +419,9 @@ function FloorTrialProgress.beginSession(state: State, req: BeginRequest): (bool
 	if type(sessionId) ~= "string" or not isNonEmptyString(sessionId) then
 		return false, "invalid_session_id"
 	end
+	if #sessionId > MAX_ID_LEN then
+		return false, "session_id_too_long"
+	end
 	if state.usedSessionIds[sessionId] then
 		return false, "session_id_replayed"
 	end
@@ -356,13 +430,22 @@ function FloorTrialProgress.beginSession(state: State, req: BeginRequest): (bool
 	if type(playerId) ~= "string" or not isNonEmptyString(playerId) then
 		return false, "invalid_player_id"
 	end
+	if #playerId > MAX_ID_LEN then
+		return false, "player_id_too_long"
+	end
 	local characterId = req.characterId
 	if type(characterId) ~= "string" or not isNonEmptyString(characterId) then
 		return false, "invalid_character_id"
 	end
+	if #characterId > MAX_ID_LEN then
+		return false, "character_id_too_long"
+	end
 	local worldId = req.worldId
 	if type(worldId) ~= "string" or not isNonEmptyString(worldId) then
 		return false, "invalid_world_id"
+	end
+	if #worldId > MAX_ID_LEN then
+		return false, "world_id_too_long"
 	end
 
 	local fromFloor = req.fromFloor
@@ -435,6 +518,9 @@ function FloorTrialProgress.recordCheckpoint(state: State, req: CheckpointReques
 		return false, "route_already_complete"
 	end
 	local checkpointId = req.checkpointId
+	if type(checkpointId) == "string" and #checkpointId > MAX_ID_LEN then
+		return false, "checkpoint_id_too_long"
+	end
 	if type(checkpointId) ~= "string" or checkpointId ~= expectedId then
 		return false, "unexpected_checkpoint"
 	end
@@ -512,6 +598,9 @@ local function cancelSessionInternal(state: State, reason: unknown): (boolean, s
 	if session.completed then
 		return false, "session_completed"
 	end
+	if type(reason) == "string" and #reason > MAX_REASON_LEN then
+		return false, "cancel_reason_too_long"
+	end
 	state.usedSessionIds[session.sessionId] = true
 	state.activeSession = nil
 	if type(reason) == "string" and isNonEmptyString(reason) then
@@ -531,7 +620,7 @@ end
 
 -- Reconciles caller identity against the active session.
 -- Returns (true, "cancelled_identity_mismatch") when cancelled due to mismatch,
--- (false, nil) when identity matches, or (false, reason) on invalid state, no active session, or completed session.
+-- (false, nil) when identity matches, or (false, reason) on invalid state, no active session, completed session, overlong ID, or cancel failure.
 function FloorTrialProgress.reconcileIdentity(
 	state: State,
 	playerId: unknown,
@@ -548,8 +637,17 @@ function FloorTrialProgress.reconcileIdentity(
 	if session.completed then
 		return false, "session_completed"
 	end
+	local lenErr = validateIdLength(playerId, "player_id_too_long")
+		or validateIdLength(characterId, "character_id_too_long")
+		or validateIdLength(worldId, "world_id_too_long")
+	if lenErr ~= nil then
+		return false, lenErr
+	end
 	if not matchesSessionIdentity(session, playerId, characterId, worldId) then
-		cancelSessionInternal(state, "identity_mismatch")
+		local cancelled, cancelErr = cancelSessionInternal(state, "identity_mismatch")
+		if not cancelled then
+			return false, cancelErr or "cancel_failed"
+		end
 		return true, "cancelled_identity_mismatch"
 	end
 	return false, nil
