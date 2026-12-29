@@ -93,7 +93,7 @@ local function addBalance(st: any, currency: string, delta: number): ()
 	if st.isVirtual then
 		if currency == "Gems" then
 			st.gems = addCurrencyClamped(st.gems or 0, delta)
-		else
+		elseif currency == "Cash" then
 			st.cash = addCurrencyClamped(st.cash or 0, delta)
 			if delta > 0 then
 				st.lifetimeCash = addCurrencyClamped(st.lifetimeCash or 0, delta)
@@ -105,7 +105,7 @@ local function addBalance(st: any, currency: string, delta: number): ()
 	if not ls then return end
 	if currency == "Gems" then
 		ls.Gems.Value = addCurrencyClamped(ls.Gems.Value, delta)
-	else
+	elseif currency == "Cash" then
 		ls.Cash.Value = addCurrencyClamped(ls.Cash.Value, delta)
 		if delta > 0 then
 			st.lifetimeCash = addCurrencyClamped(st.lifetimeCash or 0, delta)
@@ -219,8 +219,12 @@ EquipRelicRE.OnServerEvent:Connect(function(plr, rid)
 	recomputeRelicStats(st)
 end)
 
-local function pendingAstralShards(st)
-	local rawMin = GameConfig.ECONOMY.ASCEND_MIN_LIFETIME
+local function pendingAstralShards(st: any): number
+	if type(st) ~= "table" then
+		return 0
+	end
+	local econ: unknown = GameConfig.ECONOMY
+	local rawMin: unknown = if type(econ) == "table" then (econ :: { [string]: unknown }).ASCEND_MIN_LIFETIME else nil
 	local minLife = if type(rawMin) == "number" and rawMin == rawMin and rawMin > 0 and rawMin < math.huge then rawMin else 100000
 	local rawLife = st.lifetimeCash
 	local life = if type(rawLife) == "number" and rawLife == rawLife and rawLife > 0 then rawLife else 0
@@ -267,7 +271,7 @@ local function safeToString(value: unknown): string
 		return "<unstringifiable " .. typeof(value) .. ">"
 	end
 	if #str > MAX_WARN_VALUE_LEN then
-		return string.sub(str, 1, MAX_WARN_VALUE_LEN) .. "...(truncated)"
+		return string.sub(str, 1, MAX_WARN_VALUE_LEN) .. "...(truncated len=" .. tostring(#str) .. ")"
 	end
 	return str
 end
@@ -376,7 +380,7 @@ end
 
 -- When `applySolarAura` is true, `solarAura` scales `exactGems` only (not `flatBonus`).
 local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?, applySolarAura: boolean): number
-	if not st then return 0 end
+	if type(st) ~= "table" then return 0 end
 	local hasGolden = (st.perks and st.perks.perk_golden) == true
 	local refiner = if type(st.gemRefiner) == "number" and st.gemRefiner == st.gemRefiner and st.gemRefiner > 0 and st.gemRefiner < math.huge then st.gemRefiner else 0
 	local relicAdd = if type(st.relicGemAdd) == "number" and st.relicGemAdd == st.relicGemAdd and st.relicGemAdd > 0 and st.relicGemAdd < math.huge then st.relicGemAdd else 0
@@ -429,7 +433,7 @@ local function addGemRewardInternal(st: any, exactGems: number?, useCloneFrac: b
 end
 
 local function addGemReward(st: any, exactGems: number?, useCloneFrac: boolean?, flatBonus: number?): number
-	if not st then return 0 end
+	if type(st) ~= "table" then return 0 end
 	return addGemRewardInternal(st, exactGems, useCloneFrac, flatBonus, economyBool("SOLAR_AURA_APPLIES_TO_GEMS", false))
 end
 _G.AddGemReward = addGemReward
