@@ -643,7 +643,7 @@ local function savePlayer(plr: any, isFinal: boolean?)
 						nextPayload.masteredTiers = table.clone(old.masteredTiers)
 					end
 					if not cdsOk and old.roomClearCd ~= nil then
-						nextPayload.roomClearCd = table.clone(old.roomClearCd)
+						nextPayload.roomClearCd = sanitizeCooldowns(old.roomClearCd, nowEpoch)
 					end
 					if not specOk and old.spec ~= nil then
 						nextPayload.spec = old.spec
@@ -1316,7 +1316,6 @@ local function loadPlayer(plr: any, st: any)
 		stateMutated = false
 		st.dataLoaded = true
 	end)
-	loadingLocks[userId] = nil
 	if not loadOk then
 		if stateMutated and not rolledBack and rollbackFn then
 			local curStateOuter: any = _G.TycoonState
@@ -1326,6 +1325,7 @@ local function loadPlayer(plr: any, st: any)
 		st.dataLoaded = false
 		warn("[SaveManager] Load error for " .. plrName .. ": " .. tostring(loadErr))
 	end
+	loadingLocks[userId] = nil
 end
 _G.LoadPlayerData = loadPlayer
 
