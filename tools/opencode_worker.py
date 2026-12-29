@@ -306,20 +306,27 @@ def path_allowed(rel: str, allowed_paths) -> bool:
 
 
 def get_changed_files(wt: Path):
-    """Use -uall so untracked files inside new directories are listed individually, never collapsed."""
+    """Use -uall so untracked files inside new directories are listed individually.
+    Returns (commit_paths, scope_check_paths) where renames validate BOTH source and destination."""
     rc, out, _ = run_cmd(["git", "status", "--porcelain", "-uall"], cwd=wt, timeout=15)
     if rc != 0:
-        return []
-    files = []
+        return [], []
+    commit_files = []
+    scope_files = []
     for line in out.splitlines():
         if len(line) >= 4:
-            p = line[3:].strip()
-            if " -> " in p:
-                p = p.split(" -> ", 1)[1].strip()
-            if p.startswith('"') and p.endswith('"'):
-                p = p[1:-1]
-            files.append(p)
-    return files
+            raw = line[3:].strip()
+            if " -> " in raw:
+                src, dst = raw.split(" -> ", 1)
+                src = src.strip().strip('"')
+                dst = dst.strip().strip('"')
+                commit_files.append(dst)
+                scope_files.extend([src, dst])
+            else:
+                p = raw.strip('"')
+                commit_files.append(p)
+                scope_files.append(p)
+    return commit_files, scope_files
 
 
 def cleanup_build_artifacts(wt: Path) -> None:
@@ -329,7 +336,7 @@ def cleanup_build_artifacts(wt: Path) -> None:
             jp.unlink()
 
 
-def run_llm(backend: str, model: str, prompt: str, cwd: Path, timeout: int, files=None):
+def run_llm(backend: str, model: str, prompt: str, cwd: Path, timeout: int, files=None, readonly_cwd: bool = False):
     env = os.environ.copy()
     env["OPENCODE_CONFIG"] = ISOLATED_CONFIG
     home = Path.home()
@@ -359,7 +366,7 @@ def run_llm(backend: str, model: str, prompt: str, cwd: Path, timeout: int, file
             "--proc", "/proc",
             # Private /tmp so parallel workers cannot see or clobber each other's worktrees
             "--tmpfs", "/tmp",
-            "--bind", str(cwd), str(cwd),
+            "--ro-bind" if readonly_cwd else "--bind", str(cwd), str(cwd),
             "--die-with-parent",
         ]
         # Hide sensitive personal directories & OpenCode personal secrets/memory
@@ -427,14 +434,25 @@ def _run_luau_lsp(root: Path, luau_files: list):
             pass
 
 
-def run_deterministic_gate(wt: Path, changed: list, allowed: list, lane: str, allow_empty_audit: bool = False):
+def _find_pil_python() -> str:
+    """Return a python3 binary that has Pillow (PIL) installed (system /usr/bin/python3 on Fedora)."""
+    for py in ("/usr/bin/python3", sys.executable, shutil.which("python3") or "python3"):
+        if not py or not Path(py).exists():
+            continue
+        rc, _, _ = run_cmd([py, "-c", "import PIL"], timeout=10)
+        if rc == 0:
+            return py
+    return "/usr/bin/python3"
+
+
+def run_deterministic_gate(wt: Path, changed: list, scope_files: list, allowed: list, lane: str, allow_empty_audit: bool = False):
     """Default-FAIL deterministic gate: scope + check_luau.sh + race-free differential luau-lsp + mandatory visual check."""
     if not changed:
         if allow_empty_audit:
             return True, "Re-queued audit pass with 0 file changes (proceeding to full-file Blind Judge)."
         return False, "No files were created or modified."
 
-    bad = [f for f in changed if not path_allowed(f, allowed)]
+    bad = [f for f in scope_files if not path_allowed(f, allowed)]
     if bad:
         return False, f"Out-of-scope files modified (strictly forbidden): {bad}"
 
@@ -489,7 +507,8 @@ def run_deterministic_gate(wt: Path, changed: list, allowed: list, lane: str, al
         missing_meta = [f for f in png_files if not (wt / (f + ".json")).exists()]
         if missing_meta:
             return False, f"Blender renders missing mandatory verify_visual.py .png.json metadata: {missing_meta}"
-        rc, out, err = run_cmd(["python3", "tools/verify_visual.py", "cycles"] + png_files, cwd=wt, timeout=30)
+        pil_py = _find_pil_python()
+        rc, out, err = run_cmd([pil_py, "tools/verify_visual.py", "cycles"] + png_files, cwd=wt, timeout=30)
         if rc != 0:
             return False, f"verify_visual.py cycles failed:\n{(out + err)[-600:]}"
 
@@ -592,7 +611,7 @@ def run_blind_harsh_judge(backend: str, judge_model: str, wt: Path, task: dict, 
         "{\"score\": 0.0, \"blocking_defects\": 0, \"structural\": false, \"defects\": [\"concrete defect 1\"], \"summary\": \"1-2 sentence audit summary\"}\n"
     )
 
-    rc, out, err = run_llm(backend, judge_model, judge_prompt, cwd=wt, timeout=min(timeout, 420), files=pngs)
+    rc, out, err = run_llm(backend, judge_model, judge_prompt, cwd=wt, timeout=min(timeout, 420), files=pngs, readonly_cwd=True)
     if rc != 0 and not out.strip():
         return {
             "score": 0.0,
@@ -719,17 +738,19 @@ def main() -> int:
 
             log(f"Round {rnd}/{args.max_rounds}: Running FRESH Actor ({args.backend}/{actor_model}, mode={mode})...")
             rc, _, err = run_llm(args.backend, actor_model, actor_prompt, cwd=wt, timeout=args.timeout)
-            oracle_op({"op": "heartbeat", "task_id": tid, "claim_token": tok})
+            hb_post = oracle_op({"op": "heartbeat", "task_id": tid, "claim_token": tok})
+            if not hb_post.get("ok"):
+                raise RuntimeError("Lost Oracle lease after actor round " + str(rnd))
             if rc != 0:
                 last_defects = [f"Actor exited {rc}: {err[-400:]}"]
                 mode = "patch"
                 continue
 
             cleanup_build_artifacts(wt)
-            changed = get_changed_files(wt)
+            changed, scope_files = get_changed_files(wt)
 
             ok_det, det_msg = run_deterministic_gate(
-                wt, changed, allowed, task["lane"], allow_empty_audit=is_requeued_audit
+                wt, changed, scope_files, allowed, task["lane"], allow_empty_audit=is_requeued_audit
             )
             if not ok_det:
                 log(f"Round {rnd}: DETERMINISTIC GATE FAILED -> {det_msg[:220]}")
@@ -786,6 +807,11 @@ def main() -> int:
             log(f"SUCCESS (audit-only): {tid} verified on main ({final_verdict['score']}/{target_score})")
             return 0
 
+        # Verify lease is still valid BEFORE pushing or opening a PR
+        hb_pre = oracle_op({"op": "heartbeat", "task_id": tid, "claim_token": tok})
+        if not hb_pre.get("ok"):
+            raise RuntimeError("Lost Oracle lease before push/PR creation")
+
         run_cmd(["git", "add", "--"] + final_changed, cwd=wt, timeout=30)
         rc, _, cerr = run_cmd(
             ["git", "commit", "-m", f"{args.backend} {tid}: {task['title'][:64]}"],
@@ -837,6 +863,8 @@ def main() -> int:
             "summary": f"Blind Judge {final_verdict['score']}/{target_score} (0 blocking): {final_verdict['summary']}",
         })
         if not res_ir.get("ok"):
+            if pr_url:
+                run_cmd(["gh", "pr", "close", pr_url, "-R", REPO_SLUG, "--comment", "Auto-closed: Oracle rejected in_review (lease lost)."], cwd=wt, timeout=20)
             raise RuntimeError(f"Oracle rejected in_review transition: {res_ir}")
         completed = True
         log(f"SUCCESS: {tid} (score={final_verdict['score']}/{target_score}) -> {pr_url}")
