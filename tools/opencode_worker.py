@@ -43,7 +43,7 @@ LOCK_DIR = "/tmp"
 ISOLATED_CONFIG = str(REPO_ROOT / "tools" / "opencode_worker_config.jsonc")
 
 DEFAULT_ACTOR_MODEL = "opencode-go/deepseek-v4.1-flash"
-DEFAULT_CODE_JUDGE_MODEL = "opencode-go/deepseek-v4-pro"
+DEFAULT_CODE_JUDGE_MODEL = "opencode-go/deepseek-v4.1-flash"
 DEFAULT_VISION_JUDGE_MODEL = "opencode-go/deepseek-v4.1-flash"
 DEFAULT_AGY_MODEL = "gemini-4-neon-medium"
 
