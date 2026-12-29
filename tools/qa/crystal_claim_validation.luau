@@ -154,6 +154,10 @@ local function expectRejected(st, crystal, sourceLabel, label)
 	check(deepEqual(st, before), label .. " must not change currency or state")
 	check(toastCalls == toastsBefore, label .. " must not emit a claim toast")
 end
+local function expectStillLiveUnclaimed(crystal, label)
+	check(crystal.Parent == holder, label .. " must stay parented")
+	check(crystal:GetAttribute("Claimed") == false, label .. " Claimed must remain false")
+end
 
 -- 1. Malformed scalar, table, and non-BasePart crystal arguments are rejected
 --    without throwing, mutating Claimed, or changing currency/state.
@@ -186,6 +190,7 @@ local fakeCrystal = {
 	GetAttribute = function() return false end,
 	SetAttribute = function() fakeSetCalls += 1 end,
 }
+check(api.isValidCrystal(fakeCrystal) == false, "validation helper rejects table crystal surrogate")
 expectRejected(rejectState, fakeCrystal, "player", "table crystal surrogate")
 check(fakeSetCalls == 0, "table crystal surrogate must not be mutated")
 
@@ -198,6 +203,73 @@ check(nonPart.Parent == holder, "rejected non-BasePart instance must remain pare
 check(nonPart:GetAttribute("Claimed") == false, "rejected non-BasePart instance Claimed must remain false")
 nonPart:Destroy()
 
+-- 1b. Malformed crystal attributes are rejected before Claimed is set or any
+--     reward/state is applied, for both manual and clone claims.
+local malformedAttributeInputs = {
+	{ "string Cash", { Cash = "20" } },
+	{ "boolean Cash", { Cash = true } },
+	{ "negative Cash", { Cash = -1 } },
+	{ "fractional Cash", { Cash = 20.5 } },
+	{ "oversized Cash", { Cash = 1e20 } },
+	{ "NaN Cash", { Cash = 0 / 0 } },
+	{ "infinite Cash", { Cash = math.huge } },
+	{ "string Gems", { Gems = "2" } },
+	{ "boolean Gems", { Gems = false } },
+	{ "negative Gems", { Gems = -1 } },
+	{ "fractional Gems", { Gems = 0.5 } },
+	{ "oversized Gems", { Gems = 1e20 } },
+	{ "NaN Gems", { Gems = 0 / 0 } },
+	{ "infinite Gems", { Gems = math.huge } },
+	{ "zero Tier", { Tier = 0 } },
+	{ "high Tier", { Tier = 6 } },
+	{ "fractional Tier", { Tier = 1.5 } },
+	{ "string Tier", { Tier = "1" } },
+	{ "NaN Tier", { Tier = 0 / 0 } },
+	{ "infinite Tier", { Tier = math.huge } },
+	{ "number Rarity", { Rarity = 1 } },
+	{ "boolean Rarity", { Rarity = false } },
+	{ "empty Rarity", { Rarity = "" } },
+	{ "unknown Rarity", { Rarity = "Mythical" } },
+	{ "padded Rarity", { Rarity = " Common " } },
+	{ "truthy nonboolean Claimed", { Claimed = "false" } },
+	{ "numeric Claimed", { Claimed = 0 } },
+}
+for _, entry in ipairs(malformedAttributeInputs) do
+	local crystal = newCrystal(baseAttrs(entry[2]))
+	expectRejected(rejectState, crystal, "player", "malformed attribute crystal " .. entry[1])
+	expectRejected(rejectState, crystal, "Jumper", "malformed attribute crystal " .. entry[1] .. " for clone")
+	if entry[2].Claimed == nil then
+		expectStillLiveUnclaimed(crystal, "malformed attribute crystal " .. entry[1])
+	else
+		check(crystal.Parent == holder, "malformed attribute crystal " .. entry[1] .. " must not be destroyed")
+		check(crystal:GetAttribute("Claimed") == entry[2].Claimed, "malformed attribute crystal " .. entry[1] .. " Claimed must not change")
+	end
+	crystal:Destroy()
+end
+
+-- 1c. Invalid or missing owner state rejects a live crystal untouched.
+local orphanValidCrystal = newCrystal(baseAttrs())
+local okNilOwner, resNilOwner = pcall(api.claim, nil, orphanValidCrystal, "player")
+check(okNilOwner and resNilOwner == false, "missing owner state must reject without throwing")
+check(orphanValidCrystal.Parent == holder, "missing owner state must not destroy the crystal")
+check(orphanValidCrystal:GetAttribute("Claimed") == false, "missing owner state must not mark Claimed")
+
+local unloadedState, unloadedPlayer = newRealState()
+unloadedState.dataLoaded = false
+local unloadedBefore = copy(unloadedState)
+local okUnloaded, resUnloaded = pcall(api.claim, unloadedState, orphanValidCrystal, "player")
+check(okUnloaded and resUnloaded == false, "unloaded owner state must reject without throwing")
+check(deepEqual(unloadedState, unloadedBefore), "unloaded owner state must not change currency or state")
+check(unloadedPlayer.leaderstats.Cash.Value == 0 and unloadedPlayer.leaderstats.Gems.Value == 0, "unloaded owner state must not pay")
+check(orphanValidCrystal.Parent == holder, "unloaded owner state must not destroy the crystal")
+check(orphanValidCrystal:GetAttribute("Claimed") == false, "unloaded owner state must not mark Claimed")
+
+local okMalformedOwner, resMalformedOwner = pcall(api.claim, 42, orphanValidCrystal, "player")
+check(okMalformedOwner and resMalformedOwner == false, "malformed owner state must reject without throwing")
+check(orphanValidCrystal.Parent == holder, "malformed owner state must not destroy the crystal")
+check(orphanValidCrystal:GetAttribute("Claimed") == false, "malformed owner state must not mark Claimed")
+orphanValidCrystal:Destroy()
+
 -- 2. Missing, unparented, destroyed, and already-claimed crystals reject cleanly.
 expectRejected(rejectState, nil, "player", "missing crystal")
 check(api.isValidCrystal(nil) == false, "validation helper rejects nil crystal")
@@ -208,6 +280,7 @@ orphan:SetAttribute("Gems", 2)
 orphan:SetAttribute("Tier", 1)
 orphan:SetAttribute("Rarity", "Common")
 orphan:SetAttribute("Claimed", false)
+check(api.isValidCrystal(orphan) == false, "validation helper rejects unparented crystal")
 expectRejected(rejectState, orphan, "player", "unparented crystal")
 check(orphan:GetAttribute("Claimed") == false, "unparented crystal Claimed must remain false")
 check(orphan:GetAttribute("Cash") == 20, "unparented crystal Cash must remain unchanged")
@@ -215,6 +288,7 @@ orphan:Destroy()
 
 local destroyed = newCrystal(baseAttrs())
 destroyed:Destroy()
+check(api.isValidCrystal(destroyed) == false, "validation helper rejects destroyed crystal")
 expectRejected(rejectState, destroyed, "player", "destroyed crystal")
 
 local claimed = newCrystal(baseAttrs({ Claimed = true }))
@@ -248,11 +322,28 @@ check(math.abs(manualState.unbankedHeat - 0.01) < 1e-9, "player streak heat must
 check(manualState.unbankedRawCash == 5, "player unbanked raw cash must update")
 check(manualState.gemFrac == 0, "player gem fraction must settle to zero")
 check(toastCalls == manualToasts + 1, "player claim must emit one priority toast")
+local manualAfterClaim = copy(manualState)
+local manualToastsAfterClaim = toastCalls
 local okManualAgain, resManualAgain = pcall(api.claim, manualState, manualCrystal, "player")
 check(okManualAgain and resManualAgain == false, "re-claiming destroyed crystal must fail idempotently")
+check(deepEqual(manualState, manualAfterClaim), "idempotent manual re-claim must not change any state")
+check(toastCalls == manualToastsAfterClaim, "idempotent manual re-claim must not emit a toast")
 check(manualPlayer.leaderstats.Cash.Value == 20, "idempotent re-claim must not pay cash again")
 check(manualPlayer.leaderstats.Gems.Value == 2, "idempotent re-claim must not pay gems again")
 check(manualPlayer.leaderstats.Crystals.Value == 1, "idempotent re-claim must not count again")
+
+-- Missing optional attributes still use the legacy defaults without changing normal awards.
+local defaultsState, defaultsPlayer = newRealState()
+local defaultsCrystal = newCrystal({})
+clock = 1500
+local okDefaults, resDefaults = pcall(api.claim, defaultsState, defaultsCrystal, "player")
+check(okDefaults and resDefaults == true, "crystal with default attributes must be claimable")
+check(defaultsCrystal.Parent == nil, "claimed default-attribute crystal must be destroyed")
+check(defaultsPlayer.leaderstats.Cash.Value == 20, "default Cash attribute must keep 20 reward")
+check(defaultsPlayer.leaderstats.Gems.Value == 0, "default Gems attribute must keep 0 reward")
+check(defaultsPlayer.leaderstats.Crystals.Value == 1, "default-attribute crystal count must increment")
+check(defaultsState.claimsByTier[1] == 1, "default Tier must count as T1")
+check(defaultsState.unbankedHeat == 0.01, "default Tier must keep T1 heat")
 
 -- 4. Genuine clone claim keeps clone payout and telemetry, without manual heat.
 local cloneState, clonePlayer = newRealState()
@@ -273,11 +364,22 @@ check(cloneState.cloneEarnLog[1].cash == 10 and cloneState.cloneEarnLog[1].gems 
 check(cloneState.unbankedHeat == 0, "clone claim must not add manual streak heat")
 check(cloneState.lastManualClaim == -999, "clone claim must not update manual claim clock")
 check(toastCalls == cloneToasts, "clone claim must not emit a manual priority toast")
+local cloneAfterClaim = copy(cloneState)
+local okCloneAgain, resCloneAgain = pcall(api.claim, cloneState, cloneCrystal, "Jumper")
+check(okCloneAgain and resCloneAgain == false, "re-claiming destroyed clone crystal must fail idempotently")
+check(deepEqual(cloneState, cloneAfterClaim), "idempotent clone re-claim must not change any state")
+check(clonePlayer.leaderstats.Cash.Value == 10, "idempotent clone re-claim must not pay cash again")
+check(clonePlayer.leaderstats.Gems.Value == 2, "idempotent clone re-claim must not pay gems again")
+check(clonePlayer.leaderstats.Crystals.Value == 1, "idempotent clone re-claim must not count again")
 
 -- 5. Virtual actors keep their direct-state reward and claim count behavior,
 --    and reject malformed crystal inputs without state changes.
 local virtualState = api.newState(nil, "QA_Virtual", nil, true)
 expectRejected(virtualState, 42, "Jumper", "virtual actor malformed crystal")
+local virtualMalformedCrystal = newCrystal(baseAttrs({ Cash = "40" }))
+expectRejected(virtualState, virtualMalformedCrystal, "Jumper", "virtual actor malformed attribute crystal")
+expectStillLiveUnclaimed(virtualMalformedCrystal, "virtual actor malformed attribute crystal")
+virtualMalformedCrystal:Destroy()
 local virtualCrystal = newCrystal(baseAttrs({ Cash = 40, Gems = 10, Tier = 2, Rarity = "Rare", Claimed = false }))
 clock = 3000
 local okVirtual, resVirtual = pcall(api.claim, virtualState, virtualCrystal, "Jumper")
@@ -288,6 +390,10 @@ check(virtualState.gems == 2, "virtual clone gem reward must be preserved")
 check(virtualState.crystals == 1, "virtual clone crystal count must increment")
 check(virtualState.lifetimeCash == 10, "virtual clone lifetime cash must update")
 check(virtualState.claimsByTier[2] == 1, "virtual clone tier claim count must increment")
+local virtualAfterClaim = copy(virtualState)
+local okVirtualAgain, resVirtualAgain = pcall(api.claim, virtualState, virtualCrystal, "Jumper")
+check(okVirtualAgain and resVirtualAgain == false, "re-claiming destroyed virtual crystal must fail idempotently")
+check(deepEqual(virtualState, virtualAfterClaim), "idempotent virtual re-claim must not change any state")
 
 local virtualManual = api.newState(nil, "QA_VirtualPlayer", nil, true)
 local virtualManualCrystal = newCrystal(baseAttrs({ Cash = 20, Gems = 2, Tier = 1, Rarity = "Common", Claimed = false }))
@@ -297,6 +403,10 @@ check(okVirtualManual and resVirtualManual == true, "valid virtual manual crysta
 check(virtualManual.cash == 20 and virtualManual.gems == 2, "virtual manual rewards must be preserved")
 check(virtualManual.crystals == 1, "virtual manual crystal count must increment")
 check(virtualManual.claimsByTier[1] == 1, "virtual manual tier claim count must increment")
+local virtualManualAfter = copy(virtualManual)
+local okVirtualManualAgain, resVirtualManualAgain = pcall(api.claim, virtualManual, virtualManualCrystal, "player")
+check(okVirtualManualAgain and resVirtualManualAgain == false, "re-claiming destroyed virtual manual crystal must fail idempotently")
+check(deepEqual(virtualManual, virtualManualAfter), "idempotent virtual manual re-claim must not change any state")
 
 holder:Destroy()
 print(string.format("CRYSTAL_CLAIM_VALIDATION PASS: %d assertions", checks))

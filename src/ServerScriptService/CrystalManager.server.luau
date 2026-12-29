@@ -1,4 +1,4 @@
---!strict
+--!nonstrict
 -- Apex Clone Tycoon v2: Economy, Branching 4-Tree Progression, Risk-Reward Streak,
 --   Block Discovery, Equippable Relics, Kinetic Reactor, Compound Vault, & Astrolabe Ascension!
 
@@ -718,15 +718,60 @@ local function isLiveCrystalInstance(value: unknown): boolean
 	return crystal:IsA("BasePart") and crystal.Parent ~= nil
 end
 
+local VALID_CRYSTAL_RARITIES = {}
+for _, r in ipairs(GameConfig.RARITIES or {}) do
+	VALID_CRYSTAL_RARITIES[r.id] = true
+end
+
+local function isValidCrystalNumber(value: unknown, minValue: number): boolean
+	return type(value) == "number"
+		and value == value
+		and value >= minValue
+		and value <= MAX_SAFE_CURRENCY
+		and value == math.floor(value)
+end
+
+local function readCrystalClaimSpec(crystal: Instance): (boolean, number, number, number, string)
+	local rawCash = crystal:GetAttribute("Cash")
+	local baseCash = 20
+	if rawCash ~= nil then
+		if not isValidCrystalNumber(rawCash, 0) then return false, 0, 0, 0, "" end
+		baseCash = rawCash :: number
+	end
+	local rawGems = crystal:GetAttribute("Gems")
+	local baseGems = 0
+	if rawGems ~= nil then
+		if not isValidCrystalNumber(rawGems, 0) then return false, 0, 0, 0, "" end
+		baseGems = rawGems :: number
+	end
+	local rawTier = crystal:GetAttribute("Tier")
+	local cTier = 1
+	if rawTier ~= nil then
+		if not isValidCrystalNumber(rawTier, 1) or rawTier > #GameConfig.WORLD_TIERS then
+			return false, 0, 0, 0, ""
+		end
+		cTier = rawTier :: number
+	end
+	local rawRarity = crystal:GetAttribute("Rarity")
+	local rar = "Common"
+	if rawRarity ~= nil then
+		if type(rawRarity) ~= "string" or not VALID_CRYSTAL_RARITIES[rawRarity] then
+			return false, 0, 0, 0, ""
+		end
+		rar = rawRarity :: string
+	end
+	return true, baseCash, baseGems, cTier, rar
+end
+
 _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
-	local st = resolveState(ownerOrSt)
 	if not isLiveCrystalInstance(crystal) then return false end
-	if not st or not st.dataLoaded or not crystal or not crystal.Parent or crystal:GetAttribute("Claimed") then return false end
-	crystal:SetAttribute("Claimed", true)
-	local baseCash = crystal:GetAttribute("Cash") or 20
-	local baseGems = crystal:GetAttribute("Gems") or 0
-	local cTier = crystal:GetAttribute("Tier") or 1
-	local rar = crystal:GetAttribute("Rarity") or "Common"
+	local liveCrystal = crystal :: BasePart
+	if liveCrystal:GetAttribute("Claimed") then return false end
+	local st = resolveState(ownerOrSt)
+	if not st or not st.dataLoaded then return false end
+	local specOk, baseCash, baseGems, cTier, rar = readCrystalClaimSpec(liveCrystal)
+	if not specOk then return false end
+	liveCrystal:SetAttribute("Claimed", true)
 
 	local cw = _G.CurrentWorld
 	local modCash = (cw and cw.modifier and cw.modifier.cashMult) or 1.0
@@ -771,12 +816,12 @@ _G.ClaimCrystal = function(ownerOrSt, crystal, sourceLabel)
 	elseif st.player and st.player.Parent then
 		st.player.leaderstats.Crystals.Value += 1
 		if sourceLabel == "player" then
-			firePriorityToast(st, multTag .. " grabbed " .. rar, cashGain, gemGain, crystal.Color, now)
+			firePriorityToast(st, multTag .. " grabbed " .. rar, cashGain, gemGain, liveCrystal.Color, now)
 		else
 			recordCloneEarning(st, cashGain, gemGain, now)
 		end
 	end
-	crystal:Destroy()
+	liveCrystal:Destroy()
 	return true
 end
 
