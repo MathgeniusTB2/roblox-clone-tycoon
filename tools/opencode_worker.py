@@ -2,23 +2,27 @@
 """Headless Protocol v2 Autonomous Worker (OpenCode Go + Antigravity Neon) for Apex Clone Tycoon.
 
 Hardened Protocol v2 Thin-Delegator -> Fresh Actor -> Deterministic Gate
--> Fresh Cross-Family Blind Harsh Judge -> Adaptive Rebuild-or-Patch loop:
-- Atomic claim enforcing 13/15 account-wide concurrency cap, lease expiration, and disjoint allowed_paths.
+-> Fresh Blind Harsh Judge -> Adaptive Rebuild-or-Patch loop:
+- Atomic claim enforcing 13/15 concurrency cap, lease expiration, and disjoint allowed_paths
+  across BOTH `claimed` and `in_review` tasks.
 - SIGTERM/SIGINT safe cleanup + detached git worktree (immune to branch-in-use deadlocks).
-- Linux bwrap sandbox around opencode-native: read-only root, writable worktree only, hidden ~/.ssh & ~/.config/gh.
+- Strict Linux bwrap sandbox around opencode-native & agy: read-only root, private /tmp,
+  writable worktree only, hidden ~/.ssh, ~/.config/gh, ~/.config/opencode secrets, ~/.gnupg, ~/.aws.
 - Isolated OPENCODE_CONFIG (plugin=[], mcp={}) so opencode-mem never leaks into Blind Judges.
-- Default-FAIL Deterministic Gate: allowed_paths + tools/check_luau.sh + real differential luau-lsp
-  (--platform=roblox --definitions=globalTypes.d.luau) + mandatory Cycles PNG verification for blender tasks.
-- Cross-family Blind Harsh Judge (glm-5.3 for code, glm-5.3-flash for vision) seeing spec + diff + full target files.
-- Strict claim_token validation on heartbeat, release, in_review, and done.
+- Default-FAIL Deterministic Gate: `git status --porcelain -uall` + allowed_paths + tools/check_luau.sh
+  + race-free normalized differential luau-lsp (uses isolated temp worktree, never mutates REPO_ROOT)
+  + mandatory >=1 verified Cycles PNG for blender tasks.
+- Strict claim_token validation on heartbeat, release, in_review, and mark_done_audit.
 """
 
 import argparse
 import base64
+import collections
 import fcntl
 import json
 import os
 import posixpath
+import re
 import shutil
 import signal
 import subprocess
@@ -73,14 +77,23 @@ def _load_opencode_go_key() -> str:
     env_key = os.environ.get("OPENCODE_API_KEY", "").strip()
     if env_key:
         return env_key
-    auth_file = Path.home() / ".local" / "share" / "opencode" / "auth.json"
-    if auth_file.is_file():
+    for candidate in (
+        Path.home() / ".local" / "share" / "opencode" / "auth.json",
+        Path.home() / ".config" / "opencode" / ".env",
+    ):
+        if not candidate.is_file():
+            continue
         try:
-            d = json.loads(auth_file.read_text(encoding="utf-8"))
-            for k in ("opencode-go", "opencode"):
-                v = d.get(k)
-                if isinstance(v, dict) and v.get("key"):
-                    return str(v["key"]).strip()
+            if candidate.suffix == ".json":
+                d = json.loads(candidate.read_text(encoding="utf-8"))
+                for k in ("opencode-go", "opencode"):
+                    v = d.get(k)
+                    if isinstance(v, dict) and v.get("key"):
+                        return str(v["key"]).strip()
+            else:
+                for line in candidate.read_text(encoding="utf-8").splitlines():
+                    if line.strip().startswith("OPENCODE_API_KEY="):
+                        return line.split("=", 1)[1].strip().strip('"').strip("'")
         except Exception:
             pass
     return ""
@@ -89,12 +102,12 @@ def _load_opencode_go_key() -> str:
 def check_go_quota() -> bool:
     api_key = _load_opencode_go_key()
     if not api_key:
-        log("INFO: OPENCODE_API_KEY not found in env or auth.json; quota pre-check skipped.")
+        log("INFO: OPENCODE_API_KEY not configured (OpenCode Go OAuth session active); API quota pre-check unavailable.")
         return True
     try:
         req = urllib.request.Request(
             "https://opencode.ai/inference/go/v1/usage",
-            headers={"Authorization": f"Bearer {api_key}", "User-Agent": "tycoon-opencode-worker/2.1"},
+            headers={"Authorization": f"Bearer {api_key}", "User-Agent": "tycoon-opencode-worker/2.2"},
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             u = json.loads(resp.read().decode("utf-8")).get("usage", {})
@@ -157,7 +170,9 @@ with srv._queue_guard():
                 srv._save_queue(q)
             print(json.dumps({"ok": True, "claimed": False, "reason": "concurrency_cap_reached"}))
         else:
-            active_paths = [p for t in active if t.get("repo") == repo for p in (t.get("allowed_paths") or [])]
+            # Lock paths of BOTH claimed AND in_review tasks to prevent concurrent PR conflicts
+            busy = [t for t in tasks if t.get("repo") == repo and t.get("status") in ("claimed", "in_review")]
+            active_paths = [p for t in busy for p in (t.get("allowed_paths") or [])]
             chosen = None
             for t in sorted(tasks, key=lambda x: (int(x.get("priority", 50)), x["id"])):
                 if t.get("repo") != repo or t.get("status") != "ready":
@@ -202,7 +217,7 @@ with srv._queue_guard():
                 }))
     elif op == "heartbeat":
         found = next((t for t in tasks if t["id"] == req["task_id"]), None)
-        if not found or found.get("status") != "claimed" or found.get("claim_token") != req.get("claim_token"):
+        if not found or found.get("status") != "claimed" or not req.get("claim_token") or found.get("claim_token") != req.get("claim_token"):
             if dirty:
                 srv._save_queue(q)
             print(json.dumps({"ok": False, "error": "invalid_claim"}))
@@ -213,7 +228,7 @@ with srv._queue_guard():
             print(json.dumps({"ok": True}))
     elif op == "release":
         found = next((t for t in tasks if t["id"] == req["task_id"]), None)
-        if found and found.get("claim_token") == req.get("claim_token"):
+        if found and req.get("claim_token") and found.get("claim_token") == req.get("claim_token"):
             found["status"] = "ready"
             found["claimed_by"] = None
             found["claim_token"] = None
@@ -228,7 +243,7 @@ with srv._queue_guard():
         print(json.dumps({"ok": True}))
     elif op == "in_review":
         found = next((t for t in tasks if t["id"] == req["task_id"]), None)
-        if not found or found.get("status") != "claimed" or found.get("claim_token") != req.get("claim_token"):
+        if not found or found.get("status") != "claimed" or not req.get("claim_token") or found.get("claim_token") != req.get("claim_token"):
             if dirty:
                 srv._save_queue(q)
             print(json.dumps({"ok": False, "error": "claim_token_mismatch"}))
@@ -244,7 +259,7 @@ with srv._queue_guard():
             print(json.dumps({"ok": True}))
     elif op == "mark_done_audit":
         found = next((t for t in tasks if t["id"] == req["task_id"]), None)
-        if not found or found.get("status") != "claimed" or found.get("claim_token") != req.get("claim_token"):
+        if not found or found.get("status") != "claimed" or not req.get("claim_token") or found.get("claim_token") != req.get("claim_token"):
             if dirty:
                 srv._save_queue(q)
             print(json.dumps({"ok": False, "error": "claim_token_mismatch"}))
@@ -283,7 +298,7 @@ def path_allowed(rel: str, allowed_paths) -> bool:
         return False
     for pat in allowed_paths:
         pat = pat.replace("\\", "/").lstrip("/")
-        if pat.endswith("/") and rp.startswith(pat):
+        if pat.endswith("/") and (rp.startswith(pat) or (rp + "/") == pat):
             return True
         if rp == pat:
             return True
@@ -291,7 +306,8 @@ def path_allowed(rel: str, allowed_paths) -> bool:
 
 
 def get_changed_files(wt: Path):
-    rc, out, _ = run_cmd(["git", "status", "--porcelain"], cwd=wt, timeout=15)
+    """Use -uall so untracked files inside new directories are listed individually, never collapsed."""
+    rc, out, _ = run_cmd(["git", "status", "--porcelain", "-uall"], cwd=wt, timeout=15)
     if rc != 0:
         return []
     files = []
@@ -300,6 +316,8 @@ def get_changed_files(wt: Path):
             p = line[3:].strip()
             if " -> " in p:
                 p = p.split(" -> ", 1)[1].strip()
+            if p.startswith('"') and p.endswith('"'):
+                p = p[1:-1]
             files.append(p)
     return files
 
@@ -325,13 +343,12 @@ def run_llm(backend: str, model: str, prompt: str, cwd: Path, timeout: int, file
             "--dangerously-skip-permissions",
             "--print", prompt,
         ]
-        return run_cmd(inner, cwd=cwd, env=env, timeout=timeout)
-
-    oc_bin = shutil.which("opencode-native") or shutil.which("opencode") or "opencode-native"
-    inner = ["nice", "-n", "15", oc_bin, "run", "--model", model, "--auto", "--archived"]
-    for fp in (files or []):
-        inner.extend(["--file", str(fp)])
-    inner.append(prompt)
+    else:
+        oc_bin = shutil.which("opencode-native") or shutil.which("opencode") or "opencode-native"
+        inner = ["nice", "-n", "15", oc_bin, "run", "--model", model, "--auto", "--archived"]
+        for fp in (files or []):
+            inner.extend(["--file", str(fp)])
+        inner.append(prompt)
 
     bwrap_bin = shutil.which("bwrap")
     if bwrap_bin:
@@ -340,16 +357,30 @@ def run_llm(backend: str, model: str, prompt: str, cwd: Path, timeout: int, file
             "--ro-bind", "/", "/",
             "--dev", "/dev",
             "--proc", "/proc",
-            "--bind", "/tmp", "/tmp",
+            # Private /tmp so parallel workers cannot see or clobber each other's worktrees
+            "--tmpfs", "/tmp",
             "--bind", str(cwd), str(cwd),
             "--die-with-parent",
         ]
-        for rw_dir in (home / ".local" / "share" / "opencode", home / ".local" / "share" / "opencode-native"):
-            if rw_dir.exists():
-                cmd.extend(["--bind", str(rw_dir), str(rw_dir)])
-        for hide_dir in (home / ".ssh", home / ".config" / "gh", home / ".gnupg", home / ".aws"):
+        # Hide sensitive personal directories & OpenCode personal secrets/memory
+        for hide_dir in (
+            home / ".ssh",
+            home / ".config" / "gh",
+            home / ".config" / "opencode",
+            home / ".gnupg",
+            home / ".aws",
+        ):
             if hide_dir.exists():
                 cmd.extend(["--tmpfs", str(hide_dir)])
+        # Mount only runtime state needed by the chosen backend
+        if backend == "agy":
+            for rw_dir in (home / ".gemini",):
+                if rw_dir.exists():
+                    cmd.extend(["--bind", str(rw_dir), str(rw_dir)])
+        else:
+            for rw_dir in (home / ".local" / "share" / "opencode", home / ".local" / "share" / "opencode-native"):
+                if rw_dir.exists():
+                    cmd.extend(["--bind", str(rw_dir), str(rw_dir)])
         cmd.append("--")
         cmd.extend(inner)
         return run_cmd(cmd, cwd=cwd, env=env, timeout=timeout)
@@ -357,28 +388,47 @@ def run_llm(backend: str, model: str, prompt: str, cwd: Path, timeout: int, file
     return run_cmd(inner, cwd=cwd, env=env, timeout=timeout)
 
 
-def _count_luau_lsp_errors(root: Path, luau_files: list):
-    """Run luau-lsp analyze with exact Roblox platform + definitions flags; return (ok_ran, error_lines)."""
+def _normalize_lsp_diag(line: str):
+    """Normalize a luau-lsp diagnostic by stripping line/col numbers so line shifts don't false-fail."""
+    m = re.search(r"([^\s/\\]+\.luau).*?(TypeError|SyntaxError):\s*(.+)$", line)
+    if not m:
+        return None
+    return (m.group(1), m.group(2), m.group(3).strip())
+
+
+def _run_luau_lsp(root: Path, luau_files: list):
+    """Run luau-lsp analyze in `root` using a private sourcemap file (never mutates REPO_ROOT)."""
     if not shutil.which("luau-lsp") or not shutil.which("rojo") or not Path(LUAU_LSP_DEFS).is_file():
-        return False, ["luau-lsp, rojo, or globalTypes.d.luau missing locally"]
-    rc_sm, _, err_sm = run_cmd(["rojo", "sourcemap", "default.project.json", "-o", "sourcemap.json"], cwd=root, timeout=30)
-    if rc_sm != 0:
-        return False, [f"rojo sourcemap failed: {err_sm[:300]}"]
-    lsp_rc, lsp_out, lsp_err = run_cmd(
-        ["luau-lsp", "analyze", "--platform=roblox", "--sourcemap=sourcemap.json", f"--definitions={LUAU_LSP_DEFS}"] + luau_files,
-        cwd=root,
-        timeout=60,
-    )
-    cleanup_build_artifacts(root)
-    combined = (lsp_out + "\n" + lsp_err).strip()
-    if lsp_rc != 0 and ("unrecognized" in combined.lower() or "failed to read" in combined.lower()):
-        return False, [f"luau-lsp CLI failure: {combined[:300]}"]
-    err_lines = [ln.strip() for ln in combined.splitlines() if "TypeError:" in ln or "SyntaxError:" in ln]
-    return True, err_lines
+        return False, None, "luau-lsp, rojo, or globalTypes.d.luau missing locally"
+    sm_fd, sm_path = tempfile.mkstemp(prefix="luau-sm-", suffix=".json")
+    os.close(sm_fd)
+    try:
+        rc_sm, _, err_sm = run_cmd(["rojo", "sourcemap", "default.project.json", "-o", sm_path], cwd=root, timeout=30)
+        if rc_sm != 0:
+            return False, None, f"rojo sourcemap failed: {err_sm[:300]}"
+        lsp_rc, lsp_out, lsp_err = run_cmd(
+            ["luau-lsp", "analyze", "--platform=roblox", f"--sourcemap={sm_path}", f"--definitions={LUAU_LSP_DEFS}"] + luau_files,
+            cwd=root,
+            timeout=60,
+        )
+        combined = (lsp_out + "\n" + lsp_err).strip()
+        if lsp_rc != 0 and ("unrecognized" in combined.lower() or "failed to read" in combined.lower()):
+            return False, None, f"luau-lsp CLI failure: {combined[:300]}"
+        counts = collections.Counter()
+        for ln in combined.splitlines():
+            norm = _normalize_lsp_diag(ln)
+            if norm:
+                counts[norm] += 1
+        return True, counts, ""
+    finally:
+        try:
+            os.unlink(sm_path)
+        except OSError:
+            pass
 
 
 def run_deterministic_gate(wt: Path, changed: list, allowed: list, lane: str, allow_empty_audit: bool = False):
-    """Default-FAIL deterministic gate: scope + check_luau.sh + differential luau-lsp + mandatory visual check."""
+    """Default-FAIL deterministic gate: scope + check_luau.sh + race-free differential luau-lsp + mandatory visual check."""
     if not changed:
         if allow_empty_audit:
             return True, "Re-queued audit pass with 0 file changes (proceeding to full-file Blind Judge)."
@@ -395,20 +445,36 @@ def run_deterministic_gate(wt: Path, changed: list, allowed: list, lane: str, al
         if rc != 0:
             return False, f"tools/check_luau.sh failed (rc={rc}):\n{(out + err)[-1200:]}"
 
-        ok_lsp, cand_errs = _count_luau_lsp_errors(wt, luau_files)
-        if not ok_lsp:
-            return False, f"luau-lsp gate error: {'; '.join(cand_errs)}"
-        if cand_errs:
-            # Differential check against REPO_ROOT (origin/main baseline) for files that existed before
-            base_existing = [f for f in luau_files if (REPO_ROOT / f).is_file()]
-            base_errs = set()
-            if base_existing:
-                ok_b, b_lines = _count_luau_lsp_errors(REPO_ROOT, base_existing)
-                if ok_b:
-                    base_errs = set(b_lines)
-            new_errs = [e for e in cand_errs if e not in base_errs]
+        ok_c, cand_counts, err_c = _run_luau_lsp(wt, luau_files)
+        if not ok_c:
+            return False, f"luau-lsp gate error: {err_c}"
+        if cand_counts:
+            # Race-free baseline: inspect origin/main in an isolated temporary detached worktree
+            base_counts = collections.Counter()
+            base_wt = Path(tempfile.mkdtemp(prefix="opencode-base-lsp-"))
+            try:
+                rc_b, _, _ = run_cmd(
+                    ["git", "worktree", "add", "--force", "--detach", str(base_wt), "origin/main"],
+                    cwd=REPO_ROOT,
+                    timeout=30,
+                )
+                if rc_b == 0:
+                    existing_base = [f for f in luau_files if (base_wt / f).is_file()]
+                    if existing_base:
+                        ok_b, bc, _ = _run_luau_lsp(base_wt, existing_base)
+                        if ok_b and bc is not None:
+                            base_counts = bc
+            finally:
+                run_cmd(["git", "worktree", "remove", "--force", str(base_wt)], cwd=REPO_ROOT, timeout=20)
+                shutil.rmtree(base_wt, ignore_errors=True)
+
+            new_errs = []
+            for key, cnt in cand_counts.items():
+                delta = cnt - base_counts.get(key, 0)
+                if delta > 0:
+                    new_errs.append(f"{key[0]}: {key[1]}: {key[2]} (+{delta})")
             if new_errs:
-                return False, "New luau-lsp TypeError/SyntaxError in changed files:\n" + "\n".join(new_errs[:25])
+                return False, "New luau-lsp TypeError/SyntaxError vs origin/main:\n" + "\n".join(new_errs[:25])
 
     py_files = [f for f in changed if f.endswith(".py")]
     if py_files:
@@ -417,7 +483,9 @@ def run_deterministic_gate(wt: Path, changed: list, allowed: list, lane: str, al
             return False, f"py_compile failed:\n{(out + err)[-600:]}"
 
     png_files = [f for f in changed if f.endswith(".png")]
-    if lane == "blender" and png_files:
+    if lane == "blender":
+        if not png_files:
+            return False, "Blender lane requires at least 1 rendered 1080p PNG verified via tools/verify_visual.py."
         missing_meta = [f for f in png_files if not (wt / (f + ".json")).exists()]
         if missing_meta:
             return False, f"Blender renders missing mandatory verify_visual.py .png.json metadata: {missing_meta}"
@@ -463,7 +531,6 @@ def parse_judge_json(raw: str) -> dict:
 
 
 def _collect_target_file_snapshots(wt: Path, allowed: list, changed: list, max_chars: int = 36000) -> str:
-    """Include full file contents of target allowed_paths so Blind Judge sees entire files even on re-queued audits."""
     candidates = []
     seen = set()
     for p in list(changed) + [a for a in allowed if not a.endswith("/")]:
@@ -491,7 +558,6 @@ def _collect_target_file_snapshots(wt: Path, allowed: list, changed: list, max_c
 
 
 def run_blind_harsh_judge(backend: str, judge_model: str, wt: Path, task: dict, changed: list, timeout: int) -> dict:
-    """Fresh, cross-family Blind Harsh Judge seeing ONLY spec + raw diff + full target files + PNGs."""
     diff_out = ""
     if changed:
         run_cmd(["git", "add", "-N", "--"] + changed, cwd=wt, timeout=15)
@@ -593,7 +659,6 @@ def main() -> int:
         rc, _, err = run_cmd(["git", "fetch", "origin", "main"], cwd=REPO_ROOT, timeout=30)
         if rc != 0:
             raise RuntimeError(f"git fetch failed: {err}")
-        # Detached HEAD worktree avoids branch-in-use deadlocks even after SIGKILL
         rc, _, err = run_cmd(
             ["git", "worktree", "add", "--force", "--detach", str(wt), "origin/main"],
             cwd=REPO_ROOT,
@@ -676,12 +741,13 @@ def main() -> int:
             if args.judge_model:
                 j_model = args.judge_model
             elif args.backend == "agy":
-                j_model = actor_model
+                j_model = DEFAULT_VISION_JUDGE_MODEL if has_png else DEFAULT_CODE_JUDGE_MODEL
             else:
                 j_model = DEFAULT_VISION_JUDGE_MODEL if has_png else DEFAULT_CODE_JUDGE_MODEL
+            j_backend = "opencode" if j_model.startswith("opencode-go/") else args.backend
 
-            log(f"Round {rnd}: Deterministic gate PASS. Running FRESH Cross-Family Blind Judge ({j_model})...")
-            verdict = run_blind_harsh_judge(args.backend, j_model, wt, task, changed, args.timeout)
+            log(f"Round {rnd}: Deterministic gate PASS. Running FRESH Cross-Family Blind Judge ({j_backend}/{j_model})...")
+            verdict = run_blind_harsh_judge(j_backend, j_model, wt, task, changed, args.timeout)
             score = verdict["score"]
             blocking = verdict["blocking_defects"]
             log(f"Round {rnd}: Blind Judge -> score={score}/{target_score}, blocking={blocking}, structural={verdict['structural']}")
