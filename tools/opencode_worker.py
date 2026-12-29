@@ -413,7 +413,24 @@ def _normalize_lsp_diag(line: str):
     return (m.group(1), m.group(2), m.group(3).strip())
 
 
-def _run_luau_lsp(root: Path, luau_files: list):
+def _repo_git_lock():
+    """Context manager serializing git fetch / git worktree mutations on shared REPO_ROOT."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _cm():
+        lf = open(f"{LOCK_DIR}/opencode-repo-git.lock", "w")
+        try:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            yield
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+            lf.close()
+
+    return _cm()
+
+
+def _run_luau_lsp(root: Path, targets: list):
     """Run luau-lsp analyze in `root` using a private sourcemap file (never mutates REPO_ROOT)."""
     if not shutil.which("luau-lsp") or not shutil.which("rojo") or not Path(LUAU_LSP_DEFS).is_file():
         return False, None, "luau-lsp, rojo, or globalTypes.d.luau missing locally"
@@ -424,9 +441,9 @@ def _run_luau_lsp(root: Path, luau_files: list):
         if rc_sm != 0:
             return False, None, f"rojo sourcemap failed: {err_sm[:300]}"
         lsp_rc, lsp_out, lsp_err = run_cmd(
-            ["luau-lsp", "analyze", "--platform=roblox", f"--sourcemap={sm_path}", f"--definitions={LUAU_LSP_DEFS}"] + luau_files,
+            ["luau-lsp", "analyze", "--platform=roblox", f"--sourcemap={sm_path}", f"--definitions={LUAU_LSP_DEFS}"] + targets,
             cwd=root,
-            timeout=60,
+            timeout=90,
         )
         combined = (lsp_out + "\n" + lsp_err).strip()
         if lsp_rc != 0 and ("unrecognized" in combined.lower() or "failed to read" in combined.lower()):
@@ -473,7 +490,9 @@ def run_deterministic_gate(wt: Path, changed: list, scope_files: list, allowed: 
         if rc != 0:
             return False, f"tools/check_luau.sh failed (rc={rc}):\n{(out + err)[-1200:]}"
 
-        ok_c, cand_counts, err_c = _run_luau_lsp(wt, luau_files)
+        # Analyze full src/ (matching Tycoon Verify CI) so shared-module edits that break consumers fail locally
+        lsp_targets = ["src/"] + [f for f in luau_files if not f.startswith("src/")]
+        ok_c, cand_counts, err_c = _run_luau_lsp(wt, lsp_targets)
         if not ok_c:
             return False, f"luau-lsp gate error: {err_c}"
         if cand_counts:
@@ -481,19 +500,20 @@ def run_deterministic_gate(wt: Path, changed: list, scope_files: list, allowed: 
             base_counts = collections.Counter()
             base_wt = Path(tempfile.mkdtemp(prefix="opencode-base-lsp-"))
             try:
-                rc_b, _, _ = run_cmd(
-                    ["git", "worktree", "add", "--force", "--detach", str(base_wt), "origin/main"],
-                    cwd=REPO_ROOT,
-                    timeout=30,
-                )
+                with _repo_git_lock():
+                    rc_b, _, _ = run_cmd(
+                        ["git", "worktree", "add", "--force", "--detach", str(base_wt), "origin/main"],
+                        cwd=REPO_ROOT,
+                        timeout=30,
+                    )
                 if rc_b == 0:
-                    existing_base = [f for f in luau_files if (base_wt / f).is_file()]
-                    if existing_base:
-                        ok_b, bc, _ = _run_luau_lsp(base_wt, existing_base)
-                        if ok_b and bc is not None:
-                            base_counts = bc
+                    base_targets = ["src/"] + [f for f in luau_files if not f.startswith("src/") and (base_wt / f).is_file()]
+                    ok_b, bc, _ = _run_luau_lsp(base_wt, base_targets)
+                    if ok_b and bc is not None:
+                        base_counts = bc
             finally:
-                run_cmd(["git", "worktree", "remove", "--force", str(base_wt)], cwd=REPO_ROOT, timeout=20)
+                with _repo_git_lock():
+                    run_cmd(["git", "worktree", "remove", "--force", str(base_wt)], cwd=REPO_ROOT, timeout=20)
                 shutil.rmtree(base_wt, ignore_errors=True)
 
             new_errs = []
@@ -590,7 +610,9 @@ def _collect_target_file_snapshots(wt: Path, allowed: list, changed: list, max_c
 def run_blind_harsh_judge(backend: str, judge_model: str, wt: Path, task: dict, changed: list, timeout: int) -> dict:
     diff_out = ""
     if changed:
-        run_cmd(["git", "add", "-N", "--"] + changed, cwd=wt, timeout=15)
+        existing_changed = [f for f in changed if (wt / f).exists()]
+        if existing_changed:
+            run_cmd(["git", "add", "-N", "--"] + existing_changed, cwd=wt, timeout=15)
         _, diff_out, _ = run_cmd(["git", "diff", "origin/main", "--"] + changed, cwd=wt, timeout=20)
         run_cmd(["git", "reset", "--quiet"], cwd=wt, timeout=15)
 
@@ -685,17 +707,18 @@ def main() -> int:
     wt = Path(tempfile.mkdtemp(prefix=f"opencode-wt-{tid}-"))
     completed = False
     try:
-        run_cmd(["git", "worktree", "prune"], cwd=REPO_ROOT, timeout=20)
-        rc, _, err = run_cmd(["git", "fetch", "origin", "main"], cwd=REPO_ROOT, timeout=30)
-        if rc != 0:
-            raise RuntimeError(f"git fetch failed: {err}")
-        rc, _, err = run_cmd(
-            ["git", "worktree", "add", "--force", "--detach", str(wt), "origin/main"],
-            cwd=REPO_ROOT,
-            timeout=30,
-        )
-        if rc != 0:
-            raise RuntimeError(f"git worktree add failed: {err}")
+        with _repo_git_lock():
+            run_cmd(["git", "worktree", "prune"], cwd=REPO_ROOT, timeout=20)
+            rc, _, err = run_cmd(["git", "fetch", "origin", "main"], cwd=REPO_ROOT, timeout=30)
+            if rc != 0:
+                raise RuntimeError(f"git fetch failed: {err}")
+            rc, _, err = run_cmd(
+                ["git", "worktree", "add", "--force", "--detach", str(wt), "origin/main"],
+                cwd=REPO_ROOT,
+                timeout=30,
+            )
+            if rc != 0:
+                raise RuntimeError(f"git worktree add failed: {err}")
 
         hb = oracle_op({"op": "heartbeat", "task_id": tid, "claim_token": tok})
         if not hb.get("ok"):
@@ -885,9 +908,10 @@ def main() -> int:
                 pass
         return 1
     finally:
-        run_cmd(["git", "worktree", "remove", "--force", str(wt)], cwd=REPO_ROOT, timeout=20)
-        shutil.rmtree(wt, ignore_errors=True)
-        run_cmd(["git", "worktree", "prune"], cwd=REPO_ROOT, timeout=20)
+        with _repo_git_lock():
+            run_cmd(["git", "worktree", "remove", "--force", str(wt)], cwd=REPO_ROOT, timeout=20)
+            shutil.rmtree(wt, ignore_errors=True)
+            run_cmd(["git", "worktree", "prune"], cwd=REPO_ROOT, timeout=20)
         lock_f.close()
 
 
