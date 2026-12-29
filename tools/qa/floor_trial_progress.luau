@@ -1828,6 +1828,36 @@ local exCpOk, exCpErr = FloorTrialProgress.recordCheckpoint(exactIdState, {
 })
 check(exCpOk == true and exCpErr == nil, "recordCheckpoint accepts exact MAX_ID_LEN IDs and checkpointId")
 
+-- Overlong rejections on finishTrial (must preserve active session and unlockedFloor)
+local overFinCases: { { label: string, overrides: { [string]: unknown }, expected: string } } = {
+	{ label = "overlong_sessionId", overrides = { sessionId = overSessionId }, expected = "session_id_too_long" },
+	{ label = "overlong_playerId", overrides = { playerId = overPlayerId }, expected = "player_id_too_long" },
+	{ label = "overlong_characterId", overrides = { characterId = overCharId }, expected = "character_id_too_long" },
+	{ label = "overlong_worldId", overrides = { worldId = overWorldId }, expected = "world_id_too_long" },
+}
+local overFinCount = 0
+for _, entry in ipairs(overFinCases) do
+	overFinCount += 1
+	local req: { [string]: unknown } = {
+		sessionId = exactSessionId,
+		playerId = exactPlayerId,
+		characterId = exactCharId,
+		worldId = exactWorldId,
+		landedFloor = 2,
+		tick = 12,
+		grounded = true,
+		routeSupported = true,
+	}
+	for k, v in pairs(entry.overrides) do
+		req[k] = v
+	end
+	local fOk, fErr = FloorTrialProgress.finishTrial(exactIdState, req)
+	expectFailReason(fOk, fErr, entry.expected, "finishTrial " .. entry.label)
+	check(FloorTrialProgress.getActiveSessionSnapshot(exactIdState) ~= nil, "activeSession preserved after finishTrial " .. entry.label)
+	check(FloorTrialProgress.getUnlockedFloor(exactIdState) == 1, "unlockedFloor unchanged after finishTrial " .. entry.label)
+end
+check(overFinCount == 4, "all 4 overFinCases executed")
+
 -- Overlong cancel reason rejected without cancelling, exact MAX_REASON_LEN succeeds
 local overCancelOk, overCancelErr = FloorTrialProgress.cancelSession(exactIdState, overReason)
 expectFailReason(overCancelOk, overCancelErr, "cancel_reason_too_long", "cancelSession rejects overlong reason")
@@ -1837,6 +1867,184 @@ check(FloorTrialProgress.getLastCancelReason(exactIdState) == nil, "lastCancelRe
 local exCancelOk, exCancelErr = FloorTrialProgress.cancelSession(exactIdState, exactReason)
 check(exCancelOk == true and exCancelErr == nil, "cancelSession accepts exact MAX_REASON_LEN reason")
 check(FloorTrialProgress.getLastCancelReason(exactIdState) == exactReason, "lastCancelReason stores exact MAX_REASON_LEN reason")
+
+-- Exact-limit MAX_ID_LEN positive finishTrial succeeds
+local exactFinState = FloorTrialProgress.newState(1)
+local exFinBeginOk, exFinBeginErr = FloorTrialProgress.beginSession(exactFinState, {
+	sessionId = exactSessionId,
+	playerId = exactPlayerId,
+	characterId = exactCharId,
+	worldId = exactWorldId,
+	fromFloor = 1,
+	targetFloor = 2,
+	startTick = 10,
+	checkpointIds = { exactCpId },
+})
+check(exFinBeginOk == true and exFinBeginErr == nil, "exactFinState beginSession accepts exact MAX_ID_LEN IDs")
+local exFinCpOk, exFinCpErr = FloorTrialProgress.recordCheckpoint(exactFinState, {
+	sessionId = exactSessionId,
+	playerId = exactPlayerId,
+	characterId = exactCharId,
+	worldId = exactWorldId,
+	checkpointId = exactCpId,
+	tick = 11,
+	grounded = true,
+	routeSupported = true,
+})
+check(exFinCpOk == true and exFinCpErr == nil, "exactFinState recordCheckpoint accepts exact MAX_ID_LEN IDs")
+local exFinOk, exFinErr = FloorTrialProgress.finishTrial(exactFinState, {
+	sessionId = exactSessionId,
+	playerId = exactPlayerId,
+	characterId = exactCharId,
+	worldId = exactWorldId,
+	landedFloor = 2,
+	tick = 12,
+	grounded = true,
+	routeSupported = true,
+})
+check(exFinOk == true and exFinErr == nil, "finishTrial accepts exact MAX_ID_LEN IDs")
+check(FloorTrialProgress.getUnlockedFloor(exactFinState) == 2, "unlockedFloor advanced after exact MAX_ID_LEN finishTrial")
+check(FloorTrialProgress.getActiveSessionSnapshot(exactFinState) == nil, "activeSession cleared after exact MAX_ID_LEN finishTrial")
+
+-- Positive finishTrial at tick == MAX_SAFE_INT succeeds
+local maxSafeInt = 9007199254740991
+local maxTickFinState = FloorTrialProgress.newState(1)
+local mtBeginOk, mtBeginErr = FloorTrialProgress.beginSession(maxTickFinState, {
+	sessionId = "max_tick_finish",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	fromFloor = 1,
+	targetFloor = 2,
+	startTick = maxSafeInt - 2,
+	checkpointIds = { "cp1" },
+})
+check(mtBeginOk == true and mtBeginErr == nil, "maxTickFinState beginSession at MAX_SAFE_INT - 2")
+local mtCpOk, mtCpErr = FloorTrialProgress.recordCheckpoint(maxTickFinState, {
+	sessionId = "max_tick_finish",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	checkpointId = "cp1",
+	tick = maxSafeInt - 1,
+	grounded = true,
+	routeSupported = true,
+})
+check(mtCpOk == true and mtCpErr == nil, "maxTickFinState recordCheckpoint at MAX_SAFE_INT - 1")
+local mtFinOk, mtFinErr = FloorTrialProgress.finishTrial(maxTickFinState, {
+	sessionId = "max_tick_finish",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	landedFloor = 2,
+	tick = maxSafeInt,
+	grounded = true,
+	routeSupported = true,
+})
+check(mtFinOk == true and mtFinErr == nil, "finishTrial accepts tick == MAX_SAFE_INT")
+check(FloorTrialProgress.getUnlockedFloor(maxTickFinState) == 2, "unlockedFloor advanced after tick == MAX_SAFE_INT finishTrial")
+check(FloorTrialProgress.getActiveSessionSnapshot(maxTickFinState) == nil, "activeSession cleared after tick == MAX_SAFE_INT finishTrial")
+
+-- Length-vs-whitespace precedence regression tests (length error MUST win over invalid/whitespace error)
+local overWsId = string.rep(" ", maxIdLen + 1)
+local overWsReason = string.rep(" ", maxReasonLen + 1)
+local wsPrecState = FloorTrialProgress.newState(1)
+local overWsBeginCases: { { label: string, overrides: { [string]: unknown }, expected: string } } = {
+	{ label = "sessionId", overrides = { sessionId = overWsId }, expected = "session_id_too_long" },
+	{ label = "playerId", overrides = { playerId = overWsId }, expected = "player_id_too_long" },
+	{ label = "characterId", overrides = { characterId = overWsId }, expected = "character_id_too_long" },
+	{ label = "worldId", overrides = { worldId = overWsId }, expected = "world_id_too_long" },
+	{ label = "checkpointId", overrides = { checkpointIds = { overWsId } }, expected = "checkpoint_id_too_long" },
+}
+for _, entry in ipairs(overWsBeginCases) do
+	local req: { [string]: unknown } = {
+		sessionId = "ws_prec_" .. entry.label,
+		playerId = "p1",
+		characterId = "c1",
+		worldId = "w1",
+		fromFloor = 1,
+		targetFloor = 2,
+		startTick = 10,
+		checkpointIds = { "cp1" },
+	}
+	for k, v in pairs(entry.overrides) do
+		req[k] = v
+	end
+	local bOk, bErr = FloorTrialProgress.beginSession(wsPrecState, req)
+	expectFailReason(bOk, bErr, entry.expected, "beginSession overlong whitespace " .. entry.label .. " length precedes whitespace")
+end
+
+check(FloorTrialProgress.beginSession(wsPrecState, {
+	sessionId = "ws_prec_active",
+	playerId = "p1",
+	characterId = "c1",
+	worldId = "w1",
+	fromFloor = 1,
+	targetFloor = 2,
+	startTick = 10,
+	checkpointIds = { "cp1" },
+}) == true, "wsPrecState beginSession active")
+
+local overWsCpCases: { { label: string, overrides: { [string]: unknown }, expected: string } } = {
+	{ label = "sessionId", overrides = { sessionId = overWsId }, expected = "session_id_too_long" },
+	{ label = "playerId", overrides = { playerId = overWsId }, expected = "player_id_too_long" },
+	{ label = "characterId", overrides = { characterId = overWsId }, expected = "character_id_too_long" },
+	{ label = "worldId", overrides = { worldId = overWsId }, expected = "world_id_too_long" },
+	{ label = "checkpointId", overrides = { checkpointId = overWsId }, expected = "checkpoint_id_too_long" },
+}
+for _, entry in ipairs(overWsCpCases) do
+	local req: { [string]: unknown } = {
+		sessionId = "ws_prec_active",
+		playerId = "p1",
+		characterId = "c1",
+		worldId = "w1",
+		checkpointId = "cp1",
+		tick = 11,
+		grounded = true,
+		routeSupported = true,
+	}
+	for k, v in pairs(entry.overrides) do
+		req[k] = v
+	end
+	local cOk, cErr = FloorTrialProgress.recordCheckpoint(wsPrecState, req)
+	expectFailReason(cOk, cErr, entry.expected, "recordCheckpoint overlong whitespace " .. entry.label .. " length precedes mismatch")
+end
+
+local overWsFinCases: { { label: string, overrides: { [string]: unknown }, expected: string } } = {
+	{ label = "sessionId", overrides = { sessionId = overWsId }, expected = "session_id_too_long" },
+	{ label = "playerId", overrides = { playerId = overWsId }, expected = "player_id_too_long" },
+	{ label = "characterId", overrides = { characterId = overWsId }, expected = "character_id_too_long" },
+	{ label = "worldId", overrides = { worldId = overWsId }, expected = "world_id_too_long" },
+}
+for _, entry in ipairs(overWsFinCases) do
+	local req: { [string]: unknown } = {
+		sessionId = "ws_prec_active",
+		playerId = "p1",
+		characterId = "c1",
+		worldId = "w1",
+		landedFloor = 2,
+		tick = 12,
+		grounded = true,
+		routeSupported = true,
+	}
+	for k, v in pairs(entry.overrides) do
+		req[k] = v
+	end
+	local fOk, fErr = FloorTrialProgress.finishTrial(wsPrecState, req)
+	expectFailReason(fOk, fErr, entry.expected, "finishTrial overlong whitespace " .. entry.label .. " length precedes mismatch")
+end
+
+local wsRecPOk, wsRecPErr = FloorTrialProgress.reconcileIdentity(wsPrecState, overWsId, "c1", "w1")
+expectFailReason(wsRecPOk, wsRecPErr, "player_id_too_long", "reconcileIdentity overlong whitespace playerId length precedes mismatch")
+local wsRecCOk, wsRecCErr = FloorTrialProgress.reconcileIdentity(wsPrecState, "p1", overWsId, "w1")
+expectFailReason(wsRecCOk, wsRecCErr, "character_id_too_long", "reconcileIdentity overlong whitespace characterId length precedes mismatch")
+local wsRecWOk, wsRecWErr = FloorTrialProgress.reconcileIdentity(wsPrecState, "p1", "c1", overWsId)
+expectFailReason(wsRecWOk, wsRecWErr, "world_id_too_long", "reconcileIdentity overlong whitespace worldId length precedes mismatch")
+check(FloorTrialProgress.getActiveSessionSnapshot(wsPrecState) ~= nil, "wsPrecState activeSession preserved after overlong whitespace reconcileIdentity")
+
+local wsCancelOk, wsCancelErr = FloorTrialProgress.cancelSession(wsPrecState, overWsReason)
+expectFailReason(wsCancelOk, wsCancelErr, "cancel_reason_too_long", "cancelSession overlong whitespace reason length precedes default fallback")
+check(FloorTrialProgress.getActiveSessionSnapshot(wsPrecState) ~= nil, "wsPrecState activeSession preserved after overlong whitespace cancelSession")
 
 -- 13c. Exact MAX_CHECKPOINTS route (64 checkpoints) begins, records all, and finishes cleanly
 local maxCpState = FloorTrialProgress.newState(1)

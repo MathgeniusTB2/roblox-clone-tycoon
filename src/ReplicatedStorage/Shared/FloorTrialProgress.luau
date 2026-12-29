@@ -130,10 +130,13 @@ local function isNonEmptyString(value: unknown, maxLen: number?): boolean
 		return false
 	end
 	local len = #value
-	if len == 0 or string.match(value, "%S") == nil then
+	if len == 0 then
 		return false
 	end
 	if maxLen ~= nil and len > maxLen then
+		return false
+	end
+	if string.match(value, "%S") == nil then
 		return false
 	end
 	return true
@@ -160,6 +163,29 @@ local function hasOnlyAllowedKeys(tbl: { [unknown]: unknown }, allowed: { [strin
 		end
 	end
 	return true
+end
+
+-- Uniform ID/reason validation precedence: check UTF-8 byte length (#value > maxLen)
+-- BEFORE content checks (whitespace scan or equality) so O(1) bounds reject
+-- oversized inputs before O(n) pattern scanning across all validators.
+local function validateIdLength(value: unknown, errCode: string): string?
+	if type(value) == "string" and #value > MAX_ID_LEN then
+		return errCode
+	end
+	return nil
+end
+
+local function validateRequiredId(value: unknown, tooLongErr: string, invalidErr: string): (string?, string?)
+	if type(value) ~= "string" then
+		return nil, invalidErr
+	end
+	if #value > MAX_ID_LEN then
+		return nil, tooLongErr
+	end
+	if not isNonEmptyString(value) then
+		return nil, invalidErr
+	end
+	return value, nil
 end
 
 local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
@@ -192,12 +218,9 @@ local function validateCheckpointIds(raw: unknown): (boolean, number, string?)
 	local seen: { [string]: boolean } = {}
 	local arr = raw :: { unknown }
 	for i = 1, maxKey do
-		local id = arr[i]
-		if type(id) ~= "string" or not isNonEmptyString(id) then
-			return false, 0, "invalid_checkpoint_id"
-		end
-		if #id > MAX_ID_LEN then
-			return false, 0, "checkpoint_id_too_long"
+		local id, idErr = validateRequiredId(arr[i], "checkpoint_id_too_long", "invalid_checkpoint_id")
+		if id == nil then
+			return false, 0, idErr
 		end
 		if seen[id] then
 			return false, 0, "duplicate_checkpoint_id"
@@ -309,13 +332,6 @@ local function matchesSessionIdentity(
 		and worldId == session.worldId
 end
 
-local function validateIdLength(value: unknown, errCode: string): string?
-	if type(value) == "string" and #value > MAX_ID_LEN then
-		return errCode
-	end
-	return nil
-end
-
 local function validateIdentityMatch(
 	session: ActiveSession,
 	sessionId: unknown,
@@ -415,37 +431,25 @@ function FloorTrialProgress.beginSession(state: State, req: BeginRequest): (bool
 		return false, "max_floor_reached"
 	end
 
-	local sessionId = req.sessionId
-	if type(sessionId) ~= "string" or not isNonEmptyString(sessionId) then
-		return false, "invalid_session_id"
-	end
-	if #sessionId > MAX_ID_LEN then
-		return false, "session_id_too_long"
+	local sessionId, sessionIdErr = validateRequiredId(req.sessionId, "session_id_too_long", "invalid_session_id")
+	if sessionId == nil then
+		return false, sessionIdErr
 	end
 	if state.usedSessionIds[sessionId] then
 		return false, "session_id_replayed"
 	end
 
-	local playerId = req.playerId
-	if type(playerId) ~= "string" or not isNonEmptyString(playerId) then
-		return false, "invalid_player_id"
+	local playerId, playerIdErr = validateRequiredId(req.playerId, "player_id_too_long", "invalid_player_id")
+	if playerId == nil then
+		return false, playerIdErr
 	end
-	if #playerId > MAX_ID_LEN then
-		return false, "player_id_too_long"
+	local characterId, characterIdErr = validateRequiredId(req.characterId, "character_id_too_long", "invalid_character_id")
+	if characterId == nil then
+		return false, characterIdErr
 	end
-	local characterId = req.characterId
-	if type(characterId) ~= "string" or not isNonEmptyString(characterId) then
-		return false, "invalid_character_id"
-	end
-	if #characterId > MAX_ID_LEN then
-		return false, "character_id_too_long"
-	end
-	local worldId = req.worldId
-	if type(worldId) ~= "string" or not isNonEmptyString(worldId) then
-		return false, "invalid_world_id"
-	end
-	if #worldId > MAX_ID_LEN then
-		return false, "world_id_too_long"
+	local worldId, worldIdErr = validateRequiredId(req.worldId, "world_id_too_long", "invalid_world_id")
+	if worldId == nil then
+		return false, worldIdErr
 	end
 
 	local fromFloor = req.fromFloor
@@ -517,10 +521,11 @@ function FloorTrialProgress.recordCheckpoint(state: State, req: CheckpointReques
 	if expectedId == nil then
 		return false, "route_already_complete"
 	end
-	local checkpointId = req.checkpointId
-	if type(checkpointId) == "string" and #checkpointId > MAX_ID_LEN then
-		return false, "checkpoint_id_too_long"
+	local cpLenErr = validateIdLength(req.checkpointId, "checkpoint_id_too_long")
+	if cpLenErr ~= nil then
+		return false, cpLenErr
 	end
+	local checkpointId = req.checkpointId
 	if type(checkpointId) ~= "string" or checkpointId ~= expectedId then
 		return false, "unexpected_checkpoint"
 	end
