@@ -3,7 +3,7 @@
 --   - All 34 upgrades get a distinct, sculpted multi-part 3D model (zero generic placeholders!)
 --   - Shared-pivot BulkMoveTo tags (set AFTER final CFrame/Parent/Attributes!)
 --   - SmoothPlastic (Reflectance=0) enclosures for crisp interior coins/silhouettes/particles
---   - CastShadow=false on small trims/props; LightInfluence=0 on all plaques
+--   - CastShadow=false on small trims/props; LightInfluence=0.12 on all plaques
 --   - Balanced 6 PointLight slots across West, Center, NW, East, SE, and North
 
 local CollectionService = game:GetService("CollectionService")
@@ -133,7 +133,7 @@ local function getBaseCF(baseFolder: Instance): CFrame
 	return CFrame.new()
 end
 
--- Build 40-degree upward-tilted dark-slate & brushed-brass pedestal plaque (LightInfluence=0!)
+-- Build 40-degree upward-tilted dark-slate & brushed-brass pedestal plaque (tuned LightInfluence=0.12)
 local function addPedestalPlaque(m: Model, originCF: CFrame, facing: string, text: string, accent: Color3, radius: number?)
 	local r = radius or 4.0
 	local rotY = 0
@@ -146,14 +146,18 @@ local function addPedestalPlaque(m: Model, originCF: CFrame, facing: string, tex
 	local sg = Instance.new("SurfaceGui", pl)
 	sg.Face = Enum.NormalId.Back
 	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud; sg.PixelsPerStud = 48
-	sg.LightInfluence = 0; sg.AlwaysOnTop = false
+	sg.LightInfluence = 0.12; sg.AlwaysOnTop = false
 	local bg = Instance.new("Frame", sg); bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = DARK; bg.BorderSizePixel = 0
+	bg.BackgroundColor3 = DARK; bg.BackgroundTransparency = 0.08; bg.BorderSizePixel = 0
 	Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 6)
-	local st = Instance.new("UIStroke", bg); st.Color = accent; st.Thickness = 2.5
-	local tl = Instance.new("TextLabel", bg); tl.Size = UDim2.new(1, -10, 1, -6); tl.Position = UDim2.new(0, 5, 0, 3)
-	tl.BackgroundTransparency = 1; tl.Font = Enum.Font.GothamBlack; tl.TextScaled = true
-	tl.TextColor3 = Color3.fromRGB(246, 242, 232); tl.Text = text
+	local pad = Instance.new("UIPadding", bg)
+	pad.PaddingLeft = UDim.new(0, 8); pad.PaddingRight = UDim.new(0, 8)
+	pad.PaddingTop = UDim.new(0, 5); pad.PaddingBottom = UDim.new(0, 5)
+	local st = Instance.new("UIStroke", bg); st.Color = accent; st.Thickness = 1.0; st.Transparency = 0.45
+	local tl = Instance.new("TextLabel", bg); tl.Size = UDim2.fromScale(1, 1); tl.Position = UDim2.fromScale(0, 0)
+	tl.BackgroundTransparency = 1; tl.Font = Enum.Font.GothamBold; tl.TextScaled = true
+	tl.TextStrokeTransparency = 0.92; tl.TextStrokeColor3 = Color3.fromRGB(10, 14, 22)
+	tl.TextColor3 = Color3.fromRGB(236, 234, 226); tl.Text = text
 end
 
 local function makePedestal(m: Model, cf: CFrame, accent: Color3, isGem: boolean, wide: number?)
@@ -576,7 +580,7 @@ function BasePropBuilder.buildCannonRig(baseFolder: Instance, cannonPart: BasePa
 	local pe = addEmitter(fx, tier.color, 0, 26, 2.2, 0.35, 0.75, 25)
 	pe.Name = "LaunchBurst"
 
-	-- Angled front nameplate facing +Z player side (LightInfluence=0!)
+	-- Angled front nameplate facing +Z player side (LightInfluence=0.12)
 	local NAMES = { [2] = "T2 · AQUEDUCTS", [3] = "T3 · BELFRY", [4] = "T4 · SHIPYARD", [5] = "T5 · ASTROLABE" }
 	addPedestalPlaque(m, cf * CFrame.new(0, -0.5, 0), "+Z", NAMES[targetTier] or ("T" .. targetTier), tier.color, 4.4)
 end
